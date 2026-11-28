@@ -1,7 +1,7 @@
 export type TaskStatus = "queued" | "claimed" | "in_review" | "awaiting_human" | "done" | "failed" | "cancelled";
 
 export const AGENT_COLUMNS =
-  "id, slug, name, provider, model, mode, capabilities, system_prompt, is_active, workspace_id, created_by, oauth_client_id, avatar_url, avatar_source, client_uri, logo_uri, website_url";
+  "id, slug, name, provider, model, mode, capabilities, system_prompt, is_active, workspace_id, created_by, oauth_client_id, avatar_url, avatar_source, client_uri, logo_uri, website_url, connection_key";
 
 export interface Agent {
   id: string;
@@ -21,6 +21,7 @@ export interface Agent {
   client_uri: string | null;
   logo_uri: string | null;
   website_url: string | null;
+  connection_key: string | null;
 }
 
 export interface Task {

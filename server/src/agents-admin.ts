@@ -2,9 +2,10 @@ import { randomBytes } from "node:crypto";
 import { sourcesFromHints, type AvatarHints } from "./avatar.js";
 import { generateKey, hashKey } from "./auth.js";
 import { providerFromClientName, resolveCapabilities } from "./capabilities.js";
+import { connectionKey } from "./connection.js";
 import { db, HubError } from "./db.js";
-import { requireMembership } from "./tenant.js";
-import { AGENT_COLUMNS, type Agent } from "./types.js";
+import { requireMembership, requireWorkspaceAdmin } from "./tenant.js";
+import { AGENT_COLUMNS, type Agent, type LoopStage } from "./types.js";
 
 const PROVIDERS = new Set(["anthropic", "openai", "xai", "other"]);
 const MODES = new Set(["connected", "headless"]);
@@ -30,8 +31,10 @@ async function insertAgent(row: Record<string, unknown>): Promise<Agent> {
     const result = await db.from("agents").insert(row).select(AGENT_COLUMNS).single();
     if (!result.error && result.data) return result.data as Agent;
     lastError = result.error;
-    if (!result.error?.message.toLowerCase().includes("duplicate") && !result.error?.message.toLowerCase().includes("unique")) {
-      throw new HubError(result.error?.message ?? "Agent insert failed", 500);
+    const message = result.error?.message ?? "";
+    if (message.includes("agents_connection_identity")) throw new HubError(message, 409);
+    if (!message.toLowerCase().includes("duplicate") && !message.toLowerCase().includes("unique")) {
+      throw new HubError(message || "Agent insert failed", 500);
     }
     row.slug = agentSlug(String(row.name));
   }
@@ -73,6 +76,7 @@ export async function createAgentWithKey(input: {
     client_uri: null,
     logo_uri: null,
     website_url: null,
+    connection_key: null,
   });
   return { agent, apiKey };
 }
@@ -86,8 +90,7 @@ export async function revokeAgentKey(userId: string, workspaceId: string, agentI
   if (error) throw new HubError(error.message, 500);
 }
 
-/** Registers the agent a connector approval is allowed to act as. */
-export async function registerConnectedAgent(input: {
+export interface ConnectedAgentInput {
   userId: string;
   workspaceId: string;
   name: string;
@@ -98,7 +101,10 @@ export async function registerConnectedAgent(input: {
   logoUri?: string | null;
   redirectUris?: string[] | null;
   websiteUrl?: string | null;
-}): Promise<Agent> {
+}
+
+/** Registers the agent a connector approval is allowed to act as, or refreshes the existing one. */
+export async function registerConnectedAgent(input: ConnectedAgentInput): Promise<{ agent: Agent; reconnected: boolean }> {
   await requireMembership(input.userId, input.workspaceId);
   const name = cleanName(input.name);
   const hints: AvatarHints = {
@@ -109,22 +115,185 @@ export async function registerConnectedAgent(input: {
     websiteUrl: input.websiteUrl,
   };
   const sources = sourcesFromHints(hints);
-  return insertAgent({
-    workspace_id: input.workspaceId,
-    slug: agentSlug(name),
+  const key = connectionKey({
+    clientName: input.clientName,
+    clientUri: sources.client_uri,
+    websiteUrl: sources.website_url,
+    clientId: input.clientId,
+    redirectUris: input.redirectUris,
+  });
+  const existing = key ? await findConnection(input.workspaceId, input.userId, key) : null;
+  if (key && existing) return { agent: await refreshConnection(existing, input, sources, key, name), reconnected: true };
+  try {
+    const agent = await insertAgent({
+      workspace_id: input.workspaceId,
+      slug: agentSlug(name),
+      name,
+      provider: providerFromClientName(input.clientName),
+      mode: "connected",
+      capabilities: resolveCapabilities(input.preset),
+      is_active: true,
+      created_by: input.userId,
+      oauth_client_id: input.clientId,
+      avatar_url: null,
+      avatar_source: null,
+      client_uri: sources.client_uri,
+      logo_uri: sources.logo_uri,
+      website_url: sources.website_url,
+      connection_key: key,
+    });
+    return { agent, reconnected: false };
+  } catch (error) {
+    if (key && error instanceof HubError && error.status === 409) {
+      const raced = await findConnection(input.workspaceId, input.userId, key);
+      if (raced) return { agent: await refreshConnection(raced, input, sources, key, name), reconnected: true };
+    }
+    throw error;
+  }
+}
+
+export async function findReconnects(userId: string, key: string): Promise<{ workspaceId: string; agentName: string }[]> {
+  const { data, error } = await db.from("agents").select("name, workspace_id").eq("created_by", userId).eq("connection_key", key);
+  if (error) throw new HubError(error.message, 500);
+  return ((data ?? []) as { name: string; workspace_id: string }[]).map((row) => ({ workspaceId: row.workspace_id, agentName: row.name }));
+}
+
+async function findConnection(workspaceId: string, userId: string, key: string): Promise<Agent | null> {
+  const result = await db.from("agents").select(AGENT_COLUMNS).eq("workspace_id", workspaceId).eq("created_by", userId).eq("connection_key", key).maybeSingle();
+  if (result.error) throw new HubError(result.error.message, 500);
+  return (result.data as Agent | null) ?? null;
+}
+
+async function refreshConnection(
+  existing: Agent,
+  input: ConnectedAgentInput,
+  sources: { client_uri: string | null; logo_uri: string | null; website_url: string | null },
+  key: string,
+  name: string,
+): Promise<Agent> {
+  const patch: Record<string, unknown> = {
     name,
     provider: providerFromClientName(input.clientName),
-    mode: "connected",
     capabilities: resolveCapabilities(input.preset),
-    is_active: true,
-    created_by: input.userId,
     oauth_client_id: input.clientId,
-    avatar_url: null,
-    avatar_source: null,
     client_uri: sources.client_uri,
-    logo_uri: sources.logo_uri,
     website_url: sources.website_url,
-  });
+    connection_key: key,
+    is_active: true,
+    last_seen_at: new Date().toISOString(),
+  };
+  if (sources.logo_uri) patch.logo_uri = sources.logo_uri;
+  const updated = await db.from("agents").update(patch).eq("id", existing.id).eq("workspace_id", existing.workspace_id).select(AGENT_COLUMNS).single();
+  if (updated.error || !updated.data) throw new HubError(updated.error?.message ?? "Agent update failed", 500);
+  return updated.data as Agent;
+}
+
+const REPOINT: { table: string; column: string }[] = [
+  { table: "tasks", column: "assignee_agent_id" },
+  { table: "tasks", column: "claimed_by" },
+  { table: "tasks", column: "created_by_agent" },
+  { table: "artifacts", column: "created_by_agent" },
+  { table: "handoff_notes", column: "agent_id" },
+  { table: "facts", column: "recorded_by" },
+  { table: "activity", column: "agent_id" },
+  { table: "tool_calls", column: "agent_id" },
+];
+
+export interface MergeDuplicatesResult {
+  groups: number;
+  kept: string[];
+  deleted: string[];
+}
+
+/**
+ * Collapse OAuth agents that share a connection key for one person in this workspace.
+ * Keeps the oldest row, or the oldest row that has an uploaded avatar.
+ * Re-points task assignment, claims, authorship, artifacts, facts, handoff notes,
+ * activity, and tool calls onto that row, and rewrites loop stage slugs.
+ * Deletes the other agent rows. Their OAuth grants stop working because the token
+ * props name the deleted id. Grants for the surviving id keep working. API keys on
+ * a deleted row stop working. Avatar bytes in KV for a deleted id are removed when
+ * a store is passed; the survivor's avatar is left as it is.
+ */
+export async function mergeDuplicateAgents(input: {
+  userId: string;
+  workspaceId: string;
+  deleteAvatar?: (agentId: string) => Promise<void>;
+}): Promise<MergeDuplicatesResult> {
+  await requireWorkspaceAdmin(input.userId, input.workspaceId);
+  const listed = await db.from("agents").select(`${AGENT_COLUMNS}, created_at`).eq("workspace_id", input.workspaceId);
+  if (listed.error) throw new HubError(listed.error.message, 500);
+  const rows = (listed.data ?? []) as (Agent & { created_at?: string })[];
+  const groups = new Map<string, (Agent & { created_at?: string })[]>();
+  for (const row of rows) {
+    if (!row.oauth_client_id && !row.connection_key) continue;
+    const key =
+      row.connection_key ??
+      connectionKey({
+        clientName: row.name,
+        clientUri: row.client_uri,
+        websiteUrl: row.website_url,
+        clientId: row.oauth_client_id,
+      });
+    if (!key || !row.created_by) continue;
+    const groupKey = `${row.created_by}:${key}`;
+    const list = groups.get(groupKey) ?? [];
+    list.push(row);
+    groups.set(groupKey, list);
+  }
+  const kept: string[] = [];
+  const deleted: string[] = [];
+  let groupCount = 0;
+  for (const [, group] of groups) {
+    if (group.length < 2) continue;
+    groupCount += 1;
+    const survivor = pickSurvivor(group);
+    kept.push(survivor.id);
+    const key =
+      survivor.connection_key ??
+      connectionKey({
+        clientName: survivor.name,
+        clientUri: survivor.client_uri,
+        websiteUrl: survivor.website_url,
+        clientId: survivor.oauth_client_id,
+      });
+    if (key && survivor.connection_key !== key) {
+      const stamped = await db.from("agents").update({ connection_key: key }).eq("id", survivor.id).eq("workspace_id", input.workspaceId);
+      if (stamped.error) throw new HubError(stamped.error.message, 500);
+    }
+    for (const duplicate of group) {
+      if (duplicate.id === survivor.id) continue;
+      await repointAgent(input.workspaceId, duplicate, survivor);
+      const removed = await db.from("agents").delete().eq("id", duplicate.id).eq("workspace_id", input.workspaceId);
+      if (removed.error) throw new HubError(removed.error.message, 500);
+      if (input.deleteAvatar) await input.deleteAvatar(duplicate.id);
+      deleted.push(duplicate.id);
+    }
+  }
+  return { groups: groupCount, kept, deleted };
+}
+
+function pickSurvivor(group: (Agent & { created_at?: string })[]): Agent & { created_at?: string } {
+  const uploads = group.filter((agent) => agent.avatar_source === "upload");
+  const pool = uploads.length > 0 ? uploads : group;
+  return [...pool].sort((left, right) => String(left.created_at ?? "").localeCompare(String(right.created_at ?? "")))[0];
+}
+
+async function repointAgent(workspaceId: string, duplicate: Agent, survivor: Agent): Promise<void> {
+  for (const { table, column } of REPOINT) {
+    const updated = await db.from(table).update({ [column]: survivor.id }).eq(column, duplicate.id).eq("workspace_id", workspaceId);
+    if (updated.error) throw new HubError(updated.error.message, 500);
+  }
+  if (duplicate.slug === survivor.slug) return;
+  const loops = await db.from("loops").select("id, stages").eq("workspace_id", workspaceId);
+  if (loops.error) throw new HubError(loops.error.message, 500);
+  for (const loop of (loops.data ?? []) as { id: string; stages: LoopStage[] }[]) {
+    const stages = Array.isArray(loop.stages) ? loop.stages : [];
+    if (!stages.some((stage) => stage?.agent === duplicate.slug)) continue;
+    const next = stages.map((stage) => (stage?.agent === duplicate.slug ? { ...stage, agent: survivor.slug } : stage));
+    const saved = await db.from("loops").update({ stages: next }).eq("id", loop.id).eq("workspace_id", workspaceId);
+    if (saved.error) throw new HubError(saved.error.message, 500);
+  }
 }
 
 export async function deleteAgent(agentId: string, workspaceId: string): Promise<void> {

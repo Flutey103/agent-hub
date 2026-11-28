@@ -34,6 +34,7 @@ function agent(id: string, workspaceId: string, slug: string): Agent {
     client_uri: null,
     logo_uri: null,
     website_url: null,
+    connection_key: null,
   };
 }
 
@@ -152,14 +153,16 @@ test("server queries refuse another workspace", async () => {
     logoUri: "http://127.0.0.1/logo.png",
     redirectUris: ["https://claude.ai/api/mcp/auth_callback"],
   });
-  assert.equal(connected.oauth_client_id, "https://claude.ai/oauth/client.json");
-  assert.equal(connected.client_uri, "https://claude.ai/docs");
-  assert.equal(connected.logo_uri, null);
-  assert.equal(connected.website_url, "https://claude.ai");
-  assert.equal(connected.avatar_url, null);
-  assert.equal(connected.workspace_id, WS_A);
-  assert.equal(connected.provider, "anthropic");
-  assert.ok(connected.capabilities.includes("social-copy"));
+  assert.equal(connected.reconnected, false);
+  assert.equal(connected.agent.oauth_client_id, "https://claude.ai/oauth/client.json");
+  assert.equal(connected.agent.client_uri, "https://claude.ai/docs");
+  assert.equal(connected.agent.logo_uri, null);
+  assert.equal(connected.agent.website_url, "https://claude.ai");
+  assert.equal(connected.agent.avatar_url, null);
+  assert.equal(connected.agent.connection_key, "claude@claude.ai");
+  assert.equal(connected.agent.workspace_id, WS_A);
+  assert.equal(connected.agent.provider, "anthropic");
+  assert.ok(connected.agent.capabilities.includes("social-copy"));
   await assert.rejects(
     () => registerConnectedAgent({ userId: USER_A, workspaceId: WS_B, name: "Nope", clientId: "client-2", clientName: "Grok" }),
     (error: unknown) => error instanceof HubError && error.status === 404,
