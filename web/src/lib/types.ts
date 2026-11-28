@@ -20,6 +20,7 @@ export interface Agent {
   client_uri?: string | null;
   logo_uri?: string | null;
   website_url?: string | null;
+  connection_key?: string | null;
 }
 
 export interface Task {
