@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
 import { AgentAvatar, AgentIdentity, findAgent } from "@/components/agent-avatar"
+import { DeleteIconButton } from "@/components/delete-icon-button"
 import { MarkdownView } from "@/components/markdown-view"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { Button } from "@/components/ui/button"
@@ -124,7 +125,10 @@ export default function TaskDetailPage() {
           <ArrowLeft className="size-4" /> Tasks
         </Link>
         <div>
-          <h1 className="text-xl font-semibold tracking-tight">{task.title}</h1>
+          <div className="flex items-start justify-between gap-2">
+            <h1 className="text-xl font-semibold tracking-tight">{task.title}</h1>
+            {canDelete ? <DeleteIconButton label="Delete task" onClick={() => setDeleteOpen(true)} /> : null}
+          </div>
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
             <StatusLabel status={task.status} />
             <span>{PRIORITY_LABEL[task.priority]}</span>
@@ -197,13 +201,6 @@ export default function TaskDetailPage() {
             </Button>
           </div>
         </aside>
-      ) : null}
-      {canDelete ? (
-        <div className={canAct ? "lg:col-start-2" : ""}>
-          <Button variant="destructive" className="w-full" onClick={() => setDeleteOpen(true)}>
-            Delete task
-          </Button>
-        </div>
       ) : null}
       <ResponsiveDialog
         open={deleteOpen}

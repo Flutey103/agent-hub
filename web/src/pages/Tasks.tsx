@@ -4,6 +4,7 @@ import { Link } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
 import { AgentIdentity, taskActor } from "@/components/agent-avatar"
+import { DeleteIconButton } from "@/components/delete-icon-button"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -93,8 +94,8 @@ export default function TasksPage() {
       ) : view === "list" ? (
         <div className="space-y-2">
           {filtered.map((task) => (
-            <article key={task.id} className="rounded-lg border">
-              <Link to={paths.task(task.id)} className="block p-3 hover:bg-accent">
+            <article key={task.id} className="flex items-start rounded-lg border">
+              <Link to={paths.task(task.id)} className="block min-w-0 flex-1 p-3 hover:bg-accent">
                 <div className="flex items-start gap-2">
                   <StatusDot status={task.status} className="mt-1.5" />
                   <div className="min-w-0 flex-1">
@@ -109,10 +110,8 @@ export default function TasksPage() {
                 </div>
               </Link>
               {canDelete(task) ? (
-                <div className="px-3 pb-3">
-                  <Button variant="destructive" className="w-full" onClick={() => setPending(task)}>
-                    Delete task
-                  </Button>
+                <div className="p-1">
+                  <DeleteIconButton label="Delete task" onClick={() => setPending(task)} />
                 </div>
               ) : null}
             </article>
@@ -137,8 +136,8 @@ export default function TasksPage() {
                 </h2>
                 <div className="space-y-2">
                   {cards.map((task) => (
-                    <article key={task.id} className="rounded-lg border">
-                      <Link to={paths.task(task.id)} className="block p-3 hover:bg-accent">
+                    <article key={task.id} className="flex items-start rounded-lg border">
+                      <Link to={paths.task(task.id)} className="block min-w-0 flex-1 p-3 hover:bg-accent">
                         <div className="text-sm font-medium">{task.title}</div>
                         <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{task.brief}</p>
                         <div className="mt-2 text-xs text-muted-foreground">
@@ -146,10 +145,8 @@ export default function TasksPage() {
                         </div>
                       </Link>
                       {canDelete(task) ? (
-                        <div className="px-3 pb-3">
-                          <Button variant="destructive" className="w-full" onClick={() => setPending(task)}>
-                            Delete task
-                          </Button>
+                        <div className="p-1">
+                          <DeleteIconButton label="Delete task" onClick={() => setPending(task)} />
                         </div>
                       ) : null}
                     </article>

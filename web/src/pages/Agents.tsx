@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useMemo, useState, type FormEvent } from "react"
 import { AgentAvatar } from "@/components/agent-avatar"
+import { DeleteIconButton } from "@/components/delete-icon-button"
 import { AvatarUpload } from "@/components/avatar-upload"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
@@ -251,30 +252,33 @@ export default function AgentsPage() {
         <div className="grid gap-3 md:grid-cols-2">
           {rows.map((agent) => (
             <article key={agent.id} className="rounded-lg border p-4">
-              <button type="button" className="w-full text-left" onClick={() => setProfile(agent)}>
-                <div className="flex items-center gap-3">
-                  <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="md" />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate font-medium">{agent.name}</span>
-                      <span className={`size-2 shrink-0 rounded-full ${agent.last_seen_at ? "bg-emerald-500" : "bg-amber-500"}`} />
+              <div className="flex items-start gap-1">
+                <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setProfile(agent)}>
+                  <div className="flex items-center gap-3">
+                    <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="md" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-medium">{agent.name}</span>
+                        <span className={`size-2 shrink-0 rounded-full ${agent.last_seen_at ? "bg-emerald-500" : "bg-amber-500"}`} />
+                      </div>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {agent.provider} · {agent.mode} · {agent.last_seen_at ? `seen ${timeAgo(agent.last_seen_at)}` : "waiting for the first call"}
+                        {!agent.is_active ? " · inactive" : ""}
+                      </p>
                     </div>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {agent.provider} · {agent.mode} · {agent.last_seen_at ? `seen ${timeAgo(agent.last_seen_at)}` : "waiting for the first call"}
-                      {!agent.is_active ? " · inactive" : ""}
-                    </p>
                   </div>
-                </div>
-                <div className="mt-2 flex flex-wrap gap-1">
-                  {agent.capabilities.slice(0, 4).map((capability) => (
-                    <span key={capability} className="rounded-full border px-2 py-0.5 text-xs">
-                      {capability}
-                    </span>
-                  ))}
-                  {agent.oauth_client_id ? <span className="rounded-full border px-2 py-0.5 text-xs">OAuth</span> : null}
-                  {agent.has_api_key ? <span className="rounded-full border px-2 py-0.5 text-xs">API key</span> : null}
-                </div>
-              </button>
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {agent.capabilities.slice(0, 4).map((capability) => (
+                      <span key={capability} className="rounded-full border px-2 py-0.5 text-xs">
+                        {capability}
+                      </span>
+                    ))}
+                    {agent.oauth_client_id ? <span className="rounded-full border px-2 py-0.5 text-xs">OAuth</span> : null}
+                    {agent.has_api_key ? <span className="rounded-full border px-2 py-0.5 text-xs">API key</span> : null}
+                  </div>
+                </button>
+                {!agent.is_active && canAdmin ? <DeleteIconButton label="Delete agent" onClick={() => setRemoveAgent(agent)} /> : null}
+              </div>
               <Button className="mt-3 w-full" variant="outline" onClick={() => void askForAvatar(agent)}>
                 Ask agent to make its avatar
               </Button>
@@ -371,9 +375,10 @@ function AgentProfile({
     <div className="space-y-3">
       <div className="flex items-center gap-3">
         <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="lg" />
-        <p className="text-sm text-muted-foreground">
+        <p className="min-w-0 flex-1 text-sm text-muted-foreground">
         {agent.last_seen_at ? `Last seen ${timeAgo(agent.last_seen_at)}` : "Waiting for the first call"} · {agent.mode}
         </p>
+        {canDelete ? <DeleteIconButton label="Delete agent" onClick={onDelete} /> : null}
       </div>
       <AvatarUpload agent={agent} />
       <form
@@ -434,11 +439,6 @@ function AgentProfile({
         {agent.has_api_key ? (
           <Button variant="destructive" onClick={onRevoke}>
             Revoke key
-          </Button>
-        ) : null}
-        {canDelete ? (
-          <Button variant="destructive" className={agent.has_api_key ? "" : "sm:col-span-2"} onClick={onDelete}>
-            Delete assistant
           </Button>
         ) : null}
       </div>
