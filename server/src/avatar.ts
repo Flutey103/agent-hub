@@ -8,10 +8,12 @@
 import { userIdFromRequest } from "./auth.js";
 import { currentEnv, waitUntil } from "./context.js";
 import { db, HubError } from "./db.js";
-import { requireMembership, requireWorkspaceAdmin } from "./tenant.js";
+import { requireAvatarEditor, requireMembership, requireWorkspaceAdmin } from "./tenant.js";
 import { AGENT_COLUMNS, type Agent } from "./types.js";
 
 export const AVATAR_MAX_BYTES = 64 * 1024;
+export const UPLOAD_MAX_BYTES = 256 * 1024;
+const AVATAR_CSP = "default-src 'none'; sandbox; script-src 'none'; object-src 'none'";
 const HTML_MAX_BYTES = 256 * 1024;
 const FETCH_TIMEOUT_MS = 2_500;
 const RESOLVE_BUDGET_MS = 4_000;
@@ -35,9 +37,12 @@ export interface ResolvedImage {
   sourceUrl: string;
 }
 
+export type AvatarOrigin = "fetch" | "upload";
+
 export interface AvatarStore {
-  put(key: string, bytes: Uint8Array, contentType: string): Promise<void>;
+  put(key: string, bytes: Uint8Array, contentType: string, source?: AvatarOrigin): Promise<void>;
   get(key: string): Promise<{ bytes: Uint8Array; contentType: string } | null>;
+  delete(key: string): Promise<void>;
 }
 
 export type PublicFetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -55,6 +60,14 @@ interface ClientMetadata {
 
 export function avatarCacheKey(agentId: string): string {
   return `avatar:${agentId}`;
+}
+
+/** Same-origin avatar URL. The query changes whenever the bytes change so the browser fetches again. */
+export function versionedAvatarPath(agentId: string): string {
+  const bytes = new Uint8Array(4);
+  crypto.getRandomValues(bytes);
+  const version = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `/api/agents/${agentId}/avatar?v=${version}`;
 }
 
 export function avatarHintsFromClient(client: ClientMetadata | null | undefined, extras?: AvatarHints): AvatarHints {
@@ -174,10 +187,13 @@ export async function resolveAvatarImage(hints: AvatarHints, fetchImpl: PublicFe
 
 export function kvAvatarStore(kv: KVNamespace): AvatarStore {
   return {
-    async put(key, bytes, contentType) {
+    async put(key, bytes, contentType, source?: AvatarOrigin) {
       const copy = new ArrayBuffer(bytes.byteLength);
       new Uint8Array(copy).set(bytes);
-      await kv.put(key, copy, { metadata: { contentType } });
+      await kv.put(key, copy, { metadata: { contentType, source: source ?? "fetch" } });
+    },
+    async delete(key) {
+      await kv.delete(key);
     },
     async get(key) {
       const result = await kv.getWithMetadata<{ contentType?: string }>(key, { type: "arrayBuffer" });
@@ -197,18 +213,20 @@ export async function rememberAgentAvatar(
   workspaceId: string,
   hints: AvatarHints,
   options?: { fetch?: PublicFetch; store?: AvatarStore | null },
-): Promise<"stored" | "skipped"> {
+): Promise<"stored" | "skipped" | "kept"> {
+  if ((await avatarOrigin(agentId, workspaceId)) === "upload") return "kept";
   const deadline = AbortSignal.timeout(RESOLVE_BUDGET_MS);
   const image = await resolveAvatarImage(hints, options?.fetch ?? fetch, deadline).catch((error: unknown) => {
     console.error(JSON.stringify({ message: "avatar fetch failed", agentId, error: error instanceof Error ? error.name : "unknown" }));
     return null;
   });
   if (!image) return "skipped";
+  if ((await avatarOrigin(agentId, workspaceId)) === "upload") return "kept";
   const store = resolveStore(options && "store" in options ? options.store : undefined);
-  let avatarUrl = `/api/agents/${agentId}/avatar`;
+  let avatarUrl = versionedAvatarPath(agentId);
   if (store) {
     try {
-      await store.put(avatarCacheKey(agentId), image.bytes, image.contentType);
+      await store.put(avatarCacheKey(agentId), image.bytes, image.contentType, "fetch");
     } catch (error) {
       console.error(JSON.stringify({ message: "avatar cache failed", agentId, error: error instanceof Error ? error.name : "unknown" }));
       avatarUrl = toDataUrl(image.bytes, image.contentType);
@@ -219,7 +237,7 @@ export async function rememberAgentAvatar(
   if (avatarUrl.length > 120_000) return "skipped";
   const { error } = await db
     .from("agents")
-    .update({ avatar_url: avatarUrl })
+    .update({ avatar_url: avatarUrl, avatar_source: "fetch" })
     .eq("id", agentId)
     .eq("workspace_id", workspaceId);
   if (error) throw new HubError(error.message, 500);
@@ -236,8 +254,8 @@ export async function attachAvatarBestEffort(
 ): Promise<void> {
   try {
     const outcome = await rememberAgentAvatar(agentId, workspaceId, hints, options);
-    if (outcome === "skipped") {
-      console.log(JSON.stringify({ message: "avatar skipped", agentId }));
+    if (outcome !== "stored") {
+      console.log(JSON.stringify({ message: outcome === "kept" ? "avatar kept" : "avatar skipped", agentId }));
     }
   } catch (error) {
     console.error(JSON.stringify({ message: "avatar resolve failed", agentId, error: error instanceof Error ? error.message : "unknown" }));
@@ -277,12 +295,79 @@ export async function updateAgentAvatar(input: {
     if (updated.error || !updated.data) throw new HubError(updated.error?.message ?? "Agent update failed", 500);
     agent = updated.data as Agent;
   }
+  if (agent.avatar_source === "upload") {
+    if (Object.keys(patch).length === 0) throw new HubError("The uploaded image stays. Remove it to use the site icon.", 409);
+    return agent;
+  }
   const hints = hintsFromAgent(agent);
   if (!homepageFromHints(hints) && !publicHref(hints.logoUri)) {
     throw new HubError("Add a website or an icon URL");
   }
   const outcome = await rememberAgentAvatar(input.agentId, input.workspaceId, hints, { fetch: input.fetch, store: input.store });
+  if (outcome === "kept") return loadAgent(input.agentId, input.workspaceId);
   if (outcome === "skipped") throw new HubError("Could not fetch an icon from that site. The website was saved.", 422);
+  return loadAgent(input.agentId, input.workspaceId);
+}
+
+const UPLOAD_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+
+/** Sniff an uploaded avatar. SVG is rejected; only PNG, JPEG, WebP, and GIF are stored. */
+export function uploadedImageType(bytes: Uint8Array): string {
+  if (bytes.byteLength < 1) throw new HubError("Choose an image");
+  if (bytes.byteLength > UPLOAD_MAX_BYTES) throw new HubError("Image must be 256KB or smaller", 413);
+  if (looksLikeSvg(bytes)) throw new HubError("SVG images are not accepted. Use a PNG, JPEG, WebP, or GIF.");
+  const sniffed = sniffImage(bytes);
+  if (!sniffed || !UPLOAD_TYPES.has(sniffed)) throw new HubError("Use a PNG, JPEG, WebP, or GIF image");
+  return sniffed;
+}
+
+export async function uploadAgentAvatar(input: {
+  userId: string;
+  workspaceId: string;
+  agentId: string;
+  bytes: Uint8Array;
+  store?: AvatarStore | null;
+}): Promise<Agent> {
+  const contentType = uploadedImageType(input.bytes);
+  const agent = await loadAgent(input.agentId, input.workspaceId);
+  await requireAvatarEditor(input.userId, input.workspaceId, agent.created_by);
+  const store = resolveStore(input.store);
+  if (!store) throw new HubError("Avatar storage is not available", 500);
+  await store.put(avatarCacheKey(agent.id), input.bytes, contentType, "upload");
+  const updated = await db
+    .from("agents")
+    .update({ avatar_url: versionedAvatarPath(agent.id), avatar_source: "upload" })
+    .eq("id", agent.id)
+    .eq("workspace_id", input.workspaceId)
+    .select(AGENT_COLUMNS)
+    .single();
+  if (updated.error || !updated.data) throw new HubError(updated.error?.message ?? "Avatar update failed", 500);
+  console.log(JSON.stringify({ message: "avatar uploaded", agentId: agent.id, bytes: input.bytes.byteLength, contentType }));
+  return updated.data as Agent;
+}
+
+/** Drop an uploaded image and resolve the site icon again. Initials show when that fetch fails. */
+export async function removeCustomAvatar(input: {
+  userId: string;
+  workspaceId: string;
+  agentId: string;
+  fetch?: PublicFetch;
+  store?: AvatarStore | null;
+}): Promise<Agent> {
+  const agent = await loadAgent(input.agentId, input.workspaceId);
+  await requireAvatarEditor(input.userId, input.workspaceId, agent.created_by);
+  if (agent.avatar_source !== "upload") throw new HubError("This assistant has no uploaded image");
+  const cleared = await db
+    .from("agents")
+    .update({ avatar_url: null, avatar_source: null })
+    .eq("id", agent.id)
+    .eq("workspace_id", input.workspaceId)
+    .select(AGENT_COLUMNS)
+    .single();
+  if (cleared.error || !cleared.data) throw new HubError(cleared.error?.message ?? "Avatar update failed", 500);
+  const store = resolveStore(input.store);
+  if (store) await store.delete(avatarCacheKey(agent.id));
+  await rememberAgentAvatar(agent.id, input.workspaceId, hintsFromAgent(cleared.data as Agent), { fetch: input.fetch, store });
   return loadAgent(input.agentId, input.workspaceId);
 }
 
@@ -297,7 +382,7 @@ export async function backfillAgentAvatars(input: {
   await requireWorkspaceAdmin(input.userId, input.workspaceId);
   const listed = await db
     .from("agents")
-    .select("id, oauth_client_id, client_uri, logo_uri, website_url, avatar_url")
+    .select("id, oauth_client_id, client_uri, logo_uri, website_url, avatar_url, avatar_source")
     .eq("workspace_id", input.workspaceId)
     .limit(100);
   if (listed.error) throw new HubError(listed.error.message, 500);
@@ -308,6 +393,7 @@ export async function backfillAgentAvatars(input: {
     logo_uri: string | null;
     website_url: string | null;
     avatar_url: string | null;
+    avatar_source: string | null;
   }[];
   const deadline = Date.now() + (input.budgetMs ?? 20_000);
   let updated = 0;
@@ -317,7 +403,7 @@ export async function backfillAgentAvatars(input: {
   for (; index < rows.length; index += 1) {
     if (Date.now() > deadline) break;
     const row = rows[index];
-    if (row.avatar_url) {
+    if (row.avatar_source === "upload" || row.avatar_url) {
       skipped += 1;
       continue;
     }
@@ -351,6 +437,7 @@ export async function backfillAgentAvatars(input: {
     try {
       const outcome = await rememberAgentAvatar(row.id, input.workspaceId, hints, { fetch: input.fetch, store: input.store });
       if (outcome === "stored") updated += 1;
+      else if (outcome === "kept") skipped += 1;
       else failed += 1;
     } catch (error) {
       console.error(JSON.stringify({ message: "avatar backfill failed", agentId: row.id, error: error instanceof Error ? error.message : "unknown" }));
@@ -373,8 +460,9 @@ export async function serveAgentAvatar(request: Request, agentId: string): Promi
       "content-type": image.contentType,
       "cache-control": "private, max-age=86400",
       "x-content-type-options": "nosniff",
+      "cross-origin-resource-policy": "same-origin",
       vary: "cookie",
-      "content-security-policy": "default-src 'none'",
+      "content-security-policy": AVATAR_CSP,
       "referrer-policy": "no-referrer",
     },
   });
@@ -392,6 +480,18 @@ export async function loadAvatarForUser(userId: string, agentId: string, store: 
     throw error;
   }
   return store.get(avatarCacheKey(agentId));
+}
+
+async function avatarOrigin(agentId: string, workspaceId: string): Promise<string | null> {
+  const row = await db.from("agents").select("avatar_source").eq("id", agentId).eq("workspace_id", workspaceId).maybeSingle();
+  if (row.error) throw new HubError(row.error.message, 500);
+  const source = (row.data as { avatar_source?: string | null } | null)?.avatar_source;
+  return source ?? null;
+}
+
+function looksLikeSvg(bytes: Uint8Array): boolean {
+  const head = new TextDecoder().decode(bytes.subarray(0, 256)).trimStart().toLowerCase();
+  return head.startsWith("<svg") || head.startsWith("<?xml") || head.startsWith("<!doctype svg");
 }
 
 function hintsFromAgent(agent: Agent): AvatarHints {

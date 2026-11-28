@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useMemo, useState, type FormEvent } from "react"
 import { AgentAvatar } from "@/components/agent-avatar"
+import { AvatarUpload } from "@/components/avatar-upload"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
 import { CAPABILITY_PRESETS } from "@/lib/capabilities"
@@ -302,9 +303,9 @@ function AgentProfile({
             website_url: website.trim(),
             ...(agent.oauth_client_id ? {} : { image_url: imageUrl.trim() }),
           }
-      await serverSend("POST", `/workspaces/${workspaceId}/agents/${agent.id}/avatar`, body)
+      const saved = await serverSend<{ avatar_source?: string | null }>("POST", `/workspaces/${workspaceId}/agents/${agent.id}/avatar`, body)
       await qc.invalidateQueries({ queryKey: ["agents"] })
-      toast(refresh ? "Icon refreshed" : "Icon saved")
+      toast(refresh ? "Icon refreshed" : saved.avatar_source === "upload" ? "Website saved. The uploaded image is unchanged." : "Icon saved")
     } catch (saveError) {
       setFormError((saveError as Error).message)
     } finally {
@@ -320,6 +321,7 @@ function AgentProfile({
         {agent.last_seen_at ? `Last seen ${timeAgo(agent.last_seen_at)}` : "Waiting for the first call"} · {agent.mode}
         </p>
       </div>
+      <AvatarUpload agent={agent} />
       <form
         className="space-y-2"
         onSubmit={(event) => {

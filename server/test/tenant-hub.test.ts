@@ -30,6 +30,7 @@ function agent(id: string, workspaceId: string, slug: string): Agent {
     created_by: workspaceId === WS_A ? USER_A : USER_B,
     oauth_client_id: null,
     avatar_url: null,
+    avatar_source: null,
     client_uri: null,
     logo_uri: null,
     website_url: null,
