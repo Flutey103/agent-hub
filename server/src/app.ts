@@ -7,7 +7,7 @@ import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import type { User } from "@supabase/supabase-js";
 import { createAgentWithKey, publicAgent, revokeAgentKey } from "./agents-admin.js";
-import { backfillAgentAvatars, serveAgentAvatar, updateAgentAvatar } from "./avatar.js";
+import { UPLOAD_MAX_BYTES, backfillAgentAvatars, removeCustomAvatar, serveAgentAvatar, updateAgentAvatar, uploadAgentAvatar } from "./avatar.js";
 import { authenticateAgent, authenticateUser, bearerFrom } from "./auth.js";
 import { db, HubError } from "./db.js";
 import { ConfigError } from "./env.js";
@@ -182,7 +182,45 @@ api.post("/workspaces/:workspaceId/agents/:agentId/avatar", async (c) => {
       imageUrl: body.image_url === undefined ? undefined : typeof body.image_url === "string" ? body.image_url : null,
       refresh: body.refresh === true,
     });
-    return c.json({ agent: publicAgent(agent), avatar_url: agent.avatar_url });
+    return c.json({ agent: publicAgent(agent), avatar_url: agent.avatar_url, avatar_source: agent.avatar_source });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/agents/:agentId/avatar/upload", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const declared = (c.req.header("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  if (declared === "image/svg+xml" || declared === "text/xml" || declared === "application/xml" || declared === "text/html") {
+    return c.json({ error: "SVG images are not accepted. Use a PNG, JPEG, WebP, or GIF." }, 400);
+  }
+  const length = Number(c.req.header("content-length") ?? "0");
+  if (Number.isFinite(length) && length > UPLOAD_MAX_BYTES) return c.json({ error: "Image must be 256KB or smaller" }, 413);
+  const bytes = new Uint8Array(await c.req.arrayBuffer());
+  try {
+    const agent = await uploadAgentAvatar({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      agentId: c.req.param("agentId"),
+      bytes,
+    });
+    return c.json({ avatar_url: agent.avatar_url, avatar_source: agent.avatar_source });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/agents/:agentId/avatar/remove", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    const agent = await removeCustomAvatar({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      agentId: c.req.param("agentId"),
+    });
+    return c.json({ avatar_url: agent.avatar_url, avatar_source: agent.avatar_source });
   } catch (error) {
     return toolError(c, error);
   }

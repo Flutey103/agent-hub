@@ -16,6 +16,7 @@ export interface Agent {
   oauth_client_id?: string | null;
   created_by?: string | null;
   avatar_url?: string | null;
+  avatar_source?: "fetch" | "upload" | null;
   client_uri?: string | null;
   logo_uri?: string | null;
   website_url?: string | null;

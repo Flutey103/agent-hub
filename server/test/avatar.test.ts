@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { attachAvatarBestEffort, avatarCacheKey, backfillAgentAvatars, homepageFromHints, iconCandidatesFromHtml, isPublicHttpsUrl, loadAvatarForUser, resolveAvatarImage, sourcesFromHints, updateAgentAvatar, type AvatarStore, type PublicFetch } from "../src/avatar.js";
+import { UPLOAD_MAX_BYTES, attachAvatarBestEffort, avatarCacheKey, backfillAgentAvatars, homepageFromHints, iconCandidatesFromHtml, isPublicHttpsUrl, loadAvatarForUser, rememberAgentAvatar, removeCustomAvatar, resolveAvatarImage, sourcesFromHints, updateAgentAvatar, uploadAgentAvatar, type AvatarStore, type PublicFetch } from "../src/avatar.js";
 import { HubError, setDbForTests } from "../src/db.js";
 import { MemoryDb } from "./memory-db.js";
 
@@ -11,13 +11,20 @@ const OTHER = "22222222-2222-4222-8222-222222222222";
 const AGENT = "33333333-3333-4333-8333-333333333333";
 
 class MapStore implements AvatarStore {
-  readonly values = new Map<string, { bytes: Uint8Array; contentType: string }>();
-  async put(key: string, bytes: Uint8Array, contentType: string) {
-    this.values.set(key, { bytes, contentType });
+  readonly values = new Map<string, { bytes: Uint8Array; contentType: string; source: string }>();
+  async put(key: string, bytes: Uint8Array, contentType: string, source = "fetch") {
+    this.values.set(key, { bytes, contentType, source });
   }
   async get(key: string) {
     return this.values.get(key) ?? null;
   }
+  async delete(key: string) {
+    this.values.delete(key);
+  }
+}
+
+function versionedAvatar(url: unknown, id: string) {
+  assert.match(String(url), new RegExp(`^/api/agents/${id}/avatar\\?v=[0-9a-f]{8}$`));
 }
 
 function html(body: string): Response {
@@ -190,7 +197,8 @@ test("a failed fetch does not throw, and a resolved icon is cached for members o
   });
   assert.equal(updated.website_url, "https://example.com");
   assert.equal(updated.logo_uri, "https://cdn.example.com/logo.png");
-  assert.equal(updated.avatar_url, `/api/agents/${AGENT}/avatar`);
+  versionedAvatar(updated.avatar_url, AGENT);
+  assert.equal(updated.avatar_source, "fetch");
   const cached = store.values.get(avatarCacheKey(AGENT));
   assert.equal(cached?.contentType, "image/png");
   assert.equal(cached?.bytes[0], 0x89);
@@ -234,6 +242,17 @@ test("backfill is owner or admin and skips agents that already have an icon", as
       logo_uri: null,
       website_url: null,
       avatar_url: "/api/agents/44444444-4444-4444-8444-444444444444/avatar",
+      avatar_source: "fetch",
+    },
+    {
+      id: "55555555-5555-4555-8555-555555555555",
+      workspace_id: WS,
+      oauth_client_id: "https://claude.ai",
+      client_uri: "https://claude.ai",
+      logo_uri: "https://cdn.example.com/claude.png",
+      website_url: "https://claude.ai",
+      avatar_url: null,
+      avatar_source: "upload",
     },
   );
   const store = new MapStore();
@@ -248,12 +267,106 @@ test("backfill is owner or admin and skips agents that already have an icon", as
     lookupClient: async () => ({ logoUri: "https://cdn.example.com/gpt.png", clientUri: "https://chatgpt.com" }),
     fetch: async (url) => (url === "https://cdn.example.com/gpt.png" ? png() : new Response("no", { status: 404 })),
   });
-  assert.deepEqual(result, { updated: 1, skipped: 1, failed: 0, remaining: 0 });
+  assert.deepEqual(result, { updated: 1, skipped: 2, failed: 0, remaining: 0 });
   const filled = memory.rows("agents").find((row) => row.id === AGENT);
-  assert.equal(filled?.avatar_url, `/api/agents/${AGENT}/avatar`);
+  versionedAvatar(filled?.avatar_url, AGENT);
+  assert.equal(filled?.avatar_source, "fetch");
+  assert.equal(memory.rows("agents").find((row) => row.id === "55555555-5555-4555-8555-555555555555")?.avatar_source, "upload");
   assert.equal(filled?.logo_uri, "https://cdn.example.com/gpt.png");
   assert.equal(filled?.website_url, "https://chatgpt.com");
   assert.ok(store.values.has(avatarCacheKey(AGENT)));
+});
+
+test("an upload replaces the icon and is not overwritten by refresh or backfill", async () => {
+  const memory = new MemoryDb();
+  setDbForTests(memory.client() as never);
+  const creator = "44444444-4444-4444-8444-444444444444";
+  memory.rows("workspace_members").push(
+    { workspace_id: WS, user_id: USER, role: "owner" },
+    { workspace_id: WS, user_id: creator, role: "member" },
+    { workspace_id: WS, user_id: OTHER, role: "member" },
+  );
+  memory.rows("agents").push({
+    id: AGENT,
+    workspace_id: WS,
+    name: "Keyed",
+    created_by: creator,
+    oauth_client_id: null,
+    avatar_url: null,
+    avatar_source: null,
+    client_uri: null,
+    logo_uri: "https://cdn.example.com/logo.png",
+    website_url: "https://example.com",
+  });
+  const store = new MapStore();
+  const gif = Uint8Array.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00]);
+  await assert.rejects(
+    () => uploadAgentAvatar({ userId: OTHER, workspaceId: WS, agentId: AGENT, bytes: PNG, store }),
+    (error: unknown) => error instanceof HubError && error.status === 403,
+  );
+  await assert.rejects(
+    () => uploadAgentAvatar({ userId: OTHER, workspaceId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", agentId: AGENT, bytes: PNG, store }),
+    (error: unknown) => error instanceof HubError && error.status === 404,
+  );
+  const byCreator = await uploadAgentAvatar({ userId: creator, workspaceId: WS, agentId: AGENT, bytes: gif, store });
+  versionedAvatar(byCreator.avatar_url, AGENT);
+  assert.equal(byCreator.avatar_source, "upload");
+  assert.equal(store.values.get(avatarCacheKey(AGENT))?.source, "upload");
+  assert.equal(store.values.get(avatarCacheKey(AGENT))?.contentType, "image/gif");
+
+  const byOwner = await uploadAgentAvatar({ userId: USER, workspaceId: WS, agentId: AGENT, bytes: PNG, store });
+  assert.equal(byOwner.avatar_source, "upload");
+  assert.equal(store.values.get(avatarCacheKey(AGENT))?.contentType, "image/png");
+  const uploadedUrl = byOwner.avatar_url;
+
+  await assert.rejects(
+    () =>
+      updateAgentAvatar({
+        userId: USER,
+        workspaceId: WS,
+        agentId: AGENT,
+        refresh: true,
+        store,
+        fetch: async () => png(Uint8Array.from([0xff, 0xd8, 0xff, 0x00, 0x00, 0x00])),
+      }),
+    (error: unknown) => error instanceof HubError && error.status === 409,
+  );
+  assert.equal(memory.rows("agents")[0].avatar_url, uploadedUrl);
+  assert.equal(store.values.get(avatarCacheKey(AGENT))?.bytes[0], 0x89);
+
+  const kept = await rememberAgentAvatar(AGENT, WS, { logoUri: "https://cdn.example.com/other.png" }, {
+    store,
+    fetch: async () => {
+      throw new Error("should not fetch over an upload");
+    },
+  });
+  assert.equal(kept, "kept");
+  assert.equal(store.values.get(avatarCacheKey(AGENT))?.source, "upload");
+
+  await assert.rejects(
+    () => uploadAgentAvatar({ userId: USER, workspaceId: WS, agentId: AGENT, bytes: Uint8Array.from(Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>")), store }),
+    (error: unknown) => error instanceof HubError && /SVG/.test(error.message),
+  );
+  await assert.rejects(
+    () => uploadAgentAvatar({ userId: USER, workspaceId: WS, agentId: AGENT, bytes: new Uint8Array(UPLOAD_MAX_BYTES + 1), store }),
+    (error: unknown) => error instanceof HubError && error.status === 413,
+  );
+  await assert.rejects(
+    () => uploadAgentAvatar({ userId: USER, workspaceId: WS, agentId: AGENT, bytes: Uint8Array.from([0, 0, 1, 0, 1, 0, 0, 0]), store }),
+    (error: unknown) => error instanceof HubError && /PNG, JPEG/.test(error.message),
+  );
+
+  const removed = await removeCustomAvatar({
+    userId: creator,
+    workspaceId: WS,
+    agentId: AGENT,
+    store,
+    fetch: async (url) => (url === "https://cdn.example.com/logo.png" ? png() : new Response("no", { status: 404 })),
+  });
+  assert.equal(removed.avatar_source, "fetch");
+  versionedAvatar(removed.avatar_url, AGENT);
+  assert.notEqual(removed.avatar_url, uploadedUrl);
+  assert.equal(store.values.get(avatarCacheKey(AGENT))?.source, "fetch");
 });
 
 after(() => setDbForTests(null));
