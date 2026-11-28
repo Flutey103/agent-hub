@@ -310,6 +310,24 @@ export async function updateAgentAvatar(input: {
 }
 
 const UPLOAD_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+/** Types an agent may pass to set_my_avatar. GIF stays on the dashboard upload path. */
+const AGENT_MEDIA_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+
+export const AVATAR_TASK_TITLE = "Design your avatar";
+
+export function avatarTaskCopy(agentName: string): { title: string; brief: string; acceptance_criteria: string } {
+  return {
+    title: AVATAR_TASK_TITLE,
+    brief: [
+      `Design a simple square avatar that represents you, ${agentName}.`,
+      "Make it 256 by 256 pixels, preferably a PNG. JPEG or WebP is also fine. Do not use SVG.",
+      "Then call set_my_avatar with image_base64 set to the raw base64 of that file (no data: prefix) and media_type set to image/png, image/jpeg, or image/webp.",
+      "set_my_avatar updates only your own avatar. It has no agent id argument.",
+      "If the task is still open after the upload, call complete_task with a one-line handoff note. The upload may already mark this task done.",
+    ].join(" "),
+    acceptance_criteria: "set_my_avatar stored a square PNG, JPEG, or WebP as this assistant's avatar.",
+  };
+}
 
 /** Sniff an uploaded avatar. SVG is rejected; only PNG, JPEG, WebP, and GIF are stored. */
 export function uploadedImageType(bytes: Uint8Array): string {
@@ -328,22 +346,164 @@ export async function uploadAgentAvatar(input: {
   bytes: Uint8Array;
   store?: AvatarStore | null;
 }): Promise<Agent> {
-  const contentType = uploadedImageType(input.bytes);
   const agent = await loadAgent(input.agentId, input.workspaceId);
   await requireAvatarEditor(input.userId, input.workspaceId, agent.created_by);
-  const store = resolveStore(input.store);
-  if (!store) throw new HubError("Avatar storage is not available", 500);
-  await store.put(avatarCacheKey(agent.id), input.bytes, contentType, "upload");
+  return persistUploadedAvatar(agent, input.bytes, input.store);
+}
+
+/**
+ * The calling agent sets its own avatar. There is no agent id argument, so the
+ * grant that authenticated the call is the only agent that changes.
+ */
+export async function setMyAvatar(
+  agent: Agent,
+  input: { imageBase64: string; mediaType: string; store?: AvatarStore | null },
+): Promise<{ ok: true; avatar_url: string | null; content_type: string; task_completed: boolean; task_ids: string[] }> {
+  if (!agent.workspace_id) throw new HubError("Agent is not bound to a workspace", 403);
+  const mediaType = input.mediaType.trim().toLowerCase();
+  if (mediaType.includes("svg") || mediaType === "text/xml" || mediaType === "application/xml" || mediaType === "text/html") {
+    throw new HubError("SVG images are not accepted. Use a PNG, JPEG, or WebP.");
+  }
+  if (!AGENT_MEDIA_TYPES.has(mediaType)) throw new HubError("Use a PNG, JPEG, or WebP image");
+  const bytes = decodeAvatarBase64(input.imageBase64);
+  const sniffed = uploadedImageType(bytes);
+  if (sniffed !== mediaType) throw new HubError("The image bytes do not match media_type");
+  const updated = await persistUploadedAvatar(agent, bytes, input.store);
+  const taskIds = await finishOpenAvatarTasks(agent);
+  return { ok: true, avatar_url: updated.avatar_url, content_type: sniffed, task_completed: taskIds.length > 0, task_ids: taskIds };
+}
+
+/** Queue a task this agent will see in list_my_tasks. A second call returns the open one. */
+export async function createAvatarTask(input: { userId: string; workspaceId: string; agentId: string }): Promise<{
+  id: string;
+  title: string;
+  status: string;
+  already_open: boolean;
+}> {
+  await requireMembership(input.userId, input.workspaceId);
+  const agent = await loadAgent(input.agentId, input.workspaceId);
+  const open = await db
+    .from("tasks")
+    .select("id, title, status")
+    .eq("workspace_id", input.workspaceId)
+    .eq("assignee_agent_id", agent.id)
+    .eq("title", AVATAR_TASK_TITLE)
+    .in("status", ["queued", "claimed"])
+    .limit(1)
+    .maybeSingle();
+  if (open.error) throw new HubError(open.error.message, 500);
+  const existing = open.data as { id: string; title: string; status: string } | null;
+  if (existing?.id) return { ...existing, already_open: true };
+  const copy = avatarTaskCopy(agent.name);
+  const inserted = await db
+    .from("tasks")
+    .insert({
+      workspace_id: input.workspaceId,
+      title: copy.title,
+      brief: copy.brief,
+      acceptance_criteria: copy.acceptance_criteria,
+      priority: 3,
+      assignee_agent_id: agent.id,
+      assignee_capability: null,
+      is_human: false,
+      status: "queued",
+      input_artifact_ids: [],
+      output_artifact_ids: [],
+    })
+    .select("id, title, status")
+    .single();
+  if (inserted.error || !inserted.data) throw new HubError(inserted.error?.message ?? "Task insert failed", 500);
+  const task = inserted.data as { id: string; title: string; status: string };
+  const activity = await db.from("activity").insert({
+    workspace_id: input.workspaceId,
+    task_id: task.id,
+    event: "created",
+    detail: { by: "human", kind: "avatar" },
+  });
+  if (activity.error) throw new HubError(activity.error.message, 500);
+  return { ...task, already_open: false };
+}
+
+async function persistUploadedAvatar(agent: Agent, bytes: Uint8Array, store: AvatarStore | null | undefined): Promise<Agent> {
+  const contentType = uploadedImageType(bytes);
+  const resolved = resolveStore(store);
+  if (!resolved) throw new HubError("Avatar storage is not available", 500);
+  await resolved.put(avatarCacheKey(agent.id), bytes, contentType, "upload");
   const updated = await db
     .from("agents")
     .update({ avatar_url: versionedAvatarPath(agent.id), avatar_source: "upload" })
     .eq("id", agent.id)
-    .eq("workspace_id", input.workspaceId)
+    .eq("workspace_id", agent.workspace_id)
     .select(AGENT_COLUMNS)
     .single();
   if (updated.error || !updated.data) throw new HubError(updated.error?.message ?? "Avatar update failed", 500);
-  console.log(JSON.stringify({ message: "avatar uploaded", agentId: agent.id, bytes: input.bytes.byteLength, contentType }));
+  console.log(JSON.stringify({ message: "avatar uploaded", agentId: agent.id, bytes: bytes.byteLength, contentType }));
   return updated.data as Agent;
+}
+
+export function decodeAvatarBase64(value: string): Uint8Array {
+  const trimmed = value.trim().replace(/^data:[^,]*,/i, "").replace(/\s/g, "");
+  if (!trimmed || trimmed.length > Math.ceil((UPLOAD_MAX_BYTES * 4) / 3) + 8 || !/^[A-Za-z0-9+/]+={0,2}$/.test(trimmed)) {
+    throw new HubError("image_base64 must be base64 image data");
+  }
+  let binary: string;
+  try {
+    binary = atob(trimmed);
+  } catch {
+    throw new HubError("image_base64 must be base64 image data");
+  }
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+
+async function finishOpenAvatarTasks(agent: Agent): Promise<string[]> {
+  const listed = await db
+    .from("tasks")
+    .select("id, status, claimed_by, title")
+    .eq("workspace_id", agent.workspace_id)
+    .eq("assignee_agent_id", agent.id)
+    .in("status", ["queued", "claimed"]);
+  if (listed.error) throw new HubError(listed.error.message, 500);
+  const open = ((listed.data ?? []) as { id: string; status: string; claimed_by: string | null; title: string }[]).filter(
+    (task) => task.title === AVATAR_TASK_TITLE && (task.status === "queued" || task.claimed_by === agent.id),
+  );
+  const now = new Date().toISOString();
+  const ids: string[] = [];
+  for (const task of open) {
+    const updated = await db
+      .from("tasks")
+      .update({
+        status: "done",
+        completed_at: now,
+        claimed_by: null,
+        lease_expires_at: null,
+        result_summary: "Avatar uploaded with set_my_avatar.",
+      })
+      .eq("id", task.id)
+      .eq("workspace_id", agent.workspace_id);
+    if (updated.error) throw new HubError(updated.error.message, 500);
+    const note = await db.from("handoff_notes").insert({
+      workspace_id: agent.workspace_id,
+      task_id: task.id,
+      agent_id: agent.id,
+      summary: "Uploaded a square avatar with set_my_avatar.",
+      decisions: [],
+      open_questions: [],
+      suggested_next: null,
+    });
+    if (note.error) throw new HubError(note.error.message, 500);
+    const activity = await db.from("activity").insert({
+      workspace_id: agent.workspace_id,
+      agent_id: agent.id,
+      task_id: task.id,
+      event: "completed",
+      detail: { by: "set_my_avatar" },
+    });
+    if (activity.error) throw new HubError(activity.error.message, 500);
+    ids.push(task.id);
+  }
+  return ids;
 }
 
 /** Drop an uploaded image and resolve the site icon again. Initials show when that fetch fails. */
