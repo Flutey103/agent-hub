@@ -16,6 +16,8 @@ export interface ConsentView {
   mode: "login" | "approve";
   /** Set when a posted browser session was rejected, so the page does not submit it again. */
   sessionRejected?: "invalid" | "error";
+  /** Existing assistants this approval will reuse, one per workspace the user belongs to. */
+  reconnects?: { workspaceId: string; agentName: string }[];
 }
 
 /** Stable asset emitted by the web build. The worker HTML is no-store; this file is the session bridge. */
@@ -121,11 +123,19 @@ function clientBlurb(view: ConsentView): string {
     ? `<p class="warn"><strong>This sends access to an app on your computer.</strong> Continue only if you just started signing in from it.</p>`
     : "";
   const scopes = view.scope.length ? escapeHtml(view.scope.join(", ")) : "mcp";
+  const reconnects = view.reconnects ?? [];
+  const reconnect =
+    reconnects.length > 0
+      ? `<p class="notice">Reconnecting ${reconnects
+          .map((item) => `<strong>${escapeHtml(item.agentName)}</strong>`)
+          .join(", ")}. Approving keeps that assistant and its tasks instead of adding another.</p>`
+      : `<p class="muted">Approving registers a new agent in the workspace you pick. Scope: ${scopes}.</p>`;
   return `
     <h1>Allow ${name} to connect?</h1>
     <p>${origin} Access will be sent to <strong>${escapeHtml(view.redirectHost)}</strong>.</p>
     ${loopback}
-    <p class="muted">Approving registers a new agent in the workspace you pick. Scope: ${scopes}.</p>
+    ${reconnect}
+    ${reconnects.length > 0 ? `<p class="muted">Scope: ${scopes}.</p>` : ""}
   `;
 }
 

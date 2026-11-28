@@ -6,7 +6,8 @@
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import type { User } from "@supabase/supabase-js";
-import { createAgentWithKey, publicAgent, revokeAgentKey } from "./agents-admin.js";
+import { createAgentWithKey, mergeDuplicateAgents, publicAgent, revokeAgentKey } from "./agents-admin.js";
+import { avatarCacheKey } from "./avatar.js";
 import { UPLOAD_MAX_BYTES, backfillAgentAvatars, createAvatarTask, removeCustomAvatar, serveAgentAvatar, updateAgentAvatar, uploadAgentAvatar } from "./avatar.js";
 import { authenticateAgent, authenticateUser, bearerFrom } from "./auth.js";
 import { db, HubError } from "./db.js";
@@ -206,6 +207,22 @@ api.post("/workspaces/:workspaceId/agents/:agentId/avatar/upload", async (c) => 
       bytes,
     });
     return c.json({ avatar_url: agent.avatar_url, avatar_source: agent.avatar_source });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/agents/merge-duplicates", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const kv = c.env.OAUTH_KV;
+  try {
+    const result = await mergeDuplicateAgents({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      deleteAvatar: kv ? async (agentId) => { await kv.delete(avatarCacheKey(agentId)); } : undefined,
+    });
+    return c.json(result);
   } catch (error) {
     return toolError(c, error);
   }

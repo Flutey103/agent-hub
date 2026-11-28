@@ -37,6 +37,7 @@ async function database(): Promise<PGlite> {
     "supabase/migrations/20261128120000_provision_personal_workspace.sql",
     "supabase/migrations/20261128130000_agent_avatars.sql",
     "supabase/migrations/20261128150000_agent_avatar_source.sql",
+    "supabase/migrations/20261128160000_agent_connection_key.sql",
   ]) {
     await db.exec(readFileSync(resolve(root, file), "utf8"));
   }
@@ -192,6 +193,24 @@ test("RLS and hub functions refuse cross-tenant access", { timeout: 120_000 }, a
     [taskB.rows[0].id],
   );
   assert.equal(activity.rows[0].workspace_id, workspaceB.id);
+
+  await db.query(
+    `insert into agents (workspace_id, slug, name, provider, created_by, connection_key)
+     values ($1, 'chat-one', 'ChatGPT', 'openai', $2, 'chatgpt@chatgpt.com')`,
+    [workspaceA.id, USER_A],
+  );
+  await assert.rejects(() =>
+    db.query(
+      `insert into agents (workspace_id, slug, name, provider, created_by, connection_key)
+       values ($1, 'chat-two', 'ChatGPT again', 'openai', $2, 'chatgpt@chatgpt.com')`,
+      [workspaceA.id, USER_A],
+    ),
+  );
+  await db.query(
+    `insert into agents (workspace_id, slug, name, provider, created_by, connection_key)
+     values ($1, 'chat-other-user', 'ChatGPT', 'openai', $2, 'chatgpt@chatgpt.com')`,
+    [workspaceA.id, USER_B],
+  );
 
   await db.close();
 });

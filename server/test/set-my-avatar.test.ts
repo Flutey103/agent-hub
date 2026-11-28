@@ -47,6 +47,7 @@ function agent(id: string, workspaceId: string, name: string): Agent {
     client_uri: null,
     logo_uri: null,
     website_url: null,
+    connection_key: null,
   };
 }
 

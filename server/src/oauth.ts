@@ -9,7 +9,8 @@
 import { AuthorizationError, CimdFetchError, type OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { createClient } from "@supabase/supabase-js";
 import type { Context } from "hono";
-import { deleteAgent, registerConnectedAgent } from "./agents-admin.js";
+import { deleteAgent, findReconnects, registerConnectedAgent } from "./agents-admin.js";
+import { connectionKey } from "./connection.js";
 import { scheduleAvatar } from "./avatar.js";
 import { prefillAgentName } from "./capabilities.js";
 import { db, HubError } from "./db.js";
@@ -192,13 +193,14 @@ async function showConsent(request: Request, oauth: OAuthHelpers): Promise<Respo
   const details = await oauth.describeConsent(oauthRequest);
   const consent = await oauth.beginConsent(oauthRequest);
   const user = await readSession(request);
+  const key = await connectionKeyFor(oauth, oauthRequest.clientId, details, oauthRequest.redirectUri);
   const view = await viewFor(user, details.clientName, consent.handle, {
     clientName: details.clientName,
     clientDomain: details.clientDomain,
     redirectHost: details.redirectHost,
     redirectIsLoopback: details.redirectIsLoopback,
     scope: grantedScope(details.scope),
-  });
+  }, undefined, undefined, key);
   return html(renderConsentPage(view), consent.headers);
 }
 
@@ -206,21 +208,47 @@ async function viewFor(
   user: SessionUser | null,
   clientName: string,
   handle: string,
-  base: Omit<ConsentView, "handle" | "mode" | "email" | "workspaces" | "agentName" | "sessionRejected">,
+  base: Omit<ConsentView, "handle" | "mode" | "email" | "workspaces" | "agentName" | "sessionRejected" | "reconnects">,
   error?: string,
   sessionRejected?: ConsentView["sessionRejected"],
+  key?: string | null,
 ): Promise<ConsentView> {
   if (!user) return { ...base, handle, mode: "login", error, sessionRejected };
   const workspaces = await membershipsFor(user.id);
+  const reconnects = key ? await findReconnects(user.id, key) : [];
+  const ownedIds = new Set(workspaces.map((workspace) => workspace.id));
+  const visible = reconnects.filter((item) => ownedIds.has(item.workspaceId));
+  const first = visible.find((item) => item.workspaceId === workspaces[0]?.id) ?? visible[0];
   return {
     ...base,
     handle,
     mode: "approve",
     email: user.email,
     workspaces,
-    agentName: prefillAgentName(clientName),
+    agentName: first?.agentName ?? prefillAgentName(clientName),
+    reconnects: visible,
     error,
   };
+}
+
+async function connectionKeyFor(
+  oauth: OAuthHelpers,
+  clientId: string,
+  details: { clientName: string; clientUri?: string },
+  redirectUri: string,
+): Promise<string | null> {
+  let client: { clientName?: string; clientUri?: string; redirectUris?: string[] } | null = null;
+  try {
+    client = await oauth.lookupClient(clientId);
+  } catch {
+    client = null;
+  }
+  return connectionKey({
+    clientName: client?.clientName || details.clientName,
+    clientUri: client?.clientUri ?? details.clientUri ?? null,
+    clientId,
+    redirectUris: [...(client?.redirectUris ?? []), redirectUri],
+  });
 }
 
 async function consentContext(request: Request, oauth: OAuthHelpers) {
@@ -254,20 +282,21 @@ async function submitConsent(request: Request, oauth: OAuthHelpers): Promise<Res
   if (!user) return html(renderMessagePage("Sign in required", "The approval page expired. Start again from your client."), undefined, 401);
 
   const { oauthRequest, details, base } = await consentContext(request, oauth);
+  const key = await connectionKeyFor(oauth, oauthRequest.clientId, details, oauthRequest.redirectUri);
   const owned = await membershipsFor(user.id);
   const workspaceId = String(form.get("workspace_id") ?? "");
   const preset = String(form.get("preset") ?? "all");
   const agentName = String(form.get("agent_name") ?? "").trim() || prefillAgentName(details.clientName);
   if (!owned.some((workspace) => workspace.id === workspaceId)) {
-    const view = await viewFor(user, details.clientName, handle, base, "Choose a workspace you belong to.");
+    const view = await viewFor(user, details.clientName, handle, base, "Choose a workspace you belong to.", undefined, key);
     return html(renderConsentPage(view));
   }
 
   const approved = await oauth.approveConsent(request, handle, { scope: grantedScope(oauthRequest.scope) });
-  let agentId: string | null = null;
+  let createdId: string | null = null;
   try {
     const client = await oauth.lookupClient(approved.request.clientId);
-    const agent = await registerConnectedAgent({
+    const registered = await registerConnectedAgent({
       userId: user.id,
       workspaceId,
       name: agentName,
@@ -278,6 +307,8 @@ async function submitConsent(request: Request, oauth: OAuthHelpers): Promise<Res
       logoUri: client?.logoUri ?? details.logoUri ?? null,
       redirectUris: [...(client?.redirectUris ?? []), approved.request.redirectUri],
     });
+    const agent = registered.agent;
+    if (!registered.reconnected) createdId = agent.id;
     scheduleAvatar(agent.id, workspaceId, {
       clientId: approved.request.clientId,
       clientUri: agent.client_uri,
@@ -285,20 +316,21 @@ async function submitConsent(request: Request, oauth: OAuthHelpers): Promise<Res
       websiteUrl: agent.website_url,
       redirectUris: client?.redirectUris ?? [],
     });
-    agentId = agent.id;
     const { redirectTo } = await oauth.completeAuthorization({
       request: approved.request,
       userId: user.id,
       metadata: { agentId: agent.id, workspaceId, agentName: agent.name },
       scope: approved.request.scope,
       props: { agentId: agent.id, workspaceId, userId: user.id },
+      // Old grants keep working. A new dynamic client id would not match them,
+      // and a CIMD client id is shared, so revoking would sign out other devices.
       revokeExistingGrants: false,
     });
     const headers = new Headers(approved.headers);
     headers.set("location", redirectTo);
     return new Response(null, { status: 302, headers });
   } catch (error) {
-    if (agentId) await deleteAgent(agentId, workspaceId).catch(() => {});
+    if (createdId) await deleteAgent(createdId, workspaceId).catch(() => {});
     throw error;
   }
 }
@@ -306,7 +338,8 @@ async function submitConsent(request: Request, oauth: OAuthHelpers): Promise<Res
 async function passwordLogin(request: Request, oauth: OAuthHelpers, form: FormData, handle: string): Promise<Response> {
   const email = String(form.get("email") ?? "").trim();
   const password = String(form.get("password") ?? "");
-  const { details, base } = await consentContext(request, oauth);
+  const { oauthRequest, details, base } = await consentContext(request, oauth);
+  const key = await connectionKeyFor(oauth, oauthRequest.clientId, details, oauthRequest.redirectUri);
   // A fresh client: signInWithPassword stores a user session on the client it
   // is called on, and the shared service-role client must not pick that up.
   const authClient = createClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
@@ -318,7 +351,7 @@ async function passwordLogin(request: Request, oauth: OAuthHelpers, form: FormDa
     return html(renderConsentPage(view));
   }
   const user = { id: signedIn.data.user.id, email: signedIn.data.user.email ?? null };
-  const view = await viewFor(user, details.clientName, handle, base);
+  const view = await viewFor(user, details.clientName, handle, base, undefined, undefined, key);
   const headers = new Headers();
   headers.append("set-cookie", sessionCookie(signedIn.data.session.access_token, request));
   return html(renderConsentPage(view), headers);
@@ -332,7 +365,8 @@ async function passwordLogin(request: Request, oauth: OAuthHelpers, form: FormDa
  * this page. Origin may be the string "null" because the page sends no referrer.
  */
 async function acceptBrowserSession(request: Request, oauth: OAuthHelpers, form: FormData, handle: string): Promise<Response> {
-  const { details, base } = await consentContext(request, oauth);
+  const { oauthRequest, details, base } = await consentContext(request, oauth);
+  const key = await connectionKeyFor(oauth, oauthRequest.clientId, details, oauthRequest.redirectUri);
   const fail = async (message: string, rejection: "invalid" | "error") => {
     const view = await viewFor(null, details.clientName, handle, base, message, rejection);
     return html(renderConsentPage(view));
@@ -357,7 +391,7 @@ async function acceptBrowserSession(request: Request, oauth: OAuthHelpers, form:
     const result = await db.auth.getUser(token);
     if (result.error || !result.data.user) return sessionFailureResponse(result.error ?? new Error("no user"), fail);
     const user = { id: result.data.user.id, email: result.data.user.email ?? null };
-    const view = await viewFor(user, details.clientName, handle, base);
+    const view = await viewFor(user, details.clientName, handle, base, undefined, undefined, key);
     const headers = new Headers();
     headers.append("set-cookie", sessionCookie(token, request));
     return html(renderConsentPage(view), headers);

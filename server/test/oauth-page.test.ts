@@ -38,6 +38,20 @@ test("approval page escapes the client name and defaults to every capability", (
   assert.match(html, /value="all" selected/);
   assert.match(html, /name="action" value="approve"/);
   assert.match(html, /name="action" value="deny"/);
+  const reconnect = renderConsentPage({
+    mode: "approve",
+    handle: "handle-2",
+    clientName: "ChatGPT",
+    redirectHost: "chatgpt.com",
+    redirectIsLoopback: false,
+    scope: ["mcp"],
+    email: "ada@example.com",
+    workspaces: [{ id: "ws-1", name: "Northwind", role: "owner" }],
+    agentName: "ChatGPT",
+    reconnects: [{ workspaceId: "ws-1", agentName: "ChatGPT" }],
+  });
+  assert.match(reconnect, /Reconnecting <strong>ChatGPT<\/strong>/);
+  assert.equal(reconnect.includes("registers a new agent"), false);
   assert.match(html, /claude\.ai/);
   assert.equal(html.includes("oauth-session.js"), false);
   assert.equal(html.includes("access_token"), false);
