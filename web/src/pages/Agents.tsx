@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useMemo, useState, type FormEvent } from "react"
 import { AgentAvatar } from "@/components/agent-avatar"
+import { ConnectorCards } from "@/components/connector-cards"
 import { DeleteIconButton } from "@/components/delete-icon-button"
 import { AvatarUpload } from "@/components/avatar-upload"
 import { toast } from "sonner"
@@ -18,12 +19,6 @@ import { usePreviewLock } from "@/lib/task-actions"
 import { timeAgo, type Agent, type ToolCall } from "@/lib/types"
 import { usePageTitle } from "@/lib/utils"
 import { useWorkspace } from "@/lib/workspace"
-
-const CLIENTS = [
-  { name: "Claude", steps: ["Open Settings, then Connectors.", "Add a custom connector.", "Paste the MCP URL.", "Sign in when asked and approve the assistant."] },
-  { name: "ChatGPT", steps: ["Open Settings, then Apps or Connectors.", "Create a new app.", "Paste the same MCP URL.", "Approve it on the consent screen."] },
-  { name: "Grok", steps: ["On grok.com, add the MCP URL as a custom connector.", "Or call the REST tools with an API key as Authorization: Bearer ah_….", "Approve the connector if the browser asks."] },
-]
 
 function mcpEndpoint() {
   if (SERVER_URL) return `${SERVER_URL.replace(/\/$/, "")}/mcp`
@@ -194,18 +189,7 @@ export default function AgentsPage() {
             {copied ? "Copied" : "Copy"}
           </Button>
         </div>
-        <div className="grid gap-3 lg:grid-cols-3">
-          {CLIENTS.map((client) => (
-            <article key={client.name} className="rounded-lg border p-3">
-              <h3 className="font-medium">{client.name}</h3>
-              <ol className="mt-2 list-decimal space-y-1 pl-4 text-sm text-muted-foreground">
-                {client.steps.map((step) => (
-                  <li key={step}>{step}</li>
-                ))}
-              </ol>
-            </article>
-          ))}
-        </div>
+        <ConnectorCards agents={rows} />
       </section>
 
       <section className="space-y-3 rounded-lg border p-4">

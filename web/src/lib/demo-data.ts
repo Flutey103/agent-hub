@@ -41,6 +41,7 @@ export const demoAgents: Agent[] = [
     avatar_source: "fetch",
     client_uri: "https://claude.ai",
     website_url: "https://claude.ai",
+    connection_key: "claude@claude.ai",
   },
   {
     id: "agent-grok",
@@ -61,6 +62,7 @@ export const demoAgents: Agent[] = [
     avatar_source: "fetch",
     client_uri: "https://grok.com",
     website_url: "https://grok.com",
+    connection_key: "grok@grok.com",
   },
   {
     id: "agent-gpt",
@@ -80,7 +82,27 @@ export const demoAgents: Agent[] = [
     avatar_url: previewAvatar("AI", "#10a37f", "#f0fdf8"),
     avatar_source: "upload",
     website_url: "https://chatgpt.com",
+    connection_key: "chatgpt@chatgpt.com",
     logo_uri: null,
+  },
+  {
+    id: "agent-writer",
+    slug: "writer",
+    name: "Writer",
+    provider: "anthropic",
+    model: null,
+    mode: "connected",
+    capabilities: ["long-form-writing"],
+    system_prompt: null,
+    is_active: false,
+    last_seen_at: ago(5 * 24 * 60 * minute),
+    workspace_id: "ws-north",
+    has_api_key: true,
+    oauth_client_id: null,
+    created_by: demoUserId,
+    avatar_url: previewAvatar("W", "#78716c", "#fafaf9"),
+    avatar_source: "upload",
+    connection_key: null,
   },
 ]
 

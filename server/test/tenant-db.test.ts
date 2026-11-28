@@ -39,6 +39,7 @@ async function database(): Promise<PGlite> {
     "supabase/migrations/20261128150000_agent_avatar_source.sql",
     "supabase/migrations/20261128160000_agent_connection_key.sql",
     "supabase/migrations/20261128170000_task_created_by.sql",
+    "supabase/migrations/20261128180000_agent_connection_key_select.sql",
   ]) {
     await db.exec(readFileSync(resolve(root, file), "utf8"));
   }
@@ -135,7 +136,7 @@ test("RLS and hub functions refuse cross-tenant access", { timeout: 120_000 }, a
     const members = await tx.query<{ n: number }>("select count(*)::int as n from workspace_members where user_id = $1", [USER_B]);
     assert.equal(members.rows[0].n, 0);
     const badge = await tx.query<{ has_api_key: boolean; avatar_url: string | null; avatar_source: string | null }>(
-      "select has_api_key, avatar_url, avatar_source, client_uri, logo_uri, website_url from agents where id = $1",
+      "select has_api_key, avatar_url, avatar_source, client_uri, logo_uri, website_url, connection_key from agents where id = $1",
       [agentA.rows[0].id],
     );
     assert.equal(badge.rows[0].has_api_key, true);
