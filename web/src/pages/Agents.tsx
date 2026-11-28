@@ -122,6 +122,17 @@ export default function AgentsPage() {
     await qc.invalidateQueries({ queryKey: ["agents"] })
   }
 
+  async function askForAvatar(agent: Agent) {
+    if (locked("Asking for an avatar")) return
+    setError(null)
+    try {
+      const created = await serverSend<{ already_open: boolean }>("POST", `/workspaces/${workspaceId}/agents/${agent.id}/avatar-task`)
+      toast(created.already_open ? "That task is already waiting" : "Task created. They'll see it on their next check-in.")
+    } catch (askError) {
+      setError((askError as Error).message)
+    }
+  }
+
   async function refreshIcons() {
     if (locked("Refreshing icons")) return
     setError(null)
@@ -220,30 +231,35 @@ export default function AgentsPage() {
       ) : (
         <div className="grid gap-3 md:grid-cols-2">
           {rows.map((agent) => (
-            <button key={agent.id} type="button" className="rounded-lg border p-4 text-left" onClick={() => setProfile(agent)}>
-              <div className="flex items-center gap-3">
-                <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="md" />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-medium">{agent.name}</span>
-                    <span className={`size-2 shrink-0 rounded-full ${agent.last_seen_at ? "bg-emerald-500" : "bg-amber-500"}`} />
+            <article key={agent.id} className="rounded-lg border p-4">
+              <button type="button" className="w-full text-left" onClick={() => setProfile(agent)}>
+                <div className="flex items-center gap-3">
+                  <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="md" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate font-medium">{agent.name}</span>
+                      <span className={`size-2 shrink-0 rounded-full ${agent.last_seen_at ? "bg-emerald-500" : "bg-amber-500"}`} />
+                    </div>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {agent.provider} · {agent.mode} · {agent.last_seen_at ? `seen ${timeAgo(agent.last_seen_at)}` : "waiting for the first call"}
+                      {!agent.is_active ? " · inactive" : ""}
+                    </p>
                   </div>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {agent.provider} · {agent.mode} · {agent.last_seen_at ? `seen ${timeAgo(agent.last_seen_at)}` : "waiting for the first call"}
-                    {!agent.is_active ? " · inactive" : ""}
-                  </p>
                 </div>
-              </div>
-              <div className="mt-2 flex flex-wrap gap-1">
-                {agent.capabilities.slice(0, 4).map((capability) => (
-                  <span key={capability} className="rounded-full border px-2 py-0.5 text-xs">
-                    {capability}
-                  </span>
-                ))}
-                {agent.oauth_client_id ? <span className="rounded-full border px-2 py-0.5 text-xs">OAuth</span> : null}
-                {agent.has_api_key ? <span className="rounded-full border px-2 py-0.5 text-xs">API key</span> : null}
-              </div>
-            </button>
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {agent.capabilities.slice(0, 4).map((capability) => (
+                    <span key={capability} className="rounded-full border px-2 py-0.5 text-xs">
+                      {capability}
+                    </span>
+                  ))}
+                  {agent.oauth_client_id ? <span className="rounded-full border px-2 py-0.5 text-xs">OAuth</span> : null}
+                  {agent.has_api_key ? <span className="rounded-full border px-2 py-0.5 text-xs">API key</span> : null}
+                </div>
+              </button>
+              <Button className="mt-3 w-full" variant="outline" onClick={() => void askForAvatar(agent)}>
+                Ask agent to make its avatar
+              </Button>
+            </article>
           ))}
         </div>
       )}
@@ -257,6 +273,7 @@ export default function AgentsPage() {
             activity={activity.data ?? []}
             onRevoke={() => setRevoke(liveProfile)}
             onToggle={() => void setActive(liveProfile, !liveProfile.is_active)}
+            onAsk={() => void askForAvatar(liveProfile)}
           />
         ) : null}
       </ResponsiveDialog>
@@ -275,12 +292,14 @@ function AgentProfile({
   activity,
   onRevoke,
   onToggle,
+  onAsk,
 }: {
   agent: Agent
   calls: ToolCall[]
   activity: { id: number; agent_id: string | null; event: string; created_at: string }[]
   onRevoke: () => void
   onToggle: () => void
+  onAsk: () => void
 }) {
   const { workspaceId } = useWorkspace()
   const locked = usePreviewLock()
@@ -370,6 +389,9 @@ function AgentProfile({
         ))}
         {recent.length === 0 ? <li className="text-muted-foreground">No actions recorded yet.</li> : null}
       </ul>
+      <Button className="w-full" variant="outline" onClick={onAsk}>
+        Ask agent to make its avatar
+      </Button>
       <div className="grid gap-2 sm:grid-cols-2">
         <Button variant="outline" onClick={onToggle}>
           {agent.is_active ? "Deactivate" : "Reactivate"}

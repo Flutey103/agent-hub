@@ -4,6 +4,7 @@
  */
 import { z, type ZodRawShape } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
+import { setMyAvatar } from "./avatar.js";
 import { waitUntil } from "./context.js";
 import { db } from "./db.js";
 import * as hub from "./hub.js";
@@ -17,8 +18,27 @@ export interface ToolDef {
 }
 
 const uuid = z.string().uuid();
+const AVATAR_BASE64_MAX = Math.ceil((256 * 1024 * 4) / 3) + 8;
 
 export const tools: ToolDef[] = [
+  {
+    name: "set_my_avatar",
+    description:
+      "Set your own avatar. Create a simple square image that represents you, 256 by 256 pixels, as a PNG (JPEG or WebP is also fine). Pass the raw base64 and the media type. This updates only the agent making the call. It cannot change another agent's avatar, and it does not accept SVG.",
+    shape: {
+      image_base64: z
+        .string()
+        .min(1)
+        .max(AVATAR_BASE64_MAX)
+        .describe("Raw base64 of the image bytes. No data: URL prefix. Prefer a 256x256 PNG."),
+      media_type: z.enum(["image/png", "image/jpeg", "image/webp"]).describe("MIME type of image_base64. SVG is rejected."),
+    },
+    run: (agent, input) =>
+      setMyAvatar(agent, {
+        imageBase64: String(input.image_base64),
+        mediaType: String(input.media_type),
+      }),
+  },
   {
     name: "list_my_tasks",
     description: "List tasks available to you: queued tasks matching your capabilities or assigned to you, plus tasks you currently hold.",

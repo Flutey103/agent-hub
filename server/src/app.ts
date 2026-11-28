@@ -7,7 +7,7 @@ import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import type { User } from "@supabase/supabase-js";
 import { createAgentWithKey, publicAgent, revokeAgentKey } from "./agents-admin.js";
-import { UPLOAD_MAX_BYTES, backfillAgentAvatars, removeCustomAvatar, serveAgentAvatar, updateAgentAvatar, uploadAgentAvatar } from "./avatar.js";
+import { UPLOAD_MAX_BYTES, backfillAgentAvatars, createAvatarTask, removeCustomAvatar, serveAgentAvatar, updateAgentAvatar, uploadAgentAvatar } from "./avatar.js";
 import { authenticateAgent, authenticateUser, bearerFrom } from "./auth.js";
 import { db, HubError } from "./db.js";
 import { ConfigError } from "./env.js";
@@ -206,6 +206,21 @@ api.post("/workspaces/:workspaceId/agents/:agentId/avatar/upload", async (c) => 
       bytes,
     });
     return c.json({ avatar_url: agent.avatar_url, avatar_source: agent.avatar_source });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/agents/:agentId/avatar-task", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    const task = await createAvatarTask({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      agentId: c.req.param("agentId"),
+    });
+    return c.json(task);
   } catch (error) {
     return toolError(c, error);
   }
