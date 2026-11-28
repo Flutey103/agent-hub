@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useMemo, useState, type FormEvent } from "react"
 import { AgentAvatar } from "@/components/agent-avatar"
+import { DeleteIconButton } from "@/components/delete-icon-button"
 import { AvatarUpload } from "@/components/avatar-upload"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
@@ -48,7 +49,7 @@ function spark(calls: ToolCall[], agentId: string) {
 
 export default function AgentsPage() {
   usePageTitle(`Agents — ${productName}`)
-  const { workspaceId, workspace } = useWorkspace()
+  const { workspaceId, workspace, demo } = useWorkspace()
   const qc = useQueryClient()
   const locked = usePreviewLock()
   const agents = useAgents()
@@ -66,7 +67,9 @@ export default function AgentsPage() {
   const [issued, setIssued] = useState<{ name: string; apiKey: string } | null>(null)
   const [profile, setProfile] = useState<Agent | null>(null)
   const [revoke, setRevoke] = useState<Agent | null>(null)
-  const canBackfill = workspace.role === "owner" || workspace.role === "admin"
+  const [removeAgent, setRemoveAgent] = useState<Agent | null>(null)
+  const canAdmin = workspace.role === "owner" || workspace.role === "admin"
+  const canBackfill = canAdmin
 
   async function copy(text: string) {
     await navigator.clipboard.writeText(text)
@@ -120,6 +123,23 @@ export default function AgentsPage() {
       return
     }
     await qc.invalidateQueries({ queryKey: ["agents"] })
+  }
+
+  async function confirmDeleteAgent() {
+    if (!removeAgent) return
+    if (locked("Deleting an assistant")) return
+    const target = removeAgent
+    const snapshot = qc.getQueryData<Agent[]>(["agents", workspaceId, demo])
+    qc.setQueryData<Agent[]>(["agents", workspaceId, demo], (current) => current?.filter((item) => item.id !== target.id))
+    setProfile(null)
+    setRemoveAgent(null)
+    try {
+      await serverSend("DELETE", `/workspaces/${workspaceId}/agents/${target.id}`)
+      toast("Assistant deleted")
+    } catch (deleteError) {
+      qc.setQueryData(["agents", workspaceId, demo], snapshot)
+      setError((deleteError as Error).message)
+    }
   }
 
   async function askForAvatar(agent: Agent) {
@@ -232,30 +252,33 @@ export default function AgentsPage() {
         <div className="grid gap-3 md:grid-cols-2">
           {rows.map((agent) => (
             <article key={agent.id} className="rounded-lg border p-4">
-              <button type="button" className="w-full text-left" onClick={() => setProfile(agent)}>
-                <div className="flex items-center gap-3">
-                  <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="md" />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate font-medium">{agent.name}</span>
-                      <span className={`size-2 shrink-0 rounded-full ${agent.last_seen_at ? "bg-emerald-500" : "bg-amber-500"}`} />
+              <div className="flex items-start gap-1">
+                <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setProfile(agent)}>
+                  <div className="flex items-center gap-3">
+                    <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="md" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-medium">{agent.name}</span>
+                        <span className={`size-2 shrink-0 rounded-full ${agent.last_seen_at ? "bg-emerald-500" : "bg-amber-500"}`} />
+                      </div>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {agent.provider} · {agent.mode} · {agent.last_seen_at ? `seen ${timeAgo(agent.last_seen_at)}` : "waiting for the first call"}
+                        {!agent.is_active ? " · inactive" : ""}
+                      </p>
                     </div>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {agent.provider} · {agent.mode} · {agent.last_seen_at ? `seen ${timeAgo(agent.last_seen_at)}` : "waiting for the first call"}
-                      {!agent.is_active ? " · inactive" : ""}
-                    </p>
                   </div>
-                </div>
-                <div className="mt-2 flex flex-wrap gap-1">
-                  {agent.capabilities.slice(0, 4).map((capability) => (
-                    <span key={capability} className="rounded-full border px-2 py-0.5 text-xs">
-                      {capability}
-                    </span>
-                  ))}
-                  {agent.oauth_client_id ? <span className="rounded-full border px-2 py-0.5 text-xs">OAuth</span> : null}
-                  {agent.has_api_key ? <span className="rounded-full border px-2 py-0.5 text-xs">API key</span> : null}
-                </div>
-              </button>
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {agent.capabilities.slice(0, 4).map((capability) => (
+                      <span key={capability} className="rounded-full border px-2 py-0.5 text-xs">
+                        {capability}
+                      </span>
+                    ))}
+                    {agent.oauth_client_id ? <span className="rounded-full border px-2 py-0.5 text-xs">OAuth</span> : null}
+                    {agent.has_api_key ? <span className="rounded-full border px-2 py-0.5 text-xs">API key</span> : null}
+                  </div>
+                </button>
+                {!agent.is_active && canAdmin ? <DeleteIconButton label="Delete agent" onClick={() => setRemoveAgent(agent)} /> : null}
+              </div>
               <Button className="mt-3 w-full" variant="outline" onClick={() => void askForAvatar(agent)}>
                 Ask agent to make its avatar
               </Button>
@@ -274,8 +297,20 @@ export default function AgentsPage() {
             onRevoke={() => setRevoke(liveProfile)}
             onToggle={() => void setActive(liveProfile, !liveProfile.is_active)}
             onAsk={() => void askForAvatar(liveProfile)}
+            canDelete={!liveProfile.is_active && canAdmin}
+            onDelete={() => setRemoveAgent(liveProfile)}
           />
         ) : null}
+      </ResponsiveDialog>
+      <ResponsiveDialog
+        open={Boolean(removeAgent)}
+        onOpenChange={(open) => !open && setRemoveAgent(null)}
+        title="Delete this assistant?"
+        description="Tasks it is holding return to the queue. History stays, without its name. Its API key and sign-in stop working."
+      >
+        <Button variant="destructive" className="w-full" onClick={() => void confirmDeleteAgent()}>
+          Delete assistant
+        </Button>
       </ResponsiveDialog>
       <ResponsiveDialog open={Boolean(revoke)} onOpenChange={(open) => !open && setRevoke(null)} title="Revoke API key?" description="The assistant will have to be given a new key.">
         <Button variant="destructive" className="w-full" onClick={() => void confirmRevoke()}>
@@ -293,6 +328,8 @@ function AgentProfile({
   onRevoke,
   onToggle,
   onAsk,
+  canDelete,
+  onDelete,
 }: {
   agent: Agent
   calls: ToolCall[]
@@ -300,6 +337,8 @@ function AgentProfile({
   onRevoke: () => void
   onToggle: () => void
   onAsk: () => void
+  canDelete: boolean
+  onDelete: () => void
 }) {
   const { workspaceId } = useWorkspace()
   const locked = usePreviewLock()
@@ -336,9 +375,10 @@ function AgentProfile({
     <div className="space-y-3">
       <div className="flex items-center gap-3">
         <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="lg" />
-        <p className="text-sm text-muted-foreground">
+        <p className="min-w-0 flex-1 text-sm text-muted-foreground">
         {agent.last_seen_at ? `Last seen ${timeAgo(agent.last_seen_at)}` : "Waiting for the first call"} · {agent.mode}
         </p>
+        {canDelete ? <DeleteIconButton label="Delete agent" onClick={onDelete} /> : null}
       </div>
       <AvatarUpload agent={agent} />
       <form

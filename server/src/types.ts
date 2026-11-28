@@ -48,6 +48,7 @@ export interface Task {
   output_artifact_ids: string[];
   result_summary: string | null;
   created_by_agent: string | null;
+  created_by: string | null;
   created_at: string;
   updated_at: string;
   completed_at: string | null;

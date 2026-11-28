@@ -1,16 +1,18 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { ArrowLeft } from "lucide-react"
 import { useState } from "react"
-import { Link, useParams } from "react-router-dom"
+import { Link, useNavigate, useParams } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
 import { AgentAvatar, AgentIdentity, findAgent } from "@/components/agent-avatar"
+import { DeleteIconButton } from "@/components/delete-icon-button"
 import { MarkdownView } from "@/components/markdown-view"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/input"
 import { ErrorText, LoadingBlock, StatusLabel } from "@/components/ui-bits"
 import { useAgents, useArtifactsByIds, useHandoffNotes, useTask, useToolCalls } from "@/lib/queries"
+import { serverSend } from "@/lib/api"
 import { approveTask, cancelTask, refreshWork, requestTaskChanges, usePreviewLock } from "@/lib/task-actions"
 import { PRIORITY_LABEL, timeAgo, type Artifact } from "@/lib/types"
 import { usePageTitle } from "@/lib/utils"
@@ -18,8 +20,9 @@ import { usePaths, useWorkspace } from "@/lib/workspace"
 
 export default function TaskDetailPage() {
   const { id } = useParams()
+  const navigate = useNavigate()
   const paths = usePaths()
-  const { workspaceId } = useWorkspace()
+  const { workspaceId, workspace, userId, demo } = useWorkspace()
   const qc = useQueryClient()
   const locked = usePreviewLock()
   const taskQuery = useTask(id)
@@ -32,6 +35,7 @@ export default function TaskDetailPage() {
   const artifacts = useArtifactsByIds(ids)
   const [summary, setSummary] = useState("")
   const [changesOpen, setChangesOpen] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -45,6 +49,22 @@ export default function TaskDetailPage() {
   const inputs = (artifacts.data ?? []).filter((artifact) => task.input_artifact_ids.includes(artifact.id))
   const outputs = (artifacts.data ?? []).filter((artifact) => task.output_artifact_ids.includes(artifact.id))
   const canAct = ["awaiting_human", "in_review", "queued", "claimed"].includes(task.status)
+  const canDelete = workspace.role === "owner" || workspace.role === "admin" || Boolean(userId && task.created_by && task.created_by === userId)
+
+  async function removeTask() {
+    if (locked("Deleting a task")) return
+    const snapshot = qc.getQueryData(["tasks", workspaceId, demo])
+    qc.setQueryData(["tasks", workspaceId, demo], (current: { id: string }[] | undefined) => current?.filter((item) => item.id !== task!.id))
+    setDeleteOpen(false)
+    try {
+      await serverSend("DELETE", `/workspaces/${workspaceId}/tasks/${task!.id}`)
+      toast("Task deleted")
+      navigate(paths.tasks)
+    } catch (deleteError) {
+      qc.setQueryData(["tasks", workspaceId, demo], snapshot)
+      toast.error((deleteError as Error).message)
+    }
+  }
 
   async function approve() {
     if (locked("Approving")) return
@@ -105,7 +125,10 @@ export default function TaskDetailPage() {
           <ArrowLeft className="size-4" /> Tasks
         </Link>
         <div>
-          <h1 className="text-xl font-semibold tracking-tight">{task.title}</h1>
+          <div className="flex items-start justify-between gap-2">
+            <h1 className="text-xl font-semibold tracking-tight">{task.title}</h1>
+            {canDelete ? <DeleteIconButton label="Delete task" onClick={() => setDeleteOpen(true)} /> : null}
+          </div>
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
             <StatusLabel status={task.status} />
             <span>{PRIORITY_LABEL[task.priority]}</span>
@@ -179,6 +202,16 @@ export default function TaskDetailPage() {
           </div>
         </aside>
       ) : null}
+      <ResponsiveDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title="Delete this task?"
+        description="Notes and the activity for this task are removed. Documents and facts stay. Follow-up tasks stay in the list on their own."
+      >
+        <Button variant="destructive" className="w-full" onClick={() => void removeTask()}>
+          Delete task
+        </Button>
+      </ResponsiveDialog>
       <ResponsiveDialog open={changesOpen} onOpenChange={setChangesOpen} title="Request changes" description="The task returns to the queue with your note.">
         <Textarea value={summary} onChange={(event) => setSummary(event.target.value)} placeholder="What should change?" />
         <Button className="mt-3 w-full" disabled={busy} onClick={() => void sendBack()}>

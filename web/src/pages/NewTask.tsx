@@ -17,7 +17,7 @@ export default function NewTaskPage() {
   const navigate = useNavigate()
   const paths = usePaths()
   const qc = useQueryClient()
-  const { workspaceId } = useWorkspace()
+  const { workspaceId, userId } = useWorkspace()
   const locked = usePreviewLock()
   const { data: agents = [] } = useAgents()
   const { data: artifacts = [] } = useArtifacts()
@@ -58,6 +58,7 @@ export default function NewTaskPage() {
       assignee_agent_id: route.startsWith("agent:") ? route.slice(6) : null,
       is_human: route === "human",
       status: route === "human" ? "awaiting_human" : "queued",
+      created_by: userId,
       review_by_capability: reviewBy === "none" ? null : reviewBy,
       input_artifact_ids: inputIds,
     }
