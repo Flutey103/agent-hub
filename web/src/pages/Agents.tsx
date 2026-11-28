@@ -48,7 +48,7 @@ function spark(calls: ToolCall[], agentId: string) {
 
 export default function AgentsPage() {
   usePageTitle(`Agents — ${productName}`)
-  const { workspaceId, workspace } = useWorkspace()
+  const { workspaceId, workspace, demo } = useWorkspace()
   const qc = useQueryClient()
   const locked = usePreviewLock()
   const agents = useAgents()
@@ -66,7 +66,9 @@ export default function AgentsPage() {
   const [issued, setIssued] = useState<{ name: string; apiKey: string } | null>(null)
   const [profile, setProfile] = useState<Agent | null>(null)
   const [revoke, setRevoke] = useState<Agent | null>(null)
-  const canBackfill = workspace.role === "owner" || workspace.role === "admin"
+  const [removeAgent, setRemoveAgent] = useState<Agent | null>(null)
+  const canAdmin = workspace.role === "owner" || workspace.role === "admin"
+  const canBackfill = canAdmin
 
   async function copy(text: string) {
     await navigator.clipboard.writeText(text)
@@ -120,6 +122,23 @@ export default function AgentsPage() {
       return
     }
     await qc.invalidateQueries({ queryKey: ["agents"] })
+  }
+
+  async function confirmDeleteAgent() {
+    if (!removeAgent) return
+    if (locked("Deleting an assistant")) return
+    const target = removeAgent
+    const snapshot = qc.getQueryData<Agent[]>(["agents", workspaceId, demo])
+    qc.setQueryData<Agent[]>(["agents", workspaceId, demo], (current) => current?.filter((item) => item.id !== target.id))
+    setProfile(null)
+    setRemoveAgent(null)
+    try {
+      await serverSend("DELETE", `/workspaces/${workspaceId}/agents/${target.id}`)
+      toast("Assistant deleted")
+    } catch (deleteError) {
+      qc.setQueryData(["agents", workspaceId, demo], snapshot)
+      setError((deleteError as Error).message)
+    }
   }
 
   async function askForAvatar(agent: Agent) {
@@ -274,8 +293,20 @@ export default function AgentsPage() {
             onRevoke={() => setRevoke(liveProfile)}
             onToggle={() => void setActive(liveProfile, !liveProfile.is_active)}
             onAsk={() => void askForAvatar(liveProfile)}
+            canDelete={!liveProfile.is_active && canAdmin}
+            onDelete={() => setRemoveAgent(liveProfile)}
           />
         ) : null}
+      </ResponsiveDialog>
+      <ResponsiveDialog
+        open={Boolean(removeAgent)}
+        onOpenChange={(open) => !open && setRemoveAgent(null)}
+        title="Delete this assistant?"
+        description="Tasks it is holding return to the queue. History stays, without its name. Its API key and sign-in stop working."
+      >
+        <Button variant="destructive" className="w-full" onClick={() => void confirmDeleteAgent()}>
+          Delete assistant
+        </Button>
       </ResponsiveDialog>
       <ResponsiveDialog open={Boolean(revoke)} onOpenChange={(open) => !open && setRevoke(null)} title="Revoke API key?" description="The assistant will have to be given a new key.">
         <Button variant="destructive" className="w-full" onClick={() => void confirmRevoke()}>
@@ -293,6 +324,8 @@ function AgentProfile({
   onRevoke,
   onToggle,
   onAsk,
+  canDelete,
+  onDelete,
 }: {
   agent: Agent
   calls: ToolCall[]
@@ -300,6 +333,8 @@ function AgentProfile({
   onRevoke: () => void
   onToggle: () => void
   onAsk: () => void
+  canDelete: boolean
+  onDelete: () => void
 }) {
   const { workspaceId } = useWorkspace()
   const locked = usePreviewLock()
@@ -399,6 +434,11 @@ function AgentProfile({
         {agent.has_api_key ? (
           <Button variant="destructive" onClick={onRevoke}>
             Revoke key
+          </Button>
+        ) : null}
+        {canDelete ? (
+          <Button variant="destructive" className={agent.has_api_key ? "" : "sm:col-span-2"} onClick={onDelete}>
+            Delete assistant
           </Button>
         ) : null}
       </div>

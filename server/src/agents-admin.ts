@@ -280,20 +280,92 @@ function pickSurvivor(group: (Agent & { created_at?: string })[]): Agent & { cre
 }
 
 async function repointAgent(workspaceId: string, duplicate: Agent, survivor: Agent): Promise<void> {
+  await retargetAgent(workspaceId, duplicate, survivor);
+}
+
+/** Point every agent foreign key at `to`, or null it out. A null target also returns claimed tasks to the queue. */
+export async function retargetAgent(workspaceId: string, from: { id: string; slug: string }, to: { id: string; slug: string } | null): Promise<void> {
+  if (!to) {
+    const requeued = await db
+      .from("tasks")
+      .update({ status: "queued", claimed_by: null, lease_expires_at: null })
+      .eq("workspace_id", workspaceId)
+      .eq("claimed_by", from.id)
+      .eq("status", "claimed");
+    if (requeued.error) throw new HubError(requeued.error.message, 500);
+  }
+  const targetId = to?.id ?? null;
   for (const { table, column } of REPOINT) {
-    const updated = await db.from(table).update({ [column]: survivor.id }).eq(column, duplicate.id).eq("workspace_id", workspaceId);
+    const updated = await db.from(table).update({ [column]: targetId }).eq(column, from.id).eq("workspace_id", workspaceId);
     if (updated.error) throw new HubError(updated.error.message, 500);
   }
-  if (duplicate.slug === survivor.slug) return;
+  if (to && from.slug === to.slug) return;
   const loops = await db.from("loops").select("id, stages").eq("workspace_id", workspaceId);
   if (loops.error) throw new HubError(loops.error.message, 500);
   for (const loop of (loops.data ?? []) as { id: string; stages: LoopStage[] }[]) {
     const stages = Array.isArray(loop.stages) ? loop.stages : [];
-    if (!stages.some((stage) => stage?.agent === duplicate.slug)) continue;
-    const next = stages.map((stage) => (stage?.agent === duplicate.slug ? { ...stage, agent: survivor.slug } : stage));
+    if (!stages.some((stage) => stage?.agent === from.slug)) continue;
+    const next = stages.map((stage) => retargetStage(stage, from.slug, to?.slug ?? null));
     const saved = await db.from("loops").update({ stages: next }).eq("id", loop.id).eq("workspace_id", workspaceId);
     if (saved.error) throw new HubError(saved.error.message, 500);
   }
+}
+
+function retargetStage(stage: LoopStage, fromSlug: string, toSlug: string | null): LoopStage {
+  if (stage?.agent !== fromSlug) return stage;
+  if (toSlug) return { ...stage, agent: toSlug };
+  const next = { ...stage };
+  delete next.agent;
+  return next;
+}
+
+export interface GrantRevoker {
+  listUserGrants(userId: string, options?: { cursor?: string; limit?: number }): Promise<{ items: { id: string; metadata?: { agentId?: string } | null }[]; cursor?: string }>;
+  revokeGrant(grantId: string, userId: string): Promise<void>;
+}
+
+/** Revoke grants whose metadata names this agent. Shared CIMD clients are not deleted. */
+export async function revokeAgentGrants(revoker: GrantRevoker | undefined, userId: string | null, agentId: string): Promise<number> {
+  if (!revoker || !userId) return 0;
+  let cursor: string | undefined;
+  let revoked = 0;
+  do {
+    const page = await revoker.listUserGrants(userId, { cursor, limit: 100 });
+    for (const grant of page.items) {
+      if (grant.metadata?.agentId !== agentId) continue;
+      await revoker.revokeGrant(grant.id, userId);
+      revoked += 1;
+    }
+    cursor = page.cursor;
+  } while (cursor);
+  return revoked;
+}
+
+/**
+ * Remove a deactivated agent. History stays, with this agent cleared off it.
+ * Claimed tasks go back to the queue. The API key hash disappears with the row.
+ * OAuth grants for the creating user that name this agent are revoked when a
+ * revoker is passed; any other token stops working because the row is gone.
+ */
+export async function deleteDeactivatedAgent(input: {
+  userId: string;
+  workspaceId: string;
+  agentId: string;
+  revoker?: GrantRevoker;
+  deleteAvatar?: (agentId: string) => Promise<void>;
+}): Promise<{ id: string; grants_revoked: number }> {
+  await requireWorkspaceAdmin(input.userId, input.workspaceId);
+  const existing = await db.from("agents").select(AGENT_COLUMNS).eq("id", input.agentId).eq("workspace_id", input.workspaceId).maybeSingle();
+  if (existing.error) throw new HubError(existing.error.message, 500);
+  const agent = existing.data as Agent | null;
+  if (!agent) throw new HubError("Not found", 404);
+  if (agent.is_active) throw new HubError("Deactivate the assistant before deleting it", 409);
+  await retargetAgent(input.workspaceId, agent, null);
+  const grants = await revokeAgentGrants(input.revoker, agent.created_by, agent.id);
+  if (input.deleteAvatar) await input.deleteAvatar(agent.id);
+  const removed = await db.from("agents").delete().eq("id", agent.id).eq("workspace_id", input.workspaceId);
+  if (removed.error) throw new HubError(removed.error.message, 500);
+  return { id: agent.id, grants_revoked: grants };
 }
 
 export async function deleteAgent(agentId: string, workspaceId: string): Promise<void> {

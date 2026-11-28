@@ -6,7 +6,7 @@
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import type { User } from "@supabase/supabase-js";
-import { createAgentWithKey, mergeDuplicateAgents, publicAgent, revokeAgentKey } from "./agents-admin.js";
+import { createAgentWithKey, deleteDeactivatedAgent, mergeDuplicateAgents, publicAgent, revokeAgentKey } from "./agents-admin.js";
 import { avatarCacheKey } from "./avatar.js";
 import { UPLOAD_MAX_BYTES, backfillAgentAvatars, createAvatarTask, removeCustomAvatar, serveAgentAvatar, updateAgentAvatar, uploadAgentAvatar } from "./avatar.js";
 import { authenticateAgent, authenticateUser, bearerFrom } from "./auth.js";
@@ -16,6 +16,7 @@ import { completeHumanTask, startLoop } from "./loops.js";
 import { handleMcp } from "./mcp.js";
 import { handleAuthorize } from "./oauth.js";
 import { clearSessionCookie, sessionCookie } from "./session-cookie.js";
+import { deleteWorkspaceTask } from "./tasks-admin.js";
 import { jsonSchemaFor, runTool, toolByName, tools } from "./tools.js";
 import type { Agent } from "./types.js";
 
@@ -267,6 +268,40 @@ api.post("/workspaces/:workspaceId/avatars/backfill", async (c) => {
       userId: user.id,
       workspaceId: c.req.param("workspaceId"),
       lookupClient: oauth ? (clientId) => oauth.lookupClient(clientId) : undefined,
+    });
+    return c.json(result);
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.delete("/workspaces/:workspaceId/agents/:agentId", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const kv = c.env.OAUTH_KV;
+  const oauth = c.env.OAUTH_PROVIDER;
+  try {
+    const result = await deleteDeactivatedAgent({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      agentId: c.req.param("agentId"),
+      revoker: oauth,
+      deleteAvatar: kv ? async (agentId) => { await kv.delete(avatarCacheKey(agentId)); } : undefined,
+    });
+    return c.json(result);
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.delete("/workspaces/:workspaceId/tasks/:taskId", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    const result = await deleteWorkspaceTask({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      taskId: c.req.param("taskId"),
     });
     return c.json(result);
   } catch (error) {

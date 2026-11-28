@@ -1,27 +1,53 @@
+import { useQueryClient } from "@tanstack/react-query"
 import { useMemo, useState } from "react"
 import { Link } from "react-router-dom"
+import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
+import { AgentIdentity, taskActor } from "@/components/agent-avatar"
+import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/menu"
 import { EmptyState, ErrorText, LoadingBlock, PageHeader, StatusDot, StatusLabel } from "@/components/ui-bits"
-import { AgentIdentity, taskActor } from "@/components/agent-avatar"
+import { serverSend } from "@/lib/api"
 import { useAgents, useTasks } from "@/lib/queries"
+import { usePreviewLock } from "@/lib/task-actions"
 import { PRIORITY_LABEL, STATUS_LABEL, timeAgo, type Task, type TaskStatus } from "@/lib/types"
 import { usePageTitle } from "@/lib/utils"
-import { usePaths } from "@/lib/workspace"
+import { usePaths, useWorkspace } from "@/lib/workspace"
 
 const BOARD: TaskStatus[] = ["queued", "claimed", "in_review", "awaiting_human", "done", "failed"]
 
 export default function TasksPage() {
   usePageTitle(`Tasks — ${productName}`)
   const paths = usePaths()
+  const { workspaceId, workspace, userId, demo } = useWorkspace()
+  const qc = useQueryClient()
+  const locked = usePreviewLock()
   const tasksQuery = useTasks()
   const agents = useAgents()
   const [query, setQuery] = useState("")
   const [status, setStatus] = useState("all")
   const [view, setView] = useState<"list" | "board">("list")
+  const [pending, setPending] = useState<Task | null>(null)
   const roster = agents.data
+  const canDelete = (task: Task) => workspace.role === "owner" || workspace.role === "admin" || Boolean(userId && task.created_by && task.created_by === userId)
+
+  async function confirmDelete() {
+    if (!pending) return
+    if (locked("Deleting a task")) return
+    const target = pending
+    const snapshot = qc.getQueryData<Task[]>(["tasks", workspaceId, demo])
+    qc.setQueryData<Task[]>(["tasks", workspaceId, demo], (current) => current?.filter((item) => item.id !== target.id))
+    setPending(null)
+    try {
+      await serverSend("DELETE", `/workspaces/${workspaceId}/tasks/${target.id}`)
+      toast("Task deleted")
+    } catch (deleteError) {
+      qc.setQueryData(["tasks", workspaceId, demo], snapshot)
+      toast.error((deleteError as Error).message)
+    }
+  }
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
@@ -67,20 +93,29 @@ export default function TasksPage() {
       ) : view === "list" ? (
         <div className="space-y-2">
           {filtered.map((task) => (
-            <Link key={task.id} to={paths.task(task.id)} className="block rounded-lg border p-3 hover:bg-accent">
-              <div className="flex items-start gap-2">
-                <StatusDot status={task.status} className="mt-1.5" />
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium">{task.title}</div>
-                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                    <span>{STATUS_LABEL[task.status]}</span>
-                    <span>{PRIORITY_LABEL[task.priority]}</span>
-                    <TaskWho task={task} agents={roster} />
-                    <span>{timeAgo(task.updated_at)}</span>
+            <article key={task.id} className="rounded-lg border">
+              <Link to={paths.task(task.id)} className="block p-3 hover:bg-accent">
+                <div className="flex items-start gap-2">
+                  <StatusDot status={task.status} className="mt-1.5" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-medium">{task.title}</div>
+                    <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span>{STATUS_LABEL[task.status]}</span>
+                      <span>{PRIORITY_LABEL[task.priority]}</span>
+                      <TaskWho task={task} agents={roster} />
+                      <span>{timeAgo(task.updated_at)}</span>
+                    </div>
                   </div>
                 </div>
-              </div>
-            </Link>
+              </Link>
+              {canDelete(task) ? (
+                <div className="px-3 pb-3">
+                  <Button variant="destructive" className="w-full" onClick={() => setPending(task)}>
+                    Delete task
+                  </Button>
+                </div>
+              ) : null}
+            </article>
           ))}
         </div>
       ) : (
@@ -102,13 +137,22 @@ export default function TasksPage() {
                 </h2>
                 <div className="space-y-2">
                   {cards.map((task) => (
-                    <Link key={task.id} to={paths.task(task.id)} className="block rounded-lg border p-3 hover:bg-accent">
-                      <div className="text-sm font-medium">{task.title}</div>
-                      <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{task.brief}</p>
-                      <div className="mt-2 text-xs text-muted-foreground">
-                        <TaskWho task={task} agents={roster} />
-                      </div>
-                    </Link>
+                    <article key={task.id} className="rounded-lg border">
+                      <Link to={paths.task(task.id)} className="block p-3 hover:bg-accent">
+                        <div className="text-sm font-medium">{task.title}</div>
+                        <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{task.brief}</p>
+                        <div className="mt-2 text-xs text-muted-foreground">
+                          <TaskWho task={task} agents={roster} />
+                        </div>
+                      </Link>
+                      {canDelete(task) ? (
+                        <div className="px-3 pb-3">
+                          <Button variant="destructive" className="w-full" onClick={() => setPending(task)}>
+                            Delete task
+                          </Button>
+                        </div>
+                      ) : null}
+                    </article>
                   ))}
                 </div>
               </section>
@@ -116,6 +160,16 @@ export default function TasksPage() {
           })}
         </div>
       )}
+      <ResponsiveDialog
+        open={Boolean(pending)}
+        onOpenChange={(open) => !open && setPending(null)}
+        title="Delete this task?"
+        description="Notes and the activity for this task are removed. Documents and facts stay. Follow-up tasks stay in the list on their own."
+      >
+        <Button variant="destructive" className="w-full" onClick={() => void confirmDelete()}>
+          Delete task
+        </Button>
+      </ResponsiveDialog>
     </div>
   )
 }
