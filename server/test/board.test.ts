@@ -3,6 +3,7 @@ import { after, test } from "node:test";
 import { app } from "../src/app.js";
 import { expireBoardLeases } from "../src/board.js";
 import { setDbForTests } from "../src/db.js";
+import { setLoopStorageForTests } from "../src/loop-files.js";
 import { HubError } from "../src/db.js";
 import * as hub from "../src/hub.js";
 import { runTool, toolByName } from "../src/tools.js";
@@ -341,6 +342,93 @@ test("scanning agents file one person's board and assigned agents finish it", as
   assert.equal(await expireBoardLeases(), 1);
   assert.equal(memory.rows("board_tasks").find((row) => row.title === "Stuck")?.status, "inbox");
   assert.equal(memory.rows("board_tasks").find((row) => row.title === "Stuck")?.assignee_agent_id, null);
+
+  setLoopStorageForTests({
+    async put() {},
+    async sign(path) {
+      return `https://files.example/${encodeURIComponent(path)}`;
+    },
+  });
+  const loopId = "13131313-1313-4313-8313-131313131313";
+  const loopFileId = "12121212-1212-4212-8212-121212121212";
+  const foreignFileId = "16161616-1616-4616-8616-161616161616";
+  memory.rows("loops").push({ id: loopId, workspace_id: WS_A, name: "Weekly" });
+  memory.rows("loop_files").push({
+    id: loopFileId,
+    workspace_id: WS_A,
+    loop_id: loopId,
+    loop_run_id: "14141414-1414-4414-8414-141414141414",
+    step_position: 0,
+    name: "brief.md",
+    content_type: "text/markdown",
+    size_bytes: 12,
+    storage_path: `${WS_A}/run/${loopFileId}/brief.md`,
+    text_preview: "# Hello",
+    created_by_agent: AGENT_A,
+    created_at: "2026-11-29T12:00:00.000Z",
+  });
+  memory.rows("loop_files").push({
+    id: foreignFileId,
+    workspace_id: WS_B,
+    loop_id: loopId,
+    loop_run_id: "14141414-1414-4414-8414-141414141414",
+    step_position: 0,
+    name: "secret.md",
+    content_type: "text/markdown",
+    size_bytes: 6,
+    storage_path: `${WS_B}/run/${foreignFileId}/secret.md`,
+    text_preview: "secret",
+    created_by_agent: null,
+    created_at: "2026-11-29T12:00:00.000Z",
+  });
+  const owned = memory.rows("board_tasks").find((row) => row.workspace_id === WS_A && row.owner_user_id === USER_A);
+  assert.ok(owned);
+  const boardFileId = "15151515-1515-4515-8515-151515151515";
+  memory.rows("board_files").push({
+    id: boardFileId,
+    workspace_id: WS_A,
+    board_task_id: owned.id,
+    name: "note.txt",
+    content_type: "text/plain",
+    size_bytes: 4,
+    storage_path: `${WS_A}/board/${owned.id}/${boardFileId}/note.txt`,
+    text_preview: "note",
+    created_by_agent: AGENT_A,
+    created_at: "2026-11-29T12:00:00.000Z",
+  });
+
+  memory.setUser({ id: USER_A, email: "ada@example.com" });
+  const opened = await app.request(`http://localhost/api/workspaces/${WS_A}/files/${loopFileId}`, { headers: { authorization: "Bearer session" } });
+  assert.equal(opened.status, 200);
+  const openedBody = (await opened.json()) as { file: { name: string; text_preview: string; url: string; expires_at: string; loop_name: string; step_position: number; created_by_agent: { name: string } } };
+  assert.equal(openedBody.file.name, "brief.md");
+  assert.equal(openedBody.file.text_preview, "# Hello");
+  assert.equal(openedBody.file.loop_name, "Weekly");
+  assert.equal(openedBody.file.step_position, 0);
+  assert.equal(openedBody.file.created_by_agent.name, "mail");
+  assert.match(openedBody.file.url, /brief\.md/);
+  assert.ok(openedBody.file.expires_at);
+  const ownBoard = await app.request(`http://localhost/api/workspaces/${WS_A}/files/${boardFileId}`, { headers: { authorization: "Bearer session" } });
+  assert.equal(ownBoard.status, 200);
+  const fileList = await app.request(`http://localhost/api/workspaces/${WS_A}/board-tasks/${owned.id}/files`, { headers: { authorization: "Bearer session" } });
+  assert.equal(fileList.status, 200);
+  const fileListBody = (await fileList.json()) as { files: { id: string }[] };
+  assert.equal(fileListBody.files.some((file) => file.id === boardFileId), true);
+
+  memory.setUser({ id: USER_B, email: "bea@example.com" });
+  const hiddenBoard = await app.request(`http://localhost/api/workspaces/${WS_A}/files/${boardFileId}`, { headers: { authorization: "Bearer session" } });
+  assert.equal(hiddenBoard.status, 404);
+  const hiddenList = await app.request(`http://localhost/api/workspaces/${WS_A}/board-tasks/${owned.id}/files`, { headers: { authorization: "Bearer session" } });
+  assert.equal(hiddenList.status, 404);
+
+  memory.setUser({ id: USER_A, email: "ada@example.com" });
+  const otherWorkspace = await app.request(`http://localhost/api/workspaces/${WS_B}/files/${foreignFileId}`, { headers: { authorization: "Bearer session" } });
+  assert.equal(otherWorkspace.status, 404);
+  const missingFile = await app.request(`http://localhost/api/workspaces/${WS_A}/files/17171717-1717-4717-8717-171717171717`, { headers: { authorization: "Bearer session" } });
+  assert.equal(missingFile.status, 404);
+  const unsignedFile = await app.request(`http://localhost/api/workspaces/${WS_A}/files/${loopFileId}`);
+  assert.equal(unsignedFile.status, 401);
+  setLoopStorageForTests(null);
 });
 
 after(() => setDbForTests(null));

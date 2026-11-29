@@ -1,6 +1,7 @@
-import { useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Check, Plus } from "lucide-react"
 import { useMemo, useState } from "react"
+import { Link } from "react-router-dom"
 import { toast } from "sonner"
 import { handedToAiTrend, summarizeBoardWeeks } from "../../../shared/board-metrics"
 import { productName } from "../../../shared/brand"
@@ -11,11 +12,12 @@ import { Field, Input, Textarea } from "@/components/ui/input"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Select } from "@/components/ui/menu"
 import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverSend } from "@/lib/api"
+import { demoBoardFiles } from "@/lib/demo-data"
 import { useAgents, useBoardEvents, useBoardTasks } from "@/lib/queries"
 import { usePreviewLock } from "@/lib/task-actions"
 import { timeAgo, type Agent, type BoardTask, type BoardTaskSource, type BoardTaskStatus } from "@/lib/types"
 import { usePageTitle } from "@/lib/utils"
-import { useWorkspace } from "@/lib/workspace"
+import { usePaths, useWorkspace } from "@/lib/workspace"
 
 const COLUMNS: { id: BoardTaskStatus; label: string }[] = [
   { id: "inbox", label: "Awaiting assignment" },
@@ -379,6 +381,14 @@ function TaskDialog({
   onDismiss: (task: BoardTask) => Promise<void>
   onDelete: (task: BoardTask) => Promise<void>
 }) {
+  const paths = usePaths()
+  const { workspaceId, demo } = useWorkspace()
+  const attached = useQuery({
+    queryKey: ["board-task-files", workspaceId, task?.id, demo],
+    enabled: Boolean(task) && !demo,
+    queryFn: () => serverSend<{ files: { id: string; name: string; content_type: string }[] }>("GET", `/workspaces/${workspaceId}/board-tasks/${task?.id}/files`),
+  })
+  const files = demo ? demoBoardFiles.filter((file) => file.board_task_id === task?.id) : (attached.data?.files ?? [])
   const [title, setTitle] = useState(task?.title ?? "")
   const [details, setDetails] = useState(task?.details ?? "")
   const [due, setDue] = useState(dateInputValue(task?.due_at ?? null))
@@ -443,6 +453,15 @@ function TaskDialog({
               </>
             ) : null}
           </p>
+          {files.length ? (
+            <div className="flex flex-wrap gap-2">
+              {files.map((file) => (
+                <Link key={file.id} to={paths.file(file.id)} className="inline-flex min-h-11 items-center rounded-md border px-3 text-sm">
+                  {file.name}
+                </Link>
+              ))}
+            </div>
+          ) : null}
           <Field label="Title">
             <Input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={200} />
           </Field>

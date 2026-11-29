@@ -6,7 +6,8 @@ import { db, HubError } from "./db.js";
 
 export const LOOP_FILE_BUCKET = "loop-files";
 export const LOOP_FILE_MAX_BYTES = 8 * 1024 * 1024;
-const SIGNED_URL_SECONDS = 15 * 60;
+export const SIGNED_URL_SECONDS = 15 * 60;
+export const TEXT_PREVIEW_LIMIT = 200_000;
 
 const ALLOWED_TYPES = new Set([
   "text/plain",
@@ -58,7 +59,7 @@ export async function storeLoopObject(path: string, bytes: Uint8Array, contentTy
 
 export function textPreview(contentType: string, bytes: Uint8Array): string | null {
   if (!(contentType.startsWith("text/") || contentType === "application/json")) return null;
-  return new TextDecoder().decode(bytes).slice(0, 200_000);
+  return new TextDecoder().decode(bytes).slice(0, TEXT_PREVIEW_LIMIT);
 }
 
 export async function readLoopObject(path: string): Promise<Uint8Array | null> {

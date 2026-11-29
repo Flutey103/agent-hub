@@ -595,7 +595,7 @@ export async function listOpenApprovals(workspaceId: string) {
   if (!approvals.length) return [];
   const runIds = approvals.map((approval) => approval.loop_run_id);
   const loopIds = approvals.map((approval) => approval.loop_id);
-  const files = await db.from("loop_files").select("id, name, loop_run_id").eq("workspace_id", workspaceId).in("loop_run_id", runIds);
+  const files = await db.from("loop_files").select("id, name, content_type, size_bytes, step_position, loop_run_id").eq("workspace_id", workspaceId).in("loop_run_id", runIds);
   if (files.error) throw new HubError(files.error.message, 500);
   const loops = await db.from("loops").select("id, name").eq("workspace_id", workspaceId).in("id", loopIds);
   if (loops.error) throw new HubError(loops.error.message, 500);
@@ -603,7 +603,9 @@ export async function listOpenApprovals(workspaceId: string) {
   return approvals.map((approval) => ({
     ...approval,
     loop_name: names.get(approval.loop_id) ?? "Loop",
-    files: ((files.data ?? []) as { id: string; name: string; loop_run_id: string }[]).filter((file) => file.loop_run_id === approval.loop_run_id),
+    files: ((files.data ?? []) as { id: string; name: string; content_type: string; size_bytes: number; step_position: number | null; loop_run_id: string }[]).filter(
+      (file) => file.loop_run_id === approval.loop_run_id,
+    ),
   }));
 }
 

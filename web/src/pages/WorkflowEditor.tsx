@@ -163,6 +163,7 @@ export default function WorkflowEditorPage() {
   const files = sample
     ? [
         { id: "file-md", name: "briefing-sample.md", loop_run_id: "run-live", step_position: 0, content_type: "text/markdown" },
+        { id: "file-pdf", name: "brief-sample.pdf", loop_run_id: "run-live", step_position: 0, content_type: "application/pdf" },
         { id: "file-img", name: "sketch-sample.svg", loop_run_id: "run-live", step_position: 0, content_type: "image/svg+xml" },
       ]
     : (detail.data?.files ?? [])

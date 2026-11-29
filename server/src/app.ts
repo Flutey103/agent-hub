@@ -30,6 +30,7 @@ import {
 } from "./board.js";
 import { deleteWorkspaceTask } from "./tasks-admin.js";
 import { requireMembership } from "./tenant.js";
+import { getWorkspaceFile, listBoardTaskFiles } from "./workspace-files.js";
 import { jsonSchemaFor, runTool, toolByName, tools } from "./tools.js";
 import type { Agent } from "./types.js";
 
@@ -229,6 +230,26 @@ api.post("/workspaces/:workspaceId/loop-reworks", async (c) => {
         note: typeof body.note === "string" ? body.note : "",
       }),
     );
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/files/:fileId", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json({ file: await getWorkspaceFile(user.id, c.req.param("workspaceId"), c.req.param("fileId")) });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/board-tasks/:taskId/files", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json({ files: await listBoardTaskFiles(user.id, c.req.param("workspaceId"), c.req.param("taskId")) });
   } catch (error) {
     return toolError(c, error);
   }
