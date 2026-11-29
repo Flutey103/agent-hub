@@ -44,6 +44,7 @@ async function database(): Promise<PGlite> {
     "supabase/migrations/20261129140000_board_assign_to_self.sql",
     "supabase/migrations/20261129160000_loop_steps.sql",
     "supabase/migrations/20261129180000_file_comments_rework.sql",
+    "supabase/migrations/20261129190000_loop_schedules.sql",
   ]) {
     await db.exec(readFileSync(resolve(root, file), "utf8"));
   }
@@ -103,6 +104,13 @@ test("RLS and hub functions refuse cross-tenant access", { timeout: 120_000 }, a
   await db.query(`insert into loops (workspace_id, slug, name, stages) values ($1, 'weekly', 'Weekly', '[]'::jsonb)`, [workspaceA.id]);
   const loop = await db.query<{ id: string }>("select id from loops where workspace_id = $1", [workspaceA.id]);
   await db.query(`insert into loop_runs (workspace_id, loop_id) values ($1, $2)`, [workspaceA.id, loop.rows[0].id]);
+  await assert.rejects(() => db.query(`insert into loop_runs (workspace_id, loop_id) values ($1, $2)`, [workspaceA.id, loop.rows[0].id]));
+  await db.query(`insert into loop_runs (workspace_id, loop_id, status) values ($1, $2, 'done')`, [workspaceA.id, loop.rows[0].id]);
+  const zone = await db.query<{ timezone: string }>("select timezone from workspaces where id = $1", [workspaceA.id]);
+  assert.equal(zone.rows[0].timezone, "Europe/London");
+  const schedule = await db.query<{ schedule_kind: string; schedule_timezone: string }>("select schedule_kind, schedule_timezone from loops where id = $1", [loop.rows[0].id]);
+  assert.equal(schedule.rows[0].schedule_kind, "manual");
+  assert.equal(schedule.rows[0].schedule_timezone, "Europe/London");
   await db.query(`insert into activity (workspace_id, task_id, event) values ($1, $2, 'created')`, [workspaceA.id, taskA.rows[0].id]);
   await db.query(`insert into tool_calls (workspace_id, tool) values ($1, 'list_my_tasks')`, [workspaceA.id]);
 

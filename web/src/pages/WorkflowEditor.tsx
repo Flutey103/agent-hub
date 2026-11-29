@@ -3,6 +3,9 @@ import { useEffect, useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
+import { scheduleOf, type LoopSchedule } from "../../../shared/loop-schedule"
+import { LoopScheduleForm } from "@/components/loop-schedule-form"
+import { demoLoops } from "@/lib/demo-data"
 import { AgentAvatar } from "@/components/agent-avatar"
 import { Button } from "@/components/ui/button"
 import { Field, Input, Textarea } from "@/components/ui/input"
@@ -66,13 +69,15 @@ export default function WorkflowEditorPage() {
   const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [schedule, setSchedule] = useState<LoopSchedule>(() => scheduleOf({}))
+  const [scheduleReady, setScheduleReady] = useState(false)
 
   const detail = useQuery({
     queryKey: ["loop-detail", workspaceId, id, demo],
     enabled: Boolean(id) && !demo,
     queryFn: () =>
       serverSend<{
-        loop: { name: string }
+        loop: { name: string; schedule_kind?: LoopSchedule["kind"]; schedule_interval?: number | null; schedule_time?: string | null; schedule_days?: number[] | null; schedule_timezone?: string | null; cron?: string | null }
         steps: DraftStep[]
         runs: { id: string; status: string; current_stage: number; started_at: string }[]
         approvals: DetailApproval[]
@@ -82,11 +87,13 @@ export default function WorkflowEditorPage() {
       }>("GET", `/workspaces/${workspaceId}/loops/${id}`),
   })
 
-  const sample = demo && id === "loop-weekly"
+  const sampleLoop = demo ? demoLoops.find((item) => item.id === id) : undefined
+  const sample = Boolean(sampleLoop)
   useEffect(() => {
     if (loaded || creating) return
     if (sample) {
       setSteps(demoLoopSteps.filter((step) => step.loop_id === id).map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions, agent_id: step.agent_id ?? "" })))
+      setName(sampleLoop?.name ?? "")
       setLoaded(true)
       return
     }
@@ -95,7 +102,21 @@ export default function WorkflowEditorPage() {
       setSteps(detail.data.steps.map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions ?? "", agent_id: step.agent_id ?? "" })))
       setLoaded(true)
     }
-  }, [creating, detail.data, id, loaded, sample])
+  }, [creating, detail.data, id, loaded, sample, sampleLoop])
+
+  useEffect(() => {
+    if (scheduleReady || creating) return
+    if (sample) {
+      const loop = demoLoops.find((item) => item.id === id)
+      if (loop) setSchedule(scheduleOf(loop))
+      setScheduleReady(true)
+      return
+    }
+    if (detail.data?.loop) {
+      setSchedule(scheduleOf(detail.data.loop))
+      setScheduleReady(true)
+    }
+  }, [creating, detail.data, id, sample, scheduleReady])
 
   if (creating) {
     return (
@@ -196,9 +217,32 @@ export default function WorkflowEditorPage() {
       <Link to={paths.loops} className="mb-3 inline-flex min-h-11 items-center text-sm text-muted-foreground">
         Loops
       </Link>
-      <PageHeader title={sample ? "Weekly briefing (sample)" : name || "Loop"} description={sample ? "Sample loop for a walkthrough. Nothing you change here is saved." : "Steps run in order. An approval stops in your inbox."} />
+      <PageHeader title={sample ? sampleLoop?.name || "Loop" : name || "Loop"} description={sample ? "Sample loop. Nothing you change here is saved." : "Steps run in order. An approval stops in your inbox."} />
       {error ? <ErrorText message={error} /> : null}
-      <div className="space-y-3">
+      <LoopScheduleForm value={schedule} onChange={setSchedule} />
+      <Button
+        className="mt-3 w-full sm:w-auto"
+        disabled={busy}
+        onClick={() => {
+          if (locked("Saving the schedule")) return
+          setBusy(true)
+          setError(null)
+          void serverPost(`/workspaces/${workspaceId}/loops/${id}/schedule`, {
+            kind: schedule.kind,
+            interval: schedule.interval,
+            time: schedule.time,
+            days: schedule.days,
+            timezone: schedule.timezone,
+            cron: schedule.cron,
+          })
+            .then(() => toast("Schedule saved"))
+            .catch((saveError: Error) => setError(saveError.message))
+            .finally(() => setBusy(false))
+        }}
+      >
+        Save schedule
+      </Button>
+      <div className="mt-6 space-y-3">
         {steps.map((step, index) => {
           const owner = agents.find((agent) => agent.id === step.agent_id)
           return (

@@ -6,7 +6,7 @@
 import { claimBoardTask, completeBoardTaskForAgent, listAssignedBoardTasks, releaseBoardTask } from "./board.js";
 import { db, HubError, must } from "./db.js";
 import { env } from "./env.js";
-import { advanceLoop, loopClaimExtras } from "./loops.js";
+import { advanceLoop, assertLoopTaskClaimable, loopClaimExtras, startDueLoops } from "./loops.js";
 import type { Agent, Artifact, Task } from "./types.js";
 
 function workspaceOf(agent: Agent): string {
@@ -59,9 +59,17 @@ async function taskInWorkspace(taskId: string, workspaceId: string): Promise<voi
 
 export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolean } = {}) {
   const workspaceId = workspaceOf(agent);
+  try {
+    await startDueLoops(workspaceId);
+  } catch (error) {
+    console.error(JSON.stringify({ message: "due loop check failed", error: error instanceof Error ? error.message : String(error) }));
+  }
   const { data, error } = await db.rpc("tasks_for_agent", { p_agent_id: agent.id });
   if (error) throw new HubError(error.message, 500);
-  const tasks = ((data ?? []) as Task[]).filter((task) => task.workspace_id === workspaceId);
+  const openRuns = await db.from("loop_runs").select("id").eq("workspace_id", workspaceId).eq("status", "running");
+  if (openRuns.error) throw new HubError(openRuns.error.message, 500);
+  const openRunIds = new Set(((openRuns.data ?? []) as { id: string }[]).map((run) => run.id));
+  const tasks = ((data ?? []) as Task[]).filter((task) => task.workspace_id === workspaceId && (!task.loop_run_id || openRunIds.has(task.loop_run_id)));
   const filtered = opts.include_claimed === false ? tasks.filter((t) => t.status === "queued") : tasks;
   const queue = [];
   for (const t of filtered) {
@@ -91,6 +99,7 @@ export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolea
 
 export async function claimTask(agent: Agent, input: { task_id: string; lease_minutes?: number }) {
   const workspaceId = workspaceOf(agent);
+  await assertLoopTaskClaimable(workspaceId, input.task_id);
   const lease = input.lease_minutes ?? env.defaultLeaseMinutes;
   const { data, error } = await db.rpc("claim_task", { p_task_id: input.task_id, p_agent_id: agent.id, p_lease_minutes: lease });
   if (error) throw new HubError(error.message, 500);

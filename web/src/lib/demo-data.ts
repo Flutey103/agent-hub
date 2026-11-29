@@ -379,6 +379,14 @@ export const demoNotes: HandoffNote[] = [
   },
 ]
 
+function londonClock(daysAhead: number, hour: number, minuteOfHour: number): string {
+  const guess = new Date(Date.now() + daysAhead * 24 * 60 * minute)
+  const shown = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(guess)
+  const [shownHour, shownMinute] = shown.split(":").map(Number)
+  const delta = hour * 60 + minuteOfHour - (shownHour * 60 + shownMinute)
+  return new Date(guess.getTime() + delta * minute).toISOString()
+}
+
 export const demoLoops: Loop[] = [
   {
     id: "loop-weekly",
@@ -386,8 +394,12 @@ export const demoLoops: Loop[] = [
     name: "Weekly briefing (sample)",
     description: "Sample loop. Claude researches, you approve, Grok publishes.",
     cron: "0 9 * * 1",
-    next_run_at: ago(-2 * 24 * 60 * minute),
+    next_run_at: londonClock(2, 9, 0),
     is_active: true,
+    schedule_kind: "weekly",
+    schedule_time: "09:00",
+    schedule_days: [1],
+    schedule_timezone: "Europe/London",
     stages: [
       { name: "Research", brief: "Collect what changed last week.", capability: "web-research" },
       { name: "Draft", brief: "Write the briefing in the Northwind voice.", capability: "long-form-writing" },
@@ -395,13 +407,29 @@ export const demoLoops: Loop[] = [
     ],
   },
   {
+    id: "loop-digest",
+    slug: "morning-digest",
+    name: "Morning digest (sample)",
+    description: "Sample loop. Waiting for the next morning. No run is in progress.",
+    cron: "30 8 * * *",
+    next_run_at: londonClock(1, 8, 30),
+    is_active: true,
+    schedule_kind: "daily",
+    schedule_time: "08:30",
+    schedule_timezone: "Europe/London",
+    stages: [{ name: "Digest", brief: "Summarise overnight mail.", capability: "web-research" }],
+  },
+  {
     id: "loop-paused",
     slug: "catalog-retry",
-    name: "Catalog retry",
-    description: "Paused until there is a real source file.",
-    cron: null,
-    next_run_at: null,
+    name: "Catalog retry (sample)",
+    description: "Sample loop. Paused until there is a real source file.",
+    cron: "0 9 * * *",
+    next_run_at: londonClock(1, 9, 0),
     is_active: false,
+    schedule_kind: "daily",
+    schedule_time: "09:00",
+    schedule_timezone: "Europe/London",
     stages: [
       { name: "Import", brief: "Import the catalog and stop if it is empty.", capability: "web-research" },
       { name: "Check", brief: "Confirm the import is usable.", human: true },
@@ -529,6 +557,22 @@ export const demoRuns: LoopRun[] = [
     current_stage: 2,
     started_at: ago(8 * 24 * 60 * minute),
     completed_at: ago(7 * 24 * 60 * minute),
+  },
+  {
+    id: "run-digest",
+    loop_id: "loop-digest",
+    status: "done",
+    current_stage: 0,
+    started_at: ago(20 * 60 * minute),
+    completed_at: ago(19 * 60 * minute),
+  },
+  {
+    id: "run-catalog",
+    loop_id: "loop-paused",
+    status: "done",
+    current_stage: 1,
+    started_at: ago(3 * 24 * 60 * minute),
+    completed_at: ago(3 * 24 * 60 * minute),
   },
 ]
 

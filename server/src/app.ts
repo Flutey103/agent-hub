@@ -13,7 +13,8 @@ import { authenticateAgent, authenticateUser, bearerFrom } from "./auth.js";
 import { db, HubError } from "./db.js";
 import { ConfigError } from "./env.js";
 import { addFileComment, listFileComments, setCommentResolved } from "./file-comments.js";
-import { approveLoopApproval, completeHumanTask, createNamedLoop, listLoopDetail, listOpenApprovals, requestRework, respondToLoopApproval, saveLoopSteps, startLoop } from "./loops.js";
+import { approveLoopApproval, completeHumanTask, createNamedLoop, listLoopDetail, listOpenApprovals, requestRework, respondToLoopApproval, saveLoopSchedule, saveLoopSteps, setLoopPaused, startLoop } from "./loops.js";
+import type { ScheduleKind } from "../../shared/loop-schedule.js";
 import { handleMcp } from "./mcp.js";
 import { handleAuthorize } from "./oauth.js";
 import { clearSessionCookie, sessionCookie } from "./session-cookie.js";
@@ -291,6 +292,55 @@ api.post("/workspaces/:workspaceId/loop-approvals/:approvalId/respond", async (c
         workspaceId: c.req.param("workspaceId"),
         approvalId: c.req.param("approvalId"),
         response: typeof body.response === "string" ? body.response : "",
+      }),
+    );
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/loops/:loopId/schedule", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  const kind = body.kind;
+  const kinds: ScheduleKind[] = ["manual", "hourly", "every_n_hours", "daily", "weekly", "cron"];
+  if (typeof kind !== "string" || !kinds.includes(kind as ScheduleKind)) return c.json({ error: "Choose a schedule" }, 400);
+  const days = Array.isArray(body.days) ? body.days.filter((day): day is number => typeof day === "number") : null;
+  try {
+    return c.json(
+      await saveLoopSchedule({
+        userId: user.id,
+        workspaceId: c.req.param("workspaceId"),
+        loopId: c.req.param("loopId"),
+        schedule: {
+          kind: kind as ScheduleKind,
+          interval: typeof body.interval === "number" ? body.interval : null,
+          time: typeof body.time === "string" ? body.time : null,
+          days,
+          timezone: typeof body.timezone === "string" ? body.timezone : "Europe/London",
+          cron: typeof body.cron === "string" ? body.cron : null,
+        },
+      }),
+    );
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/loops/:loopId/pause", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    return c.json(
+      await setLoopPaused({
+        userId: user.id,
+        workspaceId: c.req.param("workspaceId"),
+        loopId: c.req.param("loopId"),
+        paused: body.paused !== false,
       }),
     );
   } catch (error) {
