@@ -146,6 +146,14 @@ export default function InboxPage() {
   )
 }
 
+function fileBadge(contentType?: string): string {
+  if (contentType === "application/pdf") return "PDF"
+  if (contentType === "text/markdown") return "MD"
+  if (contentType === "text/csv") return "CSV"
+  if (contentType === "application/json") return "JSON"
+  return "TXT"
+}
+
 function ApprovalCard({
   approval,
   agentName,
@@ -196,7 +204,7 @@ function ApprovalCard({
         <div className="mt-2 flex flex-wrap gap-2">
           {approval.files.map((file) => (
             <Link key={file.id} to={paths.loopFile(approval.loop_id ?? "", file.id)} className="inline-flex min-h-11 items-center gap-2 rounded-md border px-2 text-sm">
-              {file.content_type?.startsWith("image/") ? <span className="size-10 rounded bg-orange-200" /> : <span className="inline-flex size-10 items-center justify-center rounded bg-muted text-[10px]">MD</span>}
+              {file.content_type?.startsWith("image/") ? <span className="size-10 rounded bg-orange-200" /> : <span className="inline-flex size-10 items-center justify-center rounded bg-muted text-[10px]">{fileBadge(file.content_type)}</span>}
               {file.name}
             </Link>
           ))}

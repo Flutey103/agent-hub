@@ -199,6 +199,7 @@ export function usePaths() {
     newLoop: `${basePath}/loops/new`,
     loop: (id: string) => `${basePath}/loops/${id}`,
     loopFile: (loopId: string, fileId: string) => `${basePath}/loops/${loopId}/files/${fileId}`,
+    file: (fileId: string) => `${basePath}/files/${fileId}`,
     workflows: `${basePath}/loops`,
     newWorkflow: `${basePath}/loops/new`,
     workflow: (id: string) => `${basePath}/loops/${id}`,

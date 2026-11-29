@@ -481,6 +481,7 @@ export const demoApprovals = [
     created_at: ago(20 * minute),
     files: [
       { id: "file-md", name: "briefing-sample.md", content_type: "text/markdown" },
+      { id: "file-pdf", name: "brief-sample.pdf", content_type: "application/pdf" },
       { id: "file-img", name: "sketch-sample.svg", content_type: "image/svg+xml" },
     ],
   },
@@ -529,6 +530,19 @@ export const demoFileComments = [
     author: "Jordan (sample)",
     open: true,
   },
+  {
+    id: "c-pdf",
+    file_id: "file-pdf",
+    parent_id: null as string | null,
+    body: "Sample comment. This note is on page 1 of the sample PDF.",
+    anchor: { type: "page" as const, page: 1 },
+    author: "Jordan (sample)",
+    open: true,
+  },
+]
+
+export const demoBoardFiles = [
+  { id: "file-board", board_task_id: "board-stacey", name: "questionnaire-sample.md", content_type: "text/markdown" },
 ]
 
 export const demoReworks = [

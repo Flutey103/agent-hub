@@ -36,6 +36,7 @@ function appRoutes() {
       <Route path="tasks/:id" element={<TaskDetailPage />} />
       <Route path="tasks" element={<TasksPage />} />
       <Route path="board" element={<BoardPage />} />
+      <Route path="files/:fileId" element={<FileViewPage />} />
       <Route path="loops/:id/files/:fileId" element={<FileViewPage />} />
       <Route path="loops/new" element={<WorkflowEditorPage />} />
       <Route path="loops/:id" element={<WorkflowEditorPage />} />
