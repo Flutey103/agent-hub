@@ -16,6 +16,15 @@ import { completeHumanTask, startLoop } from "./loops.js";
 import { handleMcp } from "./mcp.js";
 import { handleAuthorize } from "./oauth.js";
 import { clearSessionCookie, sessionCookie } from "./session-cookie.js";
+import {
+  assignBoardTask,
+  completeBoardTaskByHuman,
+  createBoardTask,
+  deleteBoardTask,
+  dismissBoardTask,
+  unassignBoardTask,
+  updateBoardTask,
+} from "./board.js";
 import { deleteWorkspaceTask } from "./tasks-admin.js";
 import { jsonSchemaFor, runTool, toolByName, tools } from "./tools.js";
 import type { Agent } from "./types.js";
@@ -294,6 +303,114 @@ api.delete("/workspaces/:workspaceId/agents/:agentId", async (c) => {
   }
 });
 
+api.post("/workspaces/:workspaceId/board", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    const task = await createBoardTask({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      title: typeof body.title === "string" ? body.title : "",
+      details: typeof body.details === "string" ? body.details : undefined,
+      dueAt: dueInput(body.due_at),
+    });
+    return c.json({ task });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/board/:taskId/assign", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    const task = await assignBoardTask({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      taskId: c.req.param("taskId"),
+      agentId: typeof body.agent_id === "string" ? body.agent_id : "",
+    });
+    return c.json({ task });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/board/:taskId/unassign", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    const task = await unassignBoardTask({ userId: user.id, workspaceId: c.req.param("workspaceId"), taskId: c.req.param("taskId") });
+    return c.json({ task });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/board/:taskId/complete", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    const task = await completeBoardTaskByHuman({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      taskId: c.req.param("taskId"),
+      resultNote: typeof body.result_note === "string" ? body.result_note : undefined,
+    });
+    return c.json({ task });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/board/:taskId/dismiss", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    const task = await dismissBoardTask({ userId: user.id, workspaceId: c.req.param("workspaceId"), taskId: c.req.param("taskId") });
+    return c.json({ task });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/board/:taskId", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    const task = await updateBoardTask({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      taskId: c.req.param("taskId"),
+      title: typeof body.title === "string" ? body.title : undefined,
+      details: typeof body.details === "string" ? body.details : undefined,
+      dueAt: body.due_at === undefined ? undefined : dueInput(body.due_at),
+    });
+    return c.json({ task });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.delete("/workspaces/:workspaceId/board/:taskId", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    const result = await deleteBoardTask({ userId: user.id, workspaceId: c.req.param("workspaceId"), taskId: c.req.param("taskId") });
+    return c.json(result);
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
 api.delete("/workspaces/:workspaceId/tasks/:taskId", async (c) => {
   const user = await authenticateUser(c.req.raw);
   if (user instanceof Response) return user;
@@ -371,6 +488,11 @@ async function readJson(c: Context<AppEnv>): Promise<Record<string, unknown> | R
   } catch {
     return c.json({ error: "Invalid JSON" }, 400);
   }
+}
+
+function dueInput(value: unknown): string | null {
+  if (value === null) return null;
+  return typeof value === "string" ? value : null;
 }
 
 function toolError(c: Context<AppEnv>, error: unknown): Response {

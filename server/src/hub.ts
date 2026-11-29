@@ -3,6 +3,7 @@
  * The service role bypasses RLS, so every read and write is filtered by the
  * acting agent's workspace.
  */
+import { claimBoardTask, completeBoardTaskForAgent, listAssignedBoardTasks, releaseBoardTask } from "./board.js";
 import { db, HubError, must } from "./db.js";
 import { env } from "./env.js";
 import { advanceLoop } from "./loops.js";
@@ -62,7 +63,7 @@ export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolea
   if (error) throw new HubError(error.message, 500);
   const tasks = ((data ?? []) as Task[]).filter((task) => task.workspace_id === workspaceId);
   const filtered = opts.include_claimed === false ? tasks.filter((t) => t.status === "queued") : tasks;
-  return filtered.map((t) => ({
+  const queue = filtered.map((t) => ({
     id: t.id,
     title: t.title,
     status: t.status,
@@ -71,7 +72,11 @@ export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolea
     due_at: t.due_at,
     lease_expires_at: t.lease_expires_at,
     brief_preview: t.brief.slice(0, 240),
+    kind: "queue" as const,
   }));
+  const board = await listAssignedBoardTasks(agent);
+  const boardItems = opts.include_claimed === false ? board.filter((task) => task.status === "queued") : board;
+  return [...queue, ...boardItems];
 }
 
 export async function claimTask(agent: Agent, input: { task_id: string; lease_minutes?: number }) {
@@ -80,7 +85,12 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
   const { data, error } = await db.rpc("claim_task", { p_task_id: input.task_id, p_agent_id: agent.id, p_lease_minutes: lease });
   if (error) throw new HubError(error.message, 500);
   const task = data as Task | null;
-  if (!task?.id || task.workspace_id !== workspaceId) {
+  if (!task?.id) {
+    const board = await claimBoardTask(agent, input.task_id, lease);
+    if (board) return board;
+    throw new HubError("Task is not available to claim (already claimed, not yet scheduled, or outside your capabilities)", 409);
+  }
+  if (task.workspace_id !== workspaceId) {
     throw new HubError("Task is not available to claim (already claimed, not yet scheduled, or outside your capabilities)", 409);
   }
   const inputs = await latestArtifactsByIds(workspaceId, task.input_artifact_ids);
@@ -105,6 +115,7 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
       lease_expires_at: task.lease_expires_at,
       review_by_capability: task.review_by_capability,
       parent_task: parent,
+      kind: "queue" as const,
     },
     inputs: inputs.map((a) => ({ id: a.id, key: a.key, version: a.version, title: a.title, kind: a.kind, content: a.content, metadata: a.metadata })),
     instructions:
@@ -113,6 +124,10 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
 }
 
 export async function releaseTask(agent: Agent, input: { task_id: string; reason?: string }) {
+  const workspaceId = workspaceOf(agent);
+  const existing = await db.from("tasks").select("id").eq("id", input.task_id).eq("workspace_id", workspaceId).maybeSingle();
+  if (existing.error) throw new HubError(existing.error.message, 500);
+  if (!existing.data) return releaseBoardTask(agent, input.task_id);
   const task = await getTaskOwned(agent, input.task_id);
   if (task.status !== "claimed") throw new HubError(`Task is ${task.status}, not claimed`, 409);
   const { error } = await db
@@ -187,9 +202,12 @@ export async function completeTask(
     verdict?: "approved" | "changes_requested";
   },
 ) {
+  const workspaceId = workspaceOf(agent);
+  const existing = await db.from("tasks").select("id").eq("id", input.task_id).eq("workspace_id", workspaceId).maybeSingle();
+  if (existing.error) throw new HubError(existing.error.message, 500);
+  if (!existing.data) return completeBoardTaskForAgent(agent, input);
   const task = await getTaskOwned(agent, input.task_id);
   if (task.status !== "claimed") throw new HubError(`Task is ${task.status}, not claimed`, 409);
-  const workspaceId = task.workspace_id;
 
   await db.from("handoff_notes").insert({
     workspace_id: workspaceId,

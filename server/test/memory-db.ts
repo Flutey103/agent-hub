@@ -154,6 +154,11 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
 
 export class MemoryDb {
   private readonly tables = new Map<string, Row[]>();
+  private sessionUser: { id: string; email: string | null } | null = null;
+
+  setUser(user: { id: string; email?: string | null } | null): void {
+    this.sessionUser = user ? { id: user.id, email: user.email ?? null } : null;
+  }
 
   rows(table: string): Row[] {
     let found = this.tables.get(table);
@@ -204,7 +209,12 @@ export class MemoryDb {
     return {
       from: (table: string) => this.from(table),
       rpc: (name: string, args: Record<string, unknown>) => Promise.resolve(this.rpc(name, args)),
-      auth: { getUser: async () => ({ data: { user: null }, error: { message: "no session" } }) },
+      auth: {
+        getUser: async () =>
+          this.sessionUser
+            ? { data: { user: this.sessionUser }, error: null }
+            : { data: { user: null }, error: { message: "no session" } },
+      },
     };
   }
 }

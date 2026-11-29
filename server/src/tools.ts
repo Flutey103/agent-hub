@@ -4,11 +4,12 @@
  */
 import { z, type ZodRawShape } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
+import { addBoardTask } from "./board.js";
 import { setMyAvatar } from "./avatar.js";
 import { waitUntil } from "./context.js";
 import { db } from "./db.js";
 import * as hub from "./hub.js";
-import type { Agent } from "./types.js";
+import type { Agent, BoardTaskSource } from "./types.js";
 
 export interface ToolDef {
   name: string;
@@ -41,13 +42,15 @@ export const tools: ToolDef[] = [
   },
   {
     name: "list_my_tasks",
-    description: "List tasks available to you: queued tasks matching your capabilities or assigned to you, plus tasks you currently hold.",
+    description:
+      "List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. Also includes personal board tasks the person who connected you has assigned to you. Those have kind \"board\" and status \"queued\" until you claim them. A board task is an errand to do on that person's behalf (pay a bill, send a form), not shared hub work. Claim it with claim_task and finish with complete_task. The summary is the note they will read. Do not copy it into the shared hub with create_task. Unassigned board tasks are hidden; they appear here only after that person assigns one to you.",
     shape: { include_claimed: z.boolean().optional().describe("Include tasks you already hold (default true)") },
     run: (agent, input) => hub.listMyTasks(agent, input as never),
   },
   {
     name: "claim_task",
-    description: "Claim a queued task for a lease window. Returns the full brief and input artifacts. Nobody else can claim it until the lease expires or you release or complete it.",
+    description:
+      "Claim a queued hub task, or a personal board task assigned to you, for a lease window. Returns the full brief and input artifacts. A board task has kind \"board\" and no input artifacts: do the errand in the brief. Nobody else can claim it until the lease expires or you release or complete it.",
     shape: {
       task_id: uuid,
       lease_minutes: z.number().int().min(5).max(480).optional().describe("How long you need (default 30)"),
@@ -56,7 +59,8 @@ export const tools: ToolDef[] = [
   },
   {
     name: "release_task",
-    description: "Give a claimed task back to the queue because you cannot do it.",
+    description:
+      "Give a claimed hub task back to the queue because you cannot do it. Releasing a personal board task keeps it assigned to you so your next run can pick it up again.",
     shape: { task_id: uuid, reason: z.string().optional() },
     run: (agent, input) => hub.releaseTask(agent, input as never),
   },
@@ -81,7 +85,8 @@ export const tools: ToolDef[] = [
   },
   {
     name: "complete_task",
-    description: "Finish a task you hold with a handoff note. Use outcome failed if it cannot be done. For review tasks, set verdict.",
+    description:
+      "Finish a task you hold. For hub work, write a handoff note. For a personal board task (kind board), the summary is the result the person reads. Use outcome failed if it cannot be done: hub tasks go to the human inbox, and board tasks return to that person's inbox unassigned. For review tasks, set verdict.",
     shape: {
       task_id: uuid,
       summary: z.string().min(1).describe("What you did and what the next agent needs to know"),
@@ -119,6 +124,28 @@ export const tools: ToolDef[] = [
     run: (agent, input) => hub.searchKnowledge(agent, input as never),
   },
   {
+    name: "add_board_task",
+    description:
+      "Add one personal board task for the person who connected you, from a scheduled scan of their email, Slack, or Teams. It lands in their inbox, unassigned, until they assign it to an assistant. Pass source and, when you have one, source_ref (a link or message id). Pass dedupe_key, or source_ref, so a later scan of the same item returns the existing task and does not create a duplicate or change it. You can only write the board of the person who connected you, in this workspace. You cannot file tasks for anyone else.",
+    shape: {
+      title: z.string().min(1).max(200).describe("Short name, such as Pay the gas bill"),
+      details: z.string().max(8000).optional().describe("What the person needs to know or do"),
+      due_at: z.string().datetime().optional().describe("When it is due, as an ISO timestamp"),
+      source: z.enum(["email", "slack", "teams", "other"]).describe("Where the scan found it"),
+      source_ref: z.string().min(1).max(2000).optional().describe("Link or external id of the email or message"),
+      dedupe_key: z.string().min(1).max(500).optional().describe("Stable id for this item. Repeat calls with the same key return the original task."),
+    },
+    run: (agent, input) =>
+      addBoardTask(agent, {
+        title: String(input.title),
+        details: typeof input.details === "string" ? input.details : undefined,
+        due_at: typeof input.due_at === "string" ? input.due_at : undefined,
+        source: input.source as BoardTaskSource,
+        source_ref: typeof input.source_ref === "string" ? input.source_ref : undefined,
+        dedupe_key: typeof input.dedupe_key === "string" ? input.dedupe_key : undefined,
+      }),
+  },
+  {
     name: "record_fact",
     description: "Record one atomic, sourced fact so other agents can find it later.",
     shape: {
@@ -149,7 +176,8 @@ export async function runTool(agent: Agent, name: string, rawInput: unknown): Pr
   if (!parsed.success) throw new Error(`Invalid input for ${name}: ${parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`);
   if (!agent.workspace_id) throw new Error("Agent is not bound to a workspace");
   const started = Date.now();
-  const taskId = typeof (parsed.data as { task_id?: unknown }).task_id === "string" ? (parsed.data as { task_id: string }).task_id : null;
+  const rawTaskId = typeof (parsed.data as { task_id?: unknown }).task_id === "string" ? (parsed.data as { task_id: string }).task_id : null;
+  const taskId = await queueTaskId(agent.workspace_id, rawTaskId);
   try {
     const out = await tool.run(agent, parsed.data as Record<string, unknown>);
     ledger({ workspace_id: agent.workspace_id, agent_id: agent.id, task_id: taskId, tool: name, ok: true, duration_ms: Date.now() - started });
@@ -158,6 +186,14 @@ export async function runTool(agent: Agent, name: string, rawInput: unknown): Pr
     ledger({ workspace_id: agent.workspace_id, agent_id: agent.id, task_id: taskId, tool: name, ok: false, duration_ms: Date.now() - started });
     throw e;
   }
+}
+
+/** tool_calls.task_id points at the shared queue. Personal board ids are left null so they are not written into that feed. */
+async function queueTaskId(workspaceId: string, taskId: string | null): Promise<string | null> {
+  if (!taskId) return null;
+  const found = await db.from("tasks").select("id").eq("id", taskId).eq("workspace_id", workspaceId).maybeSingle();
+  if (found.error) return null;
+  return found.data ? taskId : null;
 }
 
 function ledger(row: { workspace_id: string; agent_id: string; task_id: string | null; tool: string; ok: boolean; duration_ms: number }) {

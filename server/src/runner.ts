@@ -23,6 +23,7 @@ function systemPrompt(agent: Agent): string {
     "- Save outputs with put_artifact and pass task_id so they attach to the task.",
     "- Record durable, sourced findings with record_fact.",
     "- Finish by calling complete_task with a clear handoff note. If you cannot do the task, call complete_task with outcome failed and explain why.",
+    "- If the task kind is board, it is a personal errand. Do it and put the result in the complete_task summary. Do not create a shared hub task for it.",
     "- Do not ask questions; there is no human in this conversation. Put open questions in the handoff note.",
   ].join("\n");
 }
@@ -151,6 +152,7 @@ export async function runHeadlessAgents() {
     const queued = (await listMyTasks(agent, { include_claimed: false })).filter((t) => t.status === "queued");
     const next = queued[0];
     if (!next) continue;
+    const ledgerTaskId = next.kind === "board" ? null : next.id;
 
     let claim: unknown;
     try {
@@ -165,7 +167,7 @@ export async function runHeadlessAgents() {
       await db.from("tool_calls").insert({
         workspace_id: agent.workspace_id,
         agent_id: agent.id,
-        task_id: next.id,
+        task_id: ledgerTaskId,
         tool: "headless_run",
         ok: result.completed,
         duration_ms: Date.now() - started,
@@ -174,7 +176,7 @@ export async function runHeadlessAgents() {
       });
       if (!result.completed) {
         await releaseTask(agent, { task_id: next.id, reason: "Headless run ended without complete_task" }).catch(() => {});
-        await logActivity(agent.workspace_id, agent.id, next.id, "runner_incomplete", {});
+        if (next.kind !== "board") await logActivity(agent.workspace_id, agent.id, next.id, "runner_incomplete", {});
       }
     } catch (e) {
       console.error(JSON.stringify({ message: "headless run failed", agent: agent.slug, error: (e as Error).message }));

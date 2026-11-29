@@ -34,6 +34,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     ["Home", paths.home],
     ["Inbox", paths.inbox],
     ["Tasks", paths.tasks],
+    ["Board", paths.board],
     ["New task", paths.newTask],
     ["Workflows", paths.workflows],
     ["New workflow", paths.newWorkflow],

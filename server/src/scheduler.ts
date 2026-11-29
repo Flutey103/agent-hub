@@ -1,3 +1,4 @@
+import { expireBoardLeases } from "./board.js";
 import { db } from "./db.js";
 import { env } from "./env.js";
 import { startDueLoops } from "./loops.js";
@@ -21,6 +22,8 @@ export async function tick(): Promise<void> {
     const { data: expired, error } = await db.rpc("expire_leases");
     if (error) throw new Error(error.message);
     if (expired) console.log(JSON.stringify({ message: "leases expired", count: expired }));
+    const expiredBoard = await expireBoardLeases();
+    if (expiredBoard) console.log(JSON.stringify({ message: "board leases expired", count: expiredBoard }));
     await startDueLoops();
     if (env.runnerEnabled) await runHeadlessAgents();
     console.log(JSON.stringify({ message: "scheduler tick finished", runnerEnabled: env.runnerEnabled }));

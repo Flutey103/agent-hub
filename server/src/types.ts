@@ -24,6 +24,33 @@ export interface Agent {
   connection_key: string | null;
 }
 
+export type BoardTaskStatus = "inbox" | "assigned" | "in_progress" | "done" | "dismissed";
+export type BoardTaskSource = "manual" | "email" | "slack" | "teams" | "other";
+
+export interface BoardTask {
+  id: string;
+  workspace_id: string;
+  owner_user_id: string;
+  title: string;
+  details: string;
+  due_at: string | null;
+  source: BoardTaskSource;
+  source_ref: string | null;
+  dedupe_key: string | null;
+  status: BoardTaskStatus;
+  assignee_agent_id: string | null;
+  claimed_by: string | null;
+  lease_expires_at: string | null;
+  claim_count: number;
+  result_note: string | null;
+  completed_by: "human" | "agent" | null;
+  created_by_agent: string | null;
+  assigned_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Task {
   id: string;
   workspace_id: string;

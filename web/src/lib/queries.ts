@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect } from "react"
-import { demoActivity, demoAgents, demoArtifacts, demoFacts, demoLoops, demoMembers, demoNotes, demoRuns, demoTasks, demoToolCalls } from "./demo-data"
+import { demoActivity, demoAgents, demoArtifacts, demoBoardEvents, demoBoardTasks, demoFacts, demoLoops, demoMembers, demoNotes, demoRuns, demoTasks, demoToolCalls } from "./demo-data"
 import { supabase } from "./supabase"
-import type { ActivityRow, Agent, Artifact, Fact, HandoffNote, Loop, LoopRun, Member, Task, ToolCall } from "./types"
+import type { ActivityRow, Agent, Artifact, BoardTask, Fact, HandoffNote, Loop, LoopRun, Member, Task, ToolCall } from "./types"
+import type { BoardMetricEvent } from "../../../shared/board-metrics"
 import { useWorkspace } from "./workspace"
 
 async function rows<T>(q: PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<T[]> {
@@ -35,6 +36,36 @@ export function useTasks() {
           ? demoTasks
           : []
         : rows<Task>(supabase.from("tasks").select("*").eq("workspace_id", workspaceId).order("priority").order("created_at", { ascending: false }).limit(500)),
+  })
+}
+
+export function useBoardTasks() {
+  const { workspaceId, demo, userId } = useWorkspace()
+  return useQuery({
+    queryKey: ["board", workspaceId, demo, userId],
+    enabled: Boolean(userId),
+    queryFn: () =>
+      demo
+        ? inDemoWorkspace(workspaceId)
+          ? demoBoardTasks.filter((task) => task.owner_user_id === userId)
+          : []
+        : rows<BoardTask>(supabase.from("board_tasks").select("*").eq("workspace_id", workspaceId).order("created_at", { ascending: false }).limit(500)),
+  })
+}
+
+export function useBoardEvents() {
+  const { workspaceId, demo, userId } = useWorkspace()
+  return useQuery({
+    queryKey: ["board-events", workspaceId, demo, userId],
+    enabled: Boolean(userId),
+    queryFn: () =>
+      demo
+        ? inDemoWorkspace(workspaceId)
+          ? demoBoardEvents
+          : []
+        : rows<BoardMetricEvent>(
+            supabase.from("board_task_events").select("event, created_at").eq("workspace_id", workspaceId).order("created_at", { ascending: false }).limit(500),
+          ),
   })
 }
 
@@ -205,6 +236,12 @@ export function useRealtime() {
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "agents", filter: `workspace_id=eq.${workspaceId}` }, () => {
         void qc.invalidateQueries({ queryKey: ["agents"] })
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "board_tasks", filter: `workspace_id=eq.${workspaceId}` }, () => {
+        void qc.invalidateQueries({ queryKey: ["board"] })
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "board_task_events", filter: `workspace_id=eq.${workspaceId}` }, () => {
+        void qc.invalidateQueries({ queryKey: ["board-events"] })
       })
       .subscribe()
     return () => {
