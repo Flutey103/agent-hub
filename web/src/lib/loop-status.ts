@@ -6,10 +6,12 @@ export function loopCard(loop: Loop, runs: LoopRun[], agentName?: string | null)
   const schedule = scheduleOf(loop)
   const running = history.some((run) => run.status === "running")
   const due = Boolean(loop.next_run_at && new Date(loop.next_run_at).getTime() <= Date.now())
+  const manual = schedule.kind === "manual"
   const who = agentName ? `waiting for ${agentName} to check in` : "waiting for an assistant to check in"
-  let status = "Manual"
-  if (running || (due && loop.is_active)) status = `Due, ${who}`
-  else if (!loop.is_active) status = "Paused"
-  else if (loop.next_run_at) status = `Waiting until ${formatInZone(loop.next_run_at, schedule.timezone)}`
-  return { status, schedule: describeSchedule(schedule), last: history[0]?.started_at ?? null, running, due }
+  let status = "Inactive"
+  if (!loop.is_active) status = "Inactive"
+  else if (manual || due || running) status = `Active, ${who}`
+  else if (loop.next_run_at) status = `Active, next due ${formatInZone(loop.next_run_at, schedule.timezone)}`
+  else status = "Active"
+  return { status, schedule: describeSchedule(schedule), last: history[0]?.started_at ?? null, running, due, manual }
 }

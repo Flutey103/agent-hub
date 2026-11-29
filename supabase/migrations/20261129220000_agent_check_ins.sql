@@ -34,3 +34,20 @@ grant update (
   check_in_cron,
   check_in_set_at
 ) on table public.agents to authenticated;
+
+-- loops.is_active already exists and used to default to true. New loops stay
+-- inactive until someone turns them on. A recurring loop keeps running.
+alter table public.loops alter column is_active set default false;
+
+comment on column public.loops.is_active is
+  'Active loops are offered to assistants. A manual loop turns itself off when its run finishes. A scheduled loop stays on until someone switches it off.';
+
+update public.loops
+set is_active = true
+where cron is not null
+   or schedule_kind in ('hourly', 'every_n_hours', 'daily', 'weekly', 'cron');
+
+update public.loops
+set is_active = false
+where cron is null
+  and coalesce(schedule_kind, 'manual') = 'manual';

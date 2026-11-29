@@ -435,7 +435,7 @@ export const demoLoops: Loop[] = [
     id: "loop-paused",
     slug: "catalog-retry",
     name: "Catalog retry (sample)",
-    description: "Sample loop. Paused until there is a real source file.",
+    description: "Sample loop. Inactive until you turn it on.",
     cron: "0 9 * * *",
     next_run_at: londonClock(1, 9, 0),
     is_active: false,

@@ -53,7 +53,13 @@ export interface LoopFileRow {
 }
 
 export function scheduleFromLoop(loop: Loop): LoopSchedule {
-  return scheduleOf(loop);
+  const schedule = scheduleOf(loop);
+  if (schedule.kind === "manual" && loop.cron) return { ...schedule, kind: "cron", cron: loop.cron };
+  return schedule;
+}
+
+function isManualLoop(loop: Loop): boolean {
+  return !loop.cron && scheduleFromLoop(loop).kind === "manual";
 }
 
 /** The next instant strictly after `from`. Missed ticks collapse into this one future time. */
@@ -158,8 +164,7 @@ export async function advanceLoop(task: Task) {
 
   const next = task.stage_index + 1;
   if (next >= loop.stages.length) {
-    await db.from("loop_runs").update({ status: "done", completed_at: new Date().toISOString() }).eq("id", run.id).eq("workspace_id", task.workspace_id);
-    await logActivity(task.workspace_id, null, task.id, "loop_completed", { loop: loop.slug, run_id: run.id });
+    await finishRun(loop, run, task.id);
     return;
   }
   await createStageTask(loop, run, next, task.output_artifact_ids);
@@ -175,6 +180,7 @@ export async function startLoop(loopId: string, opts?: { userId?: string }) {
       throw error;
     }
   }
+  if (!loop.is_active) throw new HubError("This loop is inactive", 409);
   if (await runningRunId(loop.id, loop.workspace_id)) throw new HubError("A run is already in progress", 409);
   const steps = await stepsFor(loop.id, loop.workspace_id);
   if (steps.length) {
@@ -230,6 +236,21 @@ async function openDueLoop(loopId: string): Promise<boolean> {
   }
 }
 
+async function openActiveManualLoop(loopId: string): Promise<boolean> {
+  const loaded = await db.from("loops").select("*").eq("id", loopId).maybeSingle();
+  if (loaded.error || !loaded.data) return false;
+  const loop = loaded.data as Loop;
+  if (!loop.is_active || !isManualLoop(loop)) return false;
+  if (await runningRunId(loop.id, loop.workspace_id)) return false;
+  try {
+    await startLoop(loop.id);
+    return true;
+  } catch (error) {
+    if (error instanceof HubError && (error.status === 409)) return false;
+    throw error;
+  }
+}
+
 /** Worker cron, and a lazy fallback when an agent checks in. At most one new run if several windows were missed. */
 export async function startDueLoops(workspaceId?: string) {
   const now = new Date().toISOString();
@@ -246,6 +267,21 @@ export async function startDueLoops(workspaceId?: string) {
       if (started) console.log(JSON.stringify({ message: "loop started", slug: loop.slug, workspaceId: loop.workspace_id }));
     } catch (error) {
       console.error(JSON.stringify({ message: "loop start failed", slug: loop.slug, error: error instanceof Error ? error.message : String(error) }));
+    }
+  }
+  let manual = db.from("loops").select("id,slug,workspace_id").eq("is_active", true).eq("schedule_kind", "manual");
+  if (workspaceId) manual = manual.eq("workspace_id", workspaceId);
+  const waiting = await manual;
+  if (waiting.error) {
+    console.error(JSON.stringify({ message: "manual loops query failed", error: waiting.error.message }));
+    return;
+  }
+  for (const loop of waiting.data ?? []) {
+    try {
+      const started = await openActiveManualLoop(loop.id);
+      if (started) console.log(JSON.stringify({ message: "manual loop started", slug: loop.slug, workspaceId: loop.workspace_id }));
+    } catch (error) {
+      console.error(JSON.stringify({ message: "manual loop start failed", slug: loop.slug, error: error instanceof Error ? error.message : String(error) }));
     }
   }
 }
@@ -338,9 +374,12 @@ async function advanceStructured(loop: Loop, run: LoopRun, task: Task, steps: Lo
   await openStep(loop, run, steps, next, task);
 }
 
-async function finishRun(loop: Loop, run: LoopRun, taskId: string | null) {
-  await db.from("loop_runs").update({ status: "done", completed_at: new Date().toISOString() }).eq("id", run.id).eq("workspace_id", loop.workspace_id);
-  await logActivity(loop.workspace_id, null, taskId, "loop_completed", { loop: loop.slug, run_id: run.id });
+async function finishRun(loop: Loop, run: LoopRun, taskId: string | null, status: "done" | "failed" | "cancelled" = "done") {
+  await db.from("loop_runs").update({ status, completed_at: new Date().toISOString() }).eq("id", run.id).eq("workspace_id", loop.workspace_id);
+  if (isManualLoop(loop)) {
+    await db.from("loops").update({ is_active: false }).eq("id", loop.id).eq("workspace_id", loop.workspace_id);
+  }
+  await logActivity(loop.workspace_id, null, taskId, "loop_completed", { loop: loop.slug, run_id: run.id, status });
 }
 
 async function openStep(loop: Loop, run: LoopRun, steps: LoopStepRow[], step: LoopStepRow, from: Task | null, feedback?: string) {
@@ -451,7 +490,7 @@ export async function createNamedLoop(input: { userId: string; workspaceId: stri
       name,
       description: null,
       cron: null,
-      is_active: true,
+      is_active: false,
       stages: [],
       schedule_kind: "manual",
       schedule_timezone: timezone,

@@ -54,7 +54,7 @@ export function Onboarding() {
       name: template.name,
       description: template.description,
       cron: template.cron,
-      is_active: true,
+      is_active: false,
       stages: template.stages,
     })
     setBusy(false)
