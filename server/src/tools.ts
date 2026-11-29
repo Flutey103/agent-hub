@@ -5,6 +5,7 @@
 import { z, type ZodRawShape } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { addBoardTask } from "./board.js";
+import { recordCheckIn } from "./check-ins.js";
 import { agentAddFileComment, replyToComment, setCommentResolved, listFileComments } from "./file-comments.js";
 import { attachHeldFile, submitLoopForApproval } from "./loops.js";
 import { setMyAvatar } from "./avatar.js";
@@ -237,6 +238,7 @@ export async function runTool(agent: Agent, name: string, rawInput: unknown): Pr
   const parsed = z.object(tool.shape).safeParse(rawInput ?? {});
   if (!parsed.success) throw new Error(`Invalid input for ${name}: ${parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`);
   if (!agent.workspace_id) throw new Error("Agent is not bound to a workspace");
+  await recordCheckIn(agent);
   const started = Date.now();
   const rawTaskId = typeof (parsed.data as { task_id?: unknown }).task_id === "string" ? (parsed.data as { task_id: string }).task_id : null;
   const taskId = await queueTaskId(agent.workspace_id, rawTaskId);

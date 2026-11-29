@@ -156,6 +156,7 @@ test("a loop step is claimed in order, approved in the inbox, and can be sent ba
   const listedStep = listedAgain.find((task) => task.id === rework.task_id) as { rework_count?: number; open_comments?: number };
   assert.equal(listedStep.rework_count, 1);
   assert.equal(listedStep.open_comments, 1);
+  assert.ok(memory.rows("agents").find((row) => row.id === CLAUDE)?.last_check_in_at);
 
   await assert.rejects(() => startLoop(created.id, { userId: USER }), (error: unknown) => error instanceof HubError && error.status === 409);
 

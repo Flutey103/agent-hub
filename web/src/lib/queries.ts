@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect } from "react"
-import { demoActivity, demoAgents, demoApprovals, demoArtifacts, demoBoardEvents, demoBoardTasks, demoFacts, demoLoops, demoMembers, demoNotes, demoRuns, demoTasks, demoToolCalls } from "./demo-data"
+import { demoActivity, demoAgents, demoApprovals, demoArtifacts, demoBoardEvents, demoBoardTasks, demoFacts, demoLoopSteps, demoLoops, demoMembers, demoNotes, demoRuns, demoTasks, demoToolCalls } from "./demo-data"
 import { serverSend } from "./api"
 import { supabase } from "./supabase"
 import type { ActivityRow, Agent, Artifact, BoardTask, Fact, HandoffNote, Loop, LoopRun, Member, Task, ToolCall } from "./types"
@@ -17,7 +17,7 @@ function inDemoWorkspace(workspaceId: string) {
   return workspaceId === "ws-north"
 }
 
-const AGENT_COLUMNS = "id,slug,name,provider,model,mode,capabilities,system_prompt,is_active,last_seen_at,workspace_id,has_api_key,oauth_client_id,created_by,avatar_url,avatar_source,client_uri,logo_uri,website_url,connection_key"
+const AGENT_COLUMNS = "id,slug,name,provider,model,mode,capabilities,system_prompt,is_active,last_seen_at,last_check_in_at,check_in_kind,check_in_time,check_in_timezone,check_in_cron,check_in_set_at,workspace_id,has_api_key,oauth_client_id,created_by,avatar_url,avatar_source,client_uri,logo_uri,website_url,connection_key"
 
 export function useAgents() {
   const { workspaceId, demo } = useWorkspace()
@@ -159,6 +159,21 @@ export function useOpenApprovals() {
       const result = await serverSend<{ approvals: typeof demoApprovals }>("GET", `/workspaces/${workspaceId}/loop-approvals`)
       return result.approvals
     },
+  })
+}
+
+export function useLoopSteps() {
+  const { workspaceId, demo } = useWorkspace()
+  return useQuery({
+    queryKey: ["loop-steps", workspaceId, demo],
+    queryFn: () =>
+      demo
+        ? inDemoWorkspace(workspaceId)
+          ? demoLoopSteps
+          : []
+        : rows<{ id: string; loop_id: string; position: number; kind: "agent" | "approval"; agent_id: string | null; title: string }>(
+            supabase.from("loop_steps").select("id, loop_id, position, kind, agent_id, title").eq("workspace_id", workspaceId).order("position"),
+          ),
   })
 }
 

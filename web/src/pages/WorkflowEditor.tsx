@@ -16,6 +16,7 @@ import { useAgents } from "@/lib/queries"
 import { usePreviewLock } from "@/lib/task-actions"
 import { timeAgo } from "@/lib/types"
 import { cn, usePageTitle } from "@/lib/utils"
+import { checkInSummary } from "@/lib/check-in"
 import { usePaths, useWorkspace } from "@/lib/workspace"
 
 interface DraftStep {
@@ -285,7 +286,13 @@ export default function WorkflowEditorPage() {
                       ))}
                       {agents.length === 0 ? <p className="text-sm text-muted-foreground">Connect an assistant before assigning a step.</p> : null}
                     </div>
-                    {owner ? <p className="mt-2 text-xs text-muted-foreground">Responsible: {owner.name}</p> : null}
+                    {owner ? (
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        Responsible: {owner.name}. {checkInSummary(owner).line}
+                        {checkInSummary(owner).overdue ? " Overdue." : ""}
+                        {!owner.check_in_kind ? " This step waits until you set a check-in schedule." : ""}
+                      </p>
+                    ) : null}
                   </div>
                 ) : (
                   <p className="text-sm text-muted-foreground">When this opens, the previous assistant's summary and files land in your inbox.</p>

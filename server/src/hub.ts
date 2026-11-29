@@ -6,6 +6,7 @@
 import { claimBoardTask, completeBoardTaskForAgent, listAssignedBoardTasks, releaseBoardTask } from "./board.js";
 import { db, HubError, must } from "./db.js";
 import { env } from "./env.js";
+import { recordCheckIn } from "./check-ins.js";
 import { advanceLoop, assertLoopTaskClaimable, loopClaimExtras, startDueLoops } from "./loops.js";
 import type { Agent, Artifact, Task } from "./types.js";
 
@@ -58,6 +59,7 @@ async function taskInWorkspace(taskId: string, workspaceId: string): Promise<voi
 // ---------------------------------------------------------------------------
 
 export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolean } = {}) {
+  await recordCheckIn(agent);
   const workspaceId = workspaceOf(agent);
   try {
     await startDueLoops(workspaceId);

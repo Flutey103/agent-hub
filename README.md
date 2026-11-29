@@ -101,7 +101,7 @@ The demo seed is gone, so nothing is shared across tenants. Insert a loop into y
 3. ChatGPT (`editing`) edits for tone and accuracy against the facts
 4. You approve in the Inbox, which closes the run
 
-Create `brand-voice` and `design-system-summary` on the Artifacts page before the first run. Press "Run now" on the Loops page to try it without waiting for Monday.
+Create `brand-voice` and `design-system-summary` on the Artifacts page before the first run. Queue the loop for the next check-in, then let the assistant call `list_my_tasks` on its schedule. Queueing opens the run. It does not start the assistant.
 
 ## What you set by hand on Cloudflare
 

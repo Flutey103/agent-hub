@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useMemo, useState, type FormEvent } from "react"
+import { Link } from "react-router-dom"
 import { AgentAvatar } from "@/components/agent-avatar"
 import { ConnectorCards } from "@/components/connector-cards"
 import { DeleteIconButton } from "@/components/delete-icon-button"
@@ -16,9 +17,10 @@ import { serverSend } from "@/lib/api"
 import { useActivity, useAgents, useToolCalls } from "@/lib/queries"
 import { SERVER_URL, supabase } from "@/lib/supabase"
 import { usePreviewLock } from "@/lib/task-actions"
+import { checkInSummary } from "@/lib/check-in"
 import { timeAgo, type Agent, type ToolCall } from "@/lib/types"
 import { usePageTitle } from "@/lib/utils"
-import { useWorkspace } from "@/lib/workspace"
+import { usePaths, useWorkspace } from "@/lib/workspace"
 
 function mcpEndpoint() {
   if (SERVER_URL) return `${SERVER_URL.replace(/\/$/, "")}/mcp`
@@ -45,6 +47,7 @@ function spark(calls: ToolCall[], agentId: string) {
 export default function AgentsPage() {
   usePageTitle(`Agents — ${productName}`)
   const { workspaceId, workspace, demo } = useWorkspace()
+  const paths = usePaths()
   const qc = useQueryClient()
   const locked = usePreviewLock()
   const agents = useAgents()
@@ -249,6 +252,10 @@ export default function AgentsPage() {
                         {agent.provider} · {agent.mode} · {agent.last_seen_at ? `seen ${timeAgo(agent.last_seen_at)}` : "waiting for the first call"}
                         {!agent.is_active ? " · inactive" : ""}
                       </p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {checkInSummary(agent).next ? `Next check-in ${checkInSummary(agent).next}` : checkInSummary(agent).line}
+                        {checkInSummary(agent).overdue ? <span className="ml-2 rounded-full bg-amber-200 px-2 py-0.5 font-medium text-amber-950">Overdue</span> : null}
+                      </p>
                     </div>
                   </div>
                   <div className="mt-2 flex flex-wrap gap-1">
@@ -263,9 +270,14 @@ export default function AgentsPage() {
                 </button>
                 {!agent.is_active && canAdmin ? <DeleteIconButton label="Delete agent" onClick={() => setRemoveAgent(agent)} /> : null}
               </div>
-              <Button className="mt-3 w-full" variant="outline" onClick={() => void askForAvatar(agent)}>
-                Ask agent to make its avatar
-              </Button>
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                <Button variant="outline" asChild>
+                  <Link to={paths.checkIns(agent.id)}>Set up check-ins</Link>
+                </Button>
+                <Button variant="outline" onClick={() => void askForAvatar(agent)}>
+                  Ask for an avatar
+                </Button>
+              </div>
             </article>
           ))}
         </div>
@@ -325,6 +337,7 @@ function AgentProfile({
   onDelete: () => void
 }) {
   const { workspaceId } = useWorkspace()
+  const paths = usePaths()
   const locked = usePreviewLock()
   const qc = useQueryClient()
   const [website, setWebsite] = useState(agent.website_url ?? "")
@@ -359,9 +372,15 @@ function AgentProfile({
     <div className="space-y-3">
       <div className="flex items-center gap-3">
         <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="lg" />
-        <p className="min-w-0 flex-1 text-sm text-muted-foreground">
-        {agent.last_seen_at ? `Last seen ${timeAgo(agent.last_seen_at)}` : "Waiting for the first call"} · {agent.mode}
-        </p>
+        <div className="min-w-0 flex-1 text-sm text-muted-foreground">
+          <p>
+            {checkInSummary(agent).line}
+            {checkInSummary(agent).overdue ? " Overdue." : ""} · {agent.mode}
+          </p>
+          <Link className="mt-1 inline-flex min-h-11 items-center text-sm underline-offset-4 hover:underline" to={paths.checkIns(agent.id)}>
+            Set up check-ins
+          </Link>
+        </div>
         {canDelete ? <DeleteIconButton label="Delete agent" onClick={onDelete} /> : null}
       </div>
       <AvatarUpload agent={agent} />

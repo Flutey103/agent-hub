@@ -45,6 +45,7 @@ async function database(): Promise<PGlite> {
     "supabase/migrations/20261129160000_loop_steps.sql",
     "supabase/migrations/20261129180000_file_comments_rework.sql",
     "supabase/migrations/20261129190000_loop_schedules.sql",
+    "supabase/migrations/20261129220000_agent_check_ins.sql",
   ]) {
     await db.exec(readFileSync(resolve(root, file), "utf8"));
   }
@@ -111,6 +112,17 @@ test("RLS and hub functions refuse cross-tenant access", { timeout: 120_000 }, a
   const schedule = await db.query<{ schedule_kind: string; schedule_timezone: string }>("select schedule_kind, schedule_timezone from loops where id = $1", [loop.rows[0].id]);
   assert.equal(schedule.rows[0].schedule_kind, "manual");
   assert.equal(schedule.rows[0].schedule_timezone, "Europe/London");
+  const checkIn = await db.query<{ select_last: boolean; update_kind: boolean; update_last: boolean }>(
+    `select
+      has_column_privilege('authenticated', 'public.agents', 'last_check_in_at', 'SELECT') as select_last,
+      has_column_privilege('authenticated', 'public.agents', 'check_in_kind', 'UPDATE') as update_kind,
+      has_column_privilege('authenticated', 'public.agents', 'last_check_in_at', 'UPDATE') as update_last`,
+  );
+  assert.equal(checkIn.rows[0].select_last, true);
+  assert.equal(checkIn.rows[0].update_kind, true);
+  assert.equal(checkIn.rows[0].update_last, false);
+  const forced = await db.query<{ forced: boolean }>("select relforcerowsecurity as forced from pg_class where relname = 'agents'");
+  assert.equal(forced.rows[0].forced, true);
   await db.query(`insert into activity (workspace_id, task_id, event) values ($1, $2, 'created')`, [workspaceA.id, taskA.rows[0].id]);
   await db.query(`insert into tool_calls (workspace_id, tool) values ($1, 'list_my_tasks')`, [workspaceA.id]);
 

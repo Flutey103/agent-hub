@@ -31,6 +31,13 @@ export function Onboarding() {
   const steps = [
     { done: named, title: "Name the workspace after a business", detail: "Each business gets its own desk.", action: "Rename", to: paths.settings },
     { done: connected, title: "Connect your first assistant", detail: "Paste the MCP URL into Claude, ChatGPT or Grok.", action: "Connect", to: paths.agents },
+    {
+      done: (agents.data ?? []).some((agent) => agent.check_in_kind),
+      title: "Schedule your agent's check-ins",
+      detail: "A loop only moves when that assistant calls in.",
+      action: "Set up",
+      to: agents.data?.[0] ? paths.checkIns(agents.data[0].id) : paths.agents,
+    },
     { done: second, title: "Connect a second assistant", detail: "A handoff needs two. Grok or ChatGPT uses the same URL.", action: "Add another", to: paths.agents },
     { done: hasTask, title: "Give them a shared task", detail: "Or load the draft-and-review loop. Aim for a handoff in the first 10 minutes.", action: "New task", to: paths.newTask },
     { done: handedOff, title: "Approve the first handoff", detail: "When a draft reaches the inbox, approve it or send it back.", action: "Open inbox", to: paths.inbox },

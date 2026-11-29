@@ -11,6 +11,12 @@ export interface Agent {
   system_prompt: string | null;
   is_active: boolean;
   last_seen_at: string | null;
+  last_check_in_at?: string | null;
+  check_in_kind?: "hourly" | "daily" | "weekdays" | "custom" | null;
+  check_in_time?: string | null;
+  check_in_timezone?: string | null;
+  check_in_cron?: string | null;
+  check_in_set_at?: string | null;
   workspace_id?: string;
   has_api_key?: boolean;
   oauth_client_id?: string | null;
