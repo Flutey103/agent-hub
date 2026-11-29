@@ -12,7 +12,7 @@ import { UPLOAD_MAX_BYTES, backfillAgentAvatars, createAvatarTask, removeCustomA
 import { authenticateAgent, authenticateUser, bearerFrom } from "./auth.js";
 import { db, HubError } from "./db.js";
 import { ConfigError } from "./env.js";
-import { completeHumanTask, startLoop } from "./loops.js";
+import { approveLoopApproval, completeHumanTask, createNamedLoop, listLoopDetail, listOpenApprovals, respondToLoopApproval, saveLoopSteps, startLoop } from "./loops.js";
 import { handleMcp } from "./mcp.js";
 import { handleAuthorize } from "./oauth.js";
 import { clearSessionCookie, sessionCookie } from "./session-cookie.js";
@@ -27,6 +27,7 @@ import {
   updateBoardTask,
 } from "./board.js";
 import { deleteWorkspaceTask } from "./tasks-admin.js";
+import { requireMembership } from "./tenant.js";
 import { jsonSchemaFor, runTool, toolByName, tools } from "./tools.js";
 import type { Agent } from "./types.js";
 
@@ -139,6 +140,92 @@ api.post("/human/tasks/:id/complete", async (c) => {
   const summary = typeof body.summary === "string" && body.summary.trim() ? body.summary : "Completed in the hub UI";
   try {
     return c.json(await completeHumanTask(c.req.param("id"), summary, { id: user.id, email: user.email }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/loops/:loopId", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await listLoopDetail({ userId: user.id, workspaceId: c.req.param("workspaceId"), loopId: c.req.param("loopId") }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/loop-approvals", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    return c.json({ approvals: await listOpenApprovals(c.req.param("workspaceId")) });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/loops", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    const loop = await createNamedLoop({ userId: user.id, workspaceId: c.req.param("workspaceId"), name: typeof body.name === "string" ? body.name : "" });
+    return c.json({ loop });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/loops/:loopId/steps", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  const steps = Array.isArray(body.steps) ? body.steps : [];
+  try {
+    const saved = await saveLoopSteps({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      loopId: c.req.param("loopId"),
+      steps: steps.filter((step): step is { kind: "agent" | "approval"; title: string; instructions?: string; agent_id?: string | null } => {
+        if (!step || typeof step !== "object") return false;
+        const row = step as { kind?: unknown; title?: unknown };
+        return (row.kind === "agent" || row.kind === "approval") && typeof row.title === "string";
+      }),
+    });
+    return c.json(saved);
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/loop-approvals/:approvalId/approve", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await approveLoopApproval({ userId: user.id, workspaceId: c.req.param("workspaceId"), approvalId: c.req.param("approvalId") }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/loop-approvals/:approvalId/respond", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    return c.json(
+      await respondToLoopApproval({
+        userId: user.id,
+        workspaceId: c.req.param("workspaceId"),
+        approvalId: c.req.param("approvalId"),
+        response: typeof body.response === "string" ? body.response : "",
+      }),
+    );
   } catch (error) {
     return toolError(c, error);
   }

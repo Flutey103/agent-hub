@@ -7,8 +7,9 @@ import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/input"
 import { EmptyState, ErrorText, LoadingBlock, PageHeader, StatusLabel } from "@/components/ui-bits"
-import { AgentIdentity, approvalAgent } from "@/components/agent-avatar"
-import { useAgents, useTasks } from "@/lib/queries"
+import { AgentAvatar, AgentIdentity, approvalAgent } from "@/components/agent-avatar"
+import { useAgents, useOpenApprovals, useTasks } from "@/lib/queries"
+import { serverPost } from "@/lib/api"
 import { approveTask, refreshWork, requestTaskChanges, usePreviewLock } from "@/lib/task-actions"
 import { PRIORITY_LABEL, timeAgo, type Task } from "@/lib/types"
 import { usePageTitle } from "@/lib/utils"
@@ -21,6 +22,7 @@ export default function InboxPage() {
   const qc = useQueryClient()
   const locked = usePreviewLock()
   const tasksQuery = useTasks()
+  const approvals = useOpenApprovals()
   const agents = useAgents()
   const items = (tasksQuery.data ?? []).filter((task) => task.status === "awaiting_human")
   const [selected, setSelected] = useState<string | null>(null)
@@ -84,9 +86,18 @@ export default function InboxPage() {
   return (
     <div>
       <PageHeader title="Inbox" description="Approvals and questions. On a keyboard, J and K move, A approves, R requests changes." />
-      {items.length === 0 ? (
+      {(approvals.data ?? []).length > 0 ? (
+        <section className="mb-6 space-y-3">
+          <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Loop approvals</h2>
+          {(approvals.data ?? []).map((approval) => {
+            const agent = (agents.data ?? []).find((item) => item.id === approval.agent_id)
+            return <ApprovalCard key={approval.id} approval={approval} agentName={agent?.name ?? null} avatarUrl={agent?.avatar_url} />
+          })}
+        </section>
+      ) : null}
+      {items.length === 0 && (approvals.data ?? []).length === 0 ? (
         <EmptyState title="Nothing is waiting" body="When an assistant needs a decision, it lands here with approve and request-changes on the card." action={{ label: "See tasks", to: paths.tasks }} />
-      ) : (
+      ) : items.length > 0 ? (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
           <div className="space-y-2">
             {items.map((task) => (
@@ -124,7 +135,7 @@ export default function InboxPage() {
             ) : null}
           </aside>
         </div>
-      )}
+      ) : null}
       <ResponsiveDialog open={Boolean(changesFor)} onOpenChange={(open) => !open && setChangesFor(null)} title="Request changes" description="The task goes back to the queue with your note.">
         <Textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="What should change?" />
         <Button className="mt-3 w-full" disabled={busy} onClick={() => void sendBack()}>
@@ -132,5 +143,70 @@ export default function InboxPage() {
         </Button>
       </ResponsiveDialog>
     </div>
+  )
+}
+
+function ApprovalCard({
+  approval,
+  agentName,
+  avatarUrl,
+}: {
+  approval: { id: string; summary: string; loop_name?: string; files?: { id: string; name: string }[]; agent_id: string | null }
+  agentName: string | null
+  avatarUrl?: string | null
+}) {
+  const { workspaceId } = useWorkspace()
+  const qc = useQueryClient()
+  const locked = usePreviewLock()
+  const [response, setResponse] = useState("")
+  const [busy, setBusy] = useState(false)
+
+  async function act(kind: "approve" | "respond") {
+    if (locked(kind === "approve" ? "Approving" : "Sending a response")) return
+    if (kind === "respond" && !response.trim()) {
+      toast.error("Write a response first")
+      return
+    }
+    setBusy(true)
+    try {
+      if (kind === "approve") await serverPost(`/workspaces/${workspaceId}/loop-approvals/${approval.id}/approve`)
+      else await serverPost(`/workspaces/${workspaceId}/loop-approvals/${approval.id}/respond`, { response: response.trim() })
+      await qc.invalidateQueries({ queryKey: ["loop-approvals"] })
+      await qc.invalidateQueries({ queryKey: ["tasks"] })
+      toast(kind === "approve" ? "Approved" : "Sent back to the assistant")
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <article className="rounded-lg border p-3">
+      <div className="text-sm font-medium">{approval.loop_name ?? "Loop approval"}</div>
+      <p className="mt-2 text-sm whitespace-pre-wrap">{approval.summary}</p>
+      {agentName ? (
+        <p className="mt-2 inline-flex items-center gap-2 text-xs text-muted-foreground">
+          <AgentAvatar name={agentName} avatarUrl={avatarUrl} seed={approval.agent_id ?? agentName} size="sm" />
+          {agentName}
+        </p>
+      ) : null}
+      {approval.files?.length ? (
+        <ul className="mt-2 text-sm">
+          {approval.files.map((file) => (
+            <li key={file.id}>{file.name}</li>
+          ))}
+        </ul>
+      ) : null}
+      <Textarea className="mt-3" value={response} onChange={(event) => setResponse(event.target.value)} placeholder="Response, if you want the assistant to try again" />
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <Button disabled={busy} onClick={() => void act("approve")}>
+          Approve
+        </Button>
+        <Button variant="outline" disabled={busy} onClick={() => void act("respond")}>
+          Send back
+        </Button>
+      </div>
+    </article>
   )
 }

@@ -9,7 +9,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/di
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/menu"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { supabase } from "@/lib/supabase"
-import { useTasks } from "@/lib/queries"
+import { useOpenApprovals, useTasks } from "@/lib/queries"
 import { useTheme } from "@/lib/theme"
 import { cn } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
@@ -19,7 +19,7 @@ const NAV = [
   { id: "inbox", label: "Inbox", icon: Inbox },
   { id: "tasks", label: "Tasks", icon: ListTodo },
   { id: "board", label: "Board", icon: ClipboardList },
-  { id: "workflows", label: "Workflows", icon: Repeat },
+  { id: "loops", label: "Loops", icon: Repeat },
   { id: "knowledge", label: "Knowledge", icon: Library },
   { id: "agents", label: "Agents", icon: Bot },
   { id: "activity", label: "Activity", icon: Activity },
@@ -37,10 +37,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   const paths = usePaths()
   const { demo, email, basePath } = useWorkspace()
   const { data: tasks } = useTasks()
+  const approvals = useOpenApprovals()
   const { resolved, setTheme } = useTheme()
   const [menu, setMenu] = useState(false)
   const [palette, setPalette] = useState(false)
-  const needsYou = tasks?.filter((task) => task.status === "awaiting_human").length ?? 0
+  const needsYou = (tasks?.filter((task) => task.status === "awaiting_human").length ?? 0) + (approvals.data?.length ?? 0)
   const pathFor = (id: string) => paths[id as keyof typeof paths] as string
 
   useEffect(() => {

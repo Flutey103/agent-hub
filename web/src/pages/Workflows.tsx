@@ -1,36 +1,62 @@
 import { useQueryClient } from "@tanstack/react-query"
-import { Link } from "react-router-dom"
+import { useState } from "react"
+import { Link, useNavigate } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
 import { Button } from "@/components/ui/button"
+import { Field, Input } from "@/components/ui/input"
 import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
+import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { useLoopRuns, useLoops } from "@/lib/queries"
 import { serverPost } from "@/lib/api"
-import { supabase } from "@/lib/supabase"
 import { usePreviewLock } from "@/lib/task-actions"
 import { timeAgo } from "@/lib/types"
 import { usePageTitle } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
-import { useState } from "react"
 
 export default function WorkflowsPage() {
-  usePageTitle(`Workflows — ${productName}`)
+  usePageTitle(`Loops — ${productName}`)
   const paths = usePaths()
+  const navigate = useNavigate()
   const { workspaceId } = useWorkspace()
   const qc = useQueryClient()
   const locked = usePreviewLock()
   const loops = useLoops()
   const runs = useLoopRuns()
+  const [open, setOpen] = useState(false)
+  const [name, setName] = useState("")
   const [busy, setBusy] = useState<string | null>(null)
 
+  async function create() {
+    if (locked("Creating a loop")) return
+    const trimmed = name.trim()
+    if (!trimmed) {
+      toast.error("Name the loop first")
+      return
+    }
+    setBusy("new")
+    try {
+      const created = await serverPost<{ loop: { id: string } }>(`/workspaces/${workspaceId}/loops`, { name: trimmed })
+      await qc.invalidateQueries({ queryKey: ["loops"] })
+      setOpen(false)
+      setName("")
+      navigate(paths.loop(created.loop.id))
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
   async function run(id: string) {
-    if (locked("Running a workflow")) return
+    if (locked("Running a loop")) return
     setBusy(id)
     try {
       await serverPost(`/human/loops/${id}/run`)
       await qc.invalidateQueries({ queryKey: ["tasks"] })
       await qc.invalidateQueries({ queryKey: ["loops"] })
       await qc.invalidateQueries({ queryKey: ["loop_runs"] })
+      await qc.invalidateQueries({ queryKey: ["loop-approvals"] })
       toast("Run started")
     } catch (error) {
       toast.error((error as Error).message)
@@ -39,32 +65,22 @@ export default function WorkflowsPage() {
     }
   }
 
-  async function toggle(id: string, active: boolean) {
-    if (locked(active ? "Resuming" : "Pausing")) return
-    const { error } = await supabase.from("loops").update({ is_active: active }).eq("id", id).eq("workspace_id", workspaceId)
-    if (error) {
-      toast.error(error.message)
-      return
-    }
-    await qc.invalidateQueries({ queryKey: ["loops"] })
-  }
-
   if (loops.isLoading) return <LoadingBlock />
   if (loops.error) return <ErrorText message={loops.error.message} />
 
   return (
     <div>
       <PageHeader
-        title="Workflows"
-        description="A workflow is a sequence of stages. Each finished stage opens the next task."
+        title="Loops"
+        description="Name a loop, then add steps. Each finished step opens the next one."
         actions={
-          <Button asChild className="w-full sm:w-auto">
-            <Link to={paths.newWorkflow}>New workflow</Link>
+          <Button className="w-full sm:w-auto" onClick={() => setOpen(true)}>
+            New loop
           </Button>
         }
       />
       {(loops.data ?? []).length === 0 ? (
-        <EmptyState title="No workflows yet" body="Create one in the form. You don't need to edit the database." action={{ label: "Create a workflow", to: paths.newWorkflow }} />
+        <EmptyState title="No loops yet" body="Start with a name. You can add steps after the loop exists." action={{ label: "New loop", onClick: () => setOpen(true) }} />
       ) : (
         <div className="space-y-3">
           {(loops.data ?? []).map((loop) => {
@@ -75,50 +91,34 @@ export default function WorkflowsPage() {
                   <div className="min-w-0">
                     <h2 className="font-medium">{loop.name}</h2>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      {loop.is_active ? "Active" : "Paused"} · {loop.cron ?? "Manual"} · {loop.next_run_at ? `next ${timeAgo(loop.next_run_at)}` : "not armed"}
+                      {loop.is_active ? "Active" : "Paused"} · {loop.stages.length ? `${loop.stages.length} saved stages` : "Steps live on the loop"} · {history.length} runs
                     </p>
                     {loop.description ? <p className="mt-2 text-sm text-muted-foreground">{loop.description}</p> : null}
                   </div>
                   <div className="grid grid-cols-2 gap-2 sm:flex">
-                    <Button variant="outline" onClick={() => void toggle(loop.id, !loop.is_active)}>
-                      {loop.is_active ? "Pause" : "Resume"}
-                    </Button>
                     <Button disabled={busy === loop.id} onClick={() => void run(loop.id)}>
-                      {busy === loop.id ? "Starting…" : "Run now"}
+                      {busy === loop.id ? "Starting…" : "Run"}
                     </Button>
-                    <Button variant="outline" className="col-span-2 sm:col-span-1" asChild>
-                      <Link to={paths.workflow(loop.id)}>Edit</Link>
+                    <Button variant="outline" asChild>
+                      <Link to={paths.loop(loop.id)}>Open</Link>
                     </Button>
                   </div>
-                </div>
-                <ol className="mt-4 space-y-2">
-                  {loop.stages.map((stage, index) => (
-                    <li key={`${stage.name}-${index}`} className="rounded-md border px-3 py-2 text-sm">
-                      <div className="font-medium">
-                        {index + 1}. {stage.name}
-                      </div>
-                      <p className="mt-1 text-xs text-muted-foreground">{stage.human ? "You" : (stage.agent ?? stage.capability ?? "Any assistant")}</p>
-                    </li>
-                  ))}
-                </ol>
-                <div className="mt-4">
-                  <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Run history</h3>
-                  {history.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">No runs yet.</p> : null}
-                  <ul className="mt-2 space-y-1">
-                    {history.map((run) => (
-                      <li key={run.id} className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
-                        <span className="capitalize">{run.status}</span>
-                        <span className="text-muted-foreground">Stage {run.current_stage + 1}</span>
-                        <span className="text-muted-foreground">{timeAgo(run.started_at)}</span>
-                      </li>
-                    ))}
-                  </ul>
                 </div>
               </article>
             )
           })}
         </div>
       )}
+      <ResponsiveDialog open={open} onOpenChange={setOpen} title="New loop" description="Name it first. You will add steps on the next screen.">
+        <div className="space-y-3">
+          <Field label="Name">
+            <Input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} placeholder="Weekly briefing" />
+          </Field>
+          <Button className="w-full" disabled={busy === "new"} onClick={() => void create()}>
+            Create loop
+          </Button>
+        </div>
+      </ResponsiveDialog>
     </div>
   )
 }

@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect } from "react"
-import { demoActivity, demoAgents, demoArtifacts, demoBoardEvents, demoBoardTasks, demoFacts, demoLoops, demoMembers, demoNotes, demoRuns, demoTasks, demoToolCalls } from "./demo-data"
+import { demoActivity, demoAgents, demoApprovals, demoArtifacts, demoBoardEvents, demoBoardTasks, demoFacts, demoLoops, demoMembers, demoNotes, demoRuns, demoTasks, demoToolCalls } from "./demo-data"
+import { serverSend } from "./api"
 import { supabase } from "./supabase"
 import type { ActivityRow, Agent, Artifact, BoardTask, Fact, HandoffNote, Loop, LoopRun, Member, Task, ToolCall } from "./types"
 import type { BoardMetricEvent } from "../../../shared/board-metrics"
@@ -146,6 +147,18 @@ export function useLoops() {
   return useQuery({
     queryKey: ["loops", workspaceId, demo],
     queryFn: () => (demo ? (inDemoWorkspace(workspaceId) ? demoLoops : []) : rows<Loop>(supabase.from("loops").select("*").eq("workspace_id", workspaceId).order("name"))),
+  })
+}
+
+export function useOpenApprovals() {
+  const { workspaceId, demo } = useWorkspace()
+  return useQuery({
+    queryKey: ["loop-approvals", workspaceId, demo],
+    queryFn: async () => {
+      if (demo) return inDemoWorkspace(workspaceId) ? demoApprovals : []
+      const result = await serverSend<{ approvals: typeof demoApprovals }>("GET", `/workspaces/${workspaceId}/loop-approvals`)
+      return result.approvals
+    },
   })
 }
 

@@ -4,9 +4,51 @@
  */
 import { CronExpressionParser } from "cron-parser";
 import { db, HubError, must } from "./db.js";
+import { assertLoopFileInput, signLoopObject, storeLoopObject } from "./loop-files.js";
 import { latestArtifactByKey, logActivity } from "./hub.js";
 import { requireMembership } from "./tenant.js";
-import type { Loop, LoopRun, LoopStage, Task } from "./types.js";
+import type { Agent, Loop, LoopRun, LoopStage, Task } from "./types.js";
+
+export interface LoopStepRow {
+  id: string;
+  workspace_id: string;
+  loop_id: string;
+  position: number;
+  kind: "agent" | "approval";
+  title: string;
+  instructions: string;
+  agent_id: string | null;
+}
+
+export interface LoopApprovalRow {
+  id: string;
+  workspace_id: string;
+  loop_id: string;
+  loop_run_id: string;
+  step_position: number;
+  previous_task_id: string | null;
+  agent_id: string | null;
+  summary: string;
+  status: "open" | "changes_requested" | "approved";
+  response: string | null;
+  created_at: string;
+  resolved_at: string | null;
+}
+
+export interface LoopFileRow {
+  id: string;
+  workspace_id: string;
+  loop_id: string;
+  loop_run_id: string;
+  task_id: string | null;
+  step_position: number | null;
+  name: string;
+  content_type: string;
+  size_bytes: number;
+  storage_path: string;
+  created_by_agent: string | null;
+  created_at: string;
+}
 
 export function nextRunFromCron(cron: string, from = new Date()): Date | null {
   try {
@@ -72,6 +114,11 @@ export async function advanceLoop(task: Task) {
   if (!run || run.status !== "running") return;
   const loop = (await db.from("loops").select("*").eq("id", run.loop_id).eq("workspace_id", task.workspace_id).maybeSingle()).data as Loop | null;
   if (!loop) return;
+  const steps = await stepsFor(loop.id, loop.workspace_id);
+  if (steps.length) {
+    await advanceStructured(loop, run, task, steps);
+    return;
+  }
 
   const next = task.stage_index + 1;
   if (next >= loop.stages.length) {
@@ -92,8 +139,19 @@ export async function startLoop(loopId: string, opts?: { userId?: string }) {
       throw error;
     }
   }
+  const steps = await stepsFor(loop.id, loop.workspace_id);
+  if (steps.length) {
+    const run = must(
+      await db.from("loop_runs").insert({ loop_id: loop.id, workspace_id: loop.workspace_id, status: "running", current_stage: 0 }).select("*").single(),
+      "Loop run insert",
+    ) as LoopRun;
+    const opened = await openStep(loop, run, steps, steps[0], null);
+    const nextRun = loop.cron ? nextRunFromCron(loop.cron) : null;
+    await db.from("loops").update({ next_run_at: nextRun?.toISOString() ?? null }).eq("id", loop.id).eq("workspace_id", loop.workspace_id);
+    return { run_id: run.id, first_task_id: opened.task_id, approval_id: opened.approval_id, next_run_at: nextRun };
+  }
   const run = must(
-    await db.from("loop_runs").insert({ loop_id: loop.id, workspace_id: loop.workspace_id }).select("*").single(),
+    await db.from("loop_runs").insert({ loop_id: loop.id, workspace_id: loop.workspace_id, status: "running", current_stage: 0 }).select("*").single(),
     "Loop run insert",
   ) as LoopRun;
   const first = await createStageTask(loop, run, 0, []);
@@ -159,6 +217,327 @@ export async function completeHumanTask(taskId: string, summary: string, user: {
     .eq("workspace_id", task.workspace_id);
   await db.from("handoff_notes").insert({ workspace_id: task.workspace_id, task_id: task.id, summary, decisions: [], open_questions: [] });
   await logActivity(task.workspace_id, null, task.id, "completed", { by: user.email ?? "user" });
-  await advanceLoop({ ...task, status: "done" });
+  await advanceLoop({ ...task, status: "done", result_summary: summary });
   return { ok: true };
+}
+
+async function stepsFor(loopId: string, workspaceId: string): Promise<LoopStepRow[]> {
+  const result = await db.from("loop_steps").select("*").eq("loop_id", loopId).eq("workspace_id", workspaceId).order("position");
+  if (result.error) throw new HubError(result.error.message, 500);
+  return (result.data ?? []) as LoopStepRow[];
+}
+
+async function advanceStructured(loop: Loop, run: LoopRun, task: Task, steps: LoopStepRow[]) {
+  const next = steps.find((step) => step.position === (task.stage_index ?? 0) + 1);
+  if (!next) {
+    await finishRun(loop, run, task.id);
+    return;
+  }
+  await openStep(loop, run, steps, next, task);
+}
+
+async function finishRun(loop: Loop, run: LoopRun, taskId: string | null) {
+  await db.from("loop_runs").update({ status: "done", completed_at: new Date().toISOString() }).eq("id", run.id).eq("workspace_id", loop.workspace_id);
+  await logActivity(loop.workspace_id, null, taskId, "loop_completed", { loop: loop.slug, run_id: run.id });
+}
+
+async function openStep(loop: Loop, run: LoopRun, steps: LoopStepRow[], step: LoopStepRow, from: Task | null, feedback?: string) {
+  await db.from("loop_runs").update({ current_stage: step.position }).eq("id", run.id).eq("workspace_id", loop.workspace_id);
+  if (step.kind === "approval") {
+    const approvalId = await openApproval(loop, run, step, from);
+    return { task_id: null as string | null, approval_id: approvalId };
+  }
+  const task = await openAgentStep(loop, run, step, feedback);
+  return { task_id: task.id, approval_id: null as string | null };
+}
+
+async function earlierNotes(workspaceId: string, runId: string): Promise<{ title: string; summary: string }[]> {
+  const tasks = await db.from("tasks").select("title, result_summary, stage_index").eq("workspace_id", workspaceId).eq("loop_run_id", runId).order("stage_index");
+  if (tasks.error) throw new HubError(tasks.error.message, 500);
+  const notes = ((tasks.data ?? []) as { title: string; result_summary: string | null; stage_index: number | null }[])
+    .filter((row) => row.result_summary)
+    .map((row) => ({ title: row.title, summary: row.result_summary as string }));
+  const approvals = await db.from("loop_approvals").select("summary, response, status, step_position").eq("workspace_id", workspaceId).eq("loop_run_id", runId).order("step_position");
+  if (approvals.error) throw new HubError(approvals.error.message, 500);
+  for (const row of (approvals.data ?? []) as { summary: string; response: string | null; status: string; step_position: number }[]) {
+    if (row.status === "open") continue;
+    notes.push({ title: `Approval ${row.step_position + 1}`, summary: row.response ? `${row.summary}\n${row.response}` : row.summary });
+  }
+  return notes;
+}
+
+async function openAgentStep(loop: Loop, run: LoopRun, step: LoopStepRow, feedback?: string): Promise<Task> {
+  if (!step.agent_id) throw new HubError(`Loop step "${step.title}" has no assistant`, 409);
+  const notes = await earlierNotes(loop.workspace_id, run.id);
+  const parts = [step.instructions || step.title];
+  if (feedback) parts.push(`--- Sent back ---\n${feedback}`);
+  if (notes.length) parts.push(`--- Earlier steps ---\n${notes.map((note) => `${note.title}\n${note.summary}`).join("\n\n")}`);
+  const task = must(
+    await db
+      .from("tasks")
+      .insert({
+        workspace_id: loop.workspace_id,
+        title: `${loop.name}: ${step.title}`,
+        brief: parts.join("\n\n"),
+        status: "queued",
+        priority: 3,
+        assignee_agent_id: step.agent_id,
+        is_human: false,
+        loop_run_id: run.id,
+        stage_index: step.position,
+        input_artifact_ids: [],
+        output_artifact_ids: [],
+      })
+      .select("*")
+      .single(),
+    "Loop step task",
+  ) as Task;
+  await logActivity(loop.workspace_id, null, task.id, "stage_opened", { loop: loop.slug, stage: step.title, index: step.position, kind: "loop_step" });
+  return task;
+}
+
+async function openApproval(loop: Loop, run: LoopRun, step: LoopStepRow, from: Task | null): Promise<string> {
+  const summary = from?.result_summary?.trim() || step.instructions.trim() || "Please review this step.";
+  const row = must(
+    await db
+      .from("loop_approvals")
+      .insert({
+        workspace_id: loop.workspace_id,
+        loop_id: loop.id,
+        loop_run_id: run.id,
+        step_position: step.position,
+        previous_task_id: from?.id ?? null,
+        agent_id: from?.claimed_by ?? null,
+        summary,
+        status: "open",
+      })
+      .select("id")
+      .single(),
+    "Approval",
+  ) as { id: string };
+  await logActivity(loop.workspace_id, from?.claimed_by ?? null, from?.id ?? null, "approval_requested", { loop: loop.slug, approval_id: row.id, step: step.position });
+  return row.id;
+}
+
+export async function createNamedLoop(input: { userId: string; workspaceId: string; name: string }): Promise<{ id: string; name: string; slug: string }> {
+  await requireMembership(input.userId, input.workspaceId);
+  const name = input.name.trim();
+  if (name.length < 1 || name.length > 80) throw new HubError("Name must be 1-80 characters", 400);
+  const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "loop";
+  let slug = base;
+  for (let n = 2; n < 50; n += 1) {
+    const existing = await db.from("loops").select("id").eq("workspace_id", input.workspaceId).eq("slug", slug).maybeSingle();
+    if (existing.error) throw new HubError(existing.error.message, 500);
+    if (!existing.data) break;
+    slug = `${base}-${n}`.slice(0, 48);
+  }
+  const created = await db
+    .from("loops")
+    .insert({ workspace_id: input.workspaceId, slug, name, description: null, cron: null, is_active: true, stages: [] })
+    .select("id, name, slug")
+    .single();
+  if (created.error || !created.data) throw new HubError(created.error?.message ?? "Could not create the loop", 500);
+  return created.data as { id: string; name: string; slug: string };
+}
+
+export async function saveLoopSteps(
+  input: { userId: string; workspaceId: string; loopId: string; steps: { kind: "agent" | "approval"; title: string; instructions?: string; agent_id?: string | null }[] },
+) {
+  await requireMembership(input.userId, input.workspaceId);
+  const loop = await db.from("loops").select("id").eq("id", input.loopId).eq("workspace_id", input.workspaceId).maybeSingle();
+  if (loop.error) throw new HubError(loop.error.message, 500);
+  if (!loop.data) throw new HubError("Not found", 404);
+  if (input.steps.length > 30) throw new HubError("A loop can have at most 30 steps", 400);
+  const rows = [];
+  for (let position = 0; position < input.steps.length; position += 1) {
+    const step = input.steps[position];
+    const title = step.title?.trim() ?? "";
+    if (title.length < 1 || title.length > 200) throw new HubError("Each step needs a title of 1-200 characters", 400);
+    const instructions = (step.instructions ?? "").trim();
+    if (instructions.length > 8000) throw new HubError("Instructions must be 8000 characters or fewer", 400);
+    if (step.kind === "approval") {
+      rows.push({ workspace_id: input.workspaceId, loop_id: input.loopId, position, kind: "approval", title, instructions, agent_id: null });
+      continue;
+    }
+    if (step.kind !== "agent" || !step.agent_id) throw new HubError("Each assistant step needs an assistant", 400);
+    const agent = await db.from("agents").select("id, is_active").eq("id", step.agent_id).eq("workspace_id", input.workspaceId).maybeSingle();
+    if (agent.error) throw new HubError(agent.error.message, 500);
+    const row = agent.data as { id: string; is_active: boolean } | null;
+    if (!row) throw new HubError("Not found", 404);
+    if (!row.is_active) throw new HubError("That assistant is inactive", 400);
+    rows.push({ workspace_id: input.workspaceId, loop_id: input.loopId, position, kind: "agent", title, instructions, agent_id: row.id });
+  }
+  const removed = await db.from("loop_steps").delete().eq("loop_id", input.loopId).eq("workspace_id", input.workspaceId);
+  if (removed.error) throw new HubError(removed.error.message, 500);
+  if (!rows.length) return { steps: [] as LoopStepRow[] };
+  const inserted = await db.from("loop_steps").insert(rows).select("*").order("position");
+  if (inserted.error) throw new HubError(inserted.error.message, 500);
+  return { steps: (inserted.data ?? []) as LoopStepRow[] };
+}
+
+export async function listLoopDetail(input: { userId: string; workspaceId: string; loopId: string }) {
+  await requireMembership(input.userId, input.workspaceId);
+  const loop = await db.from("loops").select("*").eq("id", input.loopId).eq("workspace_id", input.workspaceId).maybeSingle();
+  if (loop.error) throw new HubError(loop.error.message, 500);
+  if (!loop.data) throw new HubError("Not found", 404);
+  const steps = await stepsFor(input.loopId, input.workspaceId);
+  const runs = await db.from("loop_runs").select("*").eq("loop_id", input.loopId).eq("workspace_id", input.workspaceId).order("started_at", { ascending: false }).limit(20);
+  if (runs.error) throw new HubError(runs.error.message, 500);
+  const runIds = ((runs.data ?? []) as LoopRun[]).map((run) => run.id);
+  const approvals = runIds.length
+    ? await db.from("loop_approvals").select("*").eq("workspace_id", input.workspaceId).in("loop_run_id", runIds).order("created_at")
+    : { data: [], error: null };
+  if (approvals.error) throw new HubError(approvals.error.message, 500);
+  const files = runIds.length
+    ? await db.from("loop_files").select("*").eq("workspace_id", input.workspaceId).in("loop_run_id", runIds).order("created_at")
+    : { data: [], error: null };
+  if (files.error) throw new HubError(files.error.message, 500);
+  const tasks = runIds.length
+    ? await db.from("tasks").select("id, title, status, stage_index, result_summary, assignee_agent_id, loop_run_id, completed_at").eq("workspace_id", input.workspaceId).in("loop_run_id", runIds)
+    : { data: [], error: null };
+  if (tasks.error) throw new HubError(tasks.error.message, 500);
+  const signed = [];
+  for (const file of (files.data ?? []) as LoopFileRow[]) {
+    signed.push({ ...file, url: await signLoopObject(file.storage_path) });
+  }
+  return { loop: loop.data, steps, runs: runs.data ?? [], approvals: approvals.data ?? [], files: signed, tasks: tasks.data ?? [] };
+}
+
+export async function listOpenApprovals(workspaceId: string) {
+  const result = await db.from("loop_approvals").select("*").eq("workspace_id", workspaceId).eq("status", "open").order("created_at", { ascending: false });
+  if (result.error) throw new HubError(result.error.message, 500);
+  const approvals = (result.data ?? []) as LoopApprovalRow[];
+  if (!approvals.length) return [];
+  const runIds = approvals.map((approval) => approval.loop_run_id);
+  const loopIds = approvals.map((approval) => approval.loop_id);
+  const files = await db.from("loop_files").select("id, name, loop_run_id").eq("workspace_id", workspaceId).in("loop_run_id", runIds);
+  if (files.error) throw new HubError(files.error.message, 500);
+  const loops = await db.from("loops").select("id, name").eq("workspace_id", workspaceId).in("id", loopIds);
+  if (loops.error) throw new HubError(loops.error.message, 500);
+  const names = new Map(((loops.data ?? []) as { id: string; name: string }[]).map((loop) => [loop.id, loop.name]));
+  return approvals.map((approval) => ({
+    ...approval,
+    loop_name: names.get(approval.loop_id) ?? "Loop",
+    files: ((files.data ?? []) as { id: string; name: string; loop_run_id: string }[]).filter((file) => file.loop_run_id === approval.loop_run_id),
+  }));
+}
+
+async function loadOpenApproval(userId: string, workspaceId: string, approvalId: string): Promise<{ approval: LoopApprovalRow; loop: Loop; run: LoopRun; steps: LoopStepRow[] }> {
+  await requireMembership(userId, workspaceId);
+  const found = await db.from("loop_approvals").select("*").eq("id", approvalId).eq("workspace_id", workspaceId).maybeSingle();
+  if (found.error) throw new HubError(found.error.message, 500);
+  const approval = found.data as LoopApprovalRow | null;
+  if (!approval || approval.status !== "open") throw new HubError("Not found", 404);
+  const loop = (await db.from("loops").select("*").eq("id", approval.loop_id).eq("workspace_id", workspaceId).maybeSingle()).data as Loop | null;
+  const run = (await db.from("loop_runs").select("*").eq("id", approval.loop_run_id).eq("workspace_id", workspaceId).maybeSingle()).data as LoopRun | null;
+  if (!loop || !run) throw new HubError("Not found", 404);
+  const steps = await stepsFor(loop.id, workspaceId);
+  return { approval, loop, run, steps };
+}
+
+export async function approveLoopApproval(input: { userId: string; workspaceId: string; approvalId: string }) {
+  const { approval, loop, run, steps } = await loadOpenApproval(input.userId, input.workspaceId, input.approvalId);
+  const now = new Date().toISOString();
+  const updated = await db.from("loop_approvals").update({ status: "approved", resolved_at: now }).eq("id", approval.id).eq("workspace_id", input.workspaceId).eq("status", "open").select("id");
+  if (updated.error) throw new HubError(updated.error.message, 500);
+  if (!updated.data || (Array.isArray(updated.data) && updated.data.length === 0)) throw new HubError("Not found", 404);
+  const next = steps.find((step) => step.position === approval.step_position + 1);
+  if (!next) {
+    await finishRun(loop, run, approval.previous_task_id);
+    return { status: "done" as const };
+  }
+  const opened = await openStep(loop, run, steps, next, null);
+  await logActivity(input.workspaceId, null, opened.task_id, "approved", { approval_id: approval.id, by: input.userId });
+  return { status: "approved" as const, ...opened };
+}
+
+export async function respondToLoopApproval(input: { userId: string; workspaceId: string; approvalId: string; response: string }) {
+  const response = input.response.trim();
+  if (response.length < 1 || response.length > 8000) throw new HubError("Write a response of 1-8000 characters", 400);
+  const { approval, loop, run, steps } = await loadOpenApproval(input.userId, input.workspaceId, input.approvalId);
+  const previous = steps.find((step) => step.position === approval.step_position - 1);
+  if (!previous || previous.kind !== "agent") throw new HubError("There is no earlier assistant step to send this back to", 409);
+  const now = new Date().toISOString();
+  const updated = await db
+    .from("loop_approvals")
+    .update({ status: "changes_requested", response, resolved_at: now })
+    .eq("id", approval.id)
+    .eq("workspace_id", input.workspaceId)
+    .eq("status", "open")
+    .select("id");
+  if (updated.error) throw new HubError(updated.error.message, 500);
+  if (!updated.data || (Array.isArray(updated.data) && updated.data.length === 0)) throw new HubError("Not found", 404);
+  const task = await openAgentStep(loop, run, previous, response);
+  await db.from("loop_runs").update({ current_stage: previous.position }).eq("id", run.id).eq("workspace_id", loop.workspace_id);
+  await logActivity(input.workspaceId, null, task.id, "changes_requested", { approval_id: approval.id });
+  return { status: "changes_requested" as const, task_id: task.id };
+}
+
+export async function attachLoopFile(agent: Agent, input: { task_id: string; filename: string; content_base64: string; media_type: string }) {
+  if (!agent.workspace_id) throw new HubError("Agent is not bound to a workspace", 403);
+  const found = await db.from("tasks").select("*").eq("id", input.task_id).eq("workspace_id", agent.workspace_id).maybeSingle();
+  if (found.error) throw new HubError(found.error.message, 500);
+  const task = found.data as Task | null;
+  if (!task || task.claimed_by !== agent.id || task.status !== "claimed" || !task.loop_run_id) throw new HubError("You can attach files only to a loop step you hold", 403);
+  const run = (await db.from("loop_runs").select("loop_id").eq("id", task.loop_run_id).eq("workspace_id", agent.workspace_id).maybeSingle()).data as { loop_id: string } | null;
+  if (!run) throw new HubError("You can attach files only to a loop step you hold", 403);
+  const count = await db.from("loop_files").select("id").eq("loop_run_id", task.loop_run_id).eq("workspace_id", agent.workspace_id);
+  if (count.error) throw new HubError(count.error.message, 500);
+  if ((count.data ?? []).length >= 10) throw new HubError("This run already has 10 files", 400);
+  const file = assertLoopFileInput(input.filename, input.media_type, input.content_base64);
+  const id = crypto.randomUUID();
+  const storagePath = `${agent.workspace_id}/${task.loop_run_id}/${id}/${file.name}`;
+  await storeLoopObject(storagePath, file.bytes, input.media_type);
+  const inserted = await db
+    .from("loop_files")
+    .insert({
+      id,
+      workspace_id: agent.workspace_id,
+      loop_id: run.loop_id,
+      loop_run_id: task.loop_run_id,
+      task_id: task.id,
+      step_position: task.stage_index,
+      name: file.name,
+      content_type: input.media_type,
+      size_bytes: file.bytes.byteLength,
+      storage_path: storagePath,
+      created_by_agent: agent.id,
+    })
+    .select("id, name, content_type, size_bytes")
+    .single();
+  if (inserted.error || !inserted.data) throw new HubError(inserted.error?.message ?? "Could not save the file", 500);
+  return inserted.data;
+}
+
+export async function loopClaimExtras(task: Task) {
+  if (!task.loop_run_id || !task.workspace_id) return null;
+  const run = (await db.from("loop_runs").select("*").eq("id", task.loop_run_id).eq("workspace_id", task.workspace_id).maybeSingle()).data as LoopRun | null;
+  if (!run) return null;
+  const steps = await stepsFor(run.loop_id, task.workspace_id);
+  if (!steps.length) return { kind: "loop_step" as const, step_index: task.stage_index, next_is_approval: false, earlier: [], files: [] };
+  const next = steps.find((step) => step.position === (task.stage_index ?? 0) + 1);
+  const earlier = await earlierNotes(task.workspace_id, run.id);
+  const files = await db.from("loop_files").select("*").eq("workspace_id", task.workspace_id).eq("loop_run_id", run.id);
+  if (files.error) throw new HubError(files.error.message, 500);
+  const signed = [];
+  for (const file of (files.data ?? []) as LoopFileRow[]) {
+    signed.push({ id: file.id, name: file.name, content_type: file.content_type, size_bytes: file.size_bytes, step_position: file.step_position, url: await signLoopObject(file.storage_path) });
+  }
+  return { kind: "loop_step" as const, step_index: task.stage_index, next_is_approval: next?.kind === "approval", earlier, files: signed };
+}
+
+export async function submitLoopForApproval(agent: Agent, input: { task_id: string; summary: string }) {
+  if (!agent.workspace_id) throw new HubError("Agent is not bound to a workspace", 403);
+  const found = await db.from("tasks").select("*").eq("id", input.task_id).eq("workspace_id", agent.workspace_id).maybeSingle();
+  if (found.error) throw new HubError(found.error.message, 500);
+  const task = found.data as Task | null;
+  const stepIndex = task?.stage_index;
+  if (!task || !task.loop_run_id || stepIndex === null || stepIndex === undefined) throw new HubError("This task is not a loop step", 404);
+  const run = (await db.from("loop_runs").select("*").eq("id", task.loop_run_id).eq("workspace_id", agent.workspace_id).maybeSingle()).data as LoopRun | null;
+  if (!run) throw new HubError("This task is not a loop step", 404);
+  const steps = await stepsFor(run.loop_id, agent.workspace_id);
+  const next = steps.find((step) => step.position === stepIndex + 1);
+  if (next?.kind !== "approval") throw new HubError("The next step is not an approval. Finish with complete_task.", 409);
+  if (!input.summary.trim()) throw new HubError("An approval needs a summary of the work so far", 400);
+  return { ready: true as const };
 }

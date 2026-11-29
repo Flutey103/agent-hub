@@ -32,13 +32,13 @@ export function Onboarding() {
     { done: named, title: "Name the workspace after a business", detail: "Each business gets its own desk.", action: "Rename", to: paths.settings },
     { done: connected, title: "Connect your first assistant", detail: "Paste the MCP URL into Claude, ChatGPT or Grok.", action: "Connect", to: paths.agents },
     { done: second, title: "Connect a second assistant", detail: "A handoff needs two. Grok or ChatGPT uses the same URL.", action: "Add another", to: paths.agents },
-    { done: hasTask, title: "Give them a shared task", detail: "Or load the draft-and-review workflow. Aim for a handoff in the first 10 minutes.", action: "New task", to: paths.newTask },
+    { done: hasTask, title: "Give them a shared task", detail: "Or load the draft-and-review loop. Aim for a handoff in the first 10 minutes.", action: "New task", to: paths.newTask },
     { done: handedOff, title: "Approve the first handoff", detail: "When a draft reaches the inbox, approve it or send it back.", action: "Open inbox", to: paths.inbox },
   ]
   const finished = steps.filter((step) => step.done).length
 
   async function loadStarter() {
-    if (locked("Loading a workflow")) return
+    if (locked("Loading a loop")) return
     const template = WORKFLOW_TEMPLATES[0]
     setBusy(true)
     const { error } = await supabase.from("loops").insert({
@@ -56,7 +56,7 @@ export function Onboarding() {
       return
     }
     await qc.invalidateQueries({ queryKey: ["loops"] })
-    toast("Starter workflow added")
+    toast("Starter loop added")
   }
 
   return (
@@ -91,7 +91,7 @@ export function Onboarding() {
       </ol>
       {!demo && !hasTask ? (
         <Button className="mt-3 w-full sm:w-auto" disabled={busy} onClick={() => void loadStarter()}>
-          {busy ? "Adding…" : "Load the starter workflow"}
+          {busy ? "Adding…" : "Load the starter loop"}
         </Button>
       ) : null}
     </section>
