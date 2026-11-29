@@ -3,7 +3,7 @@ import { after, test } from "node:test";
 import { setDbForTests } from "../src/db.js";
 import { HubError } from "../src/db.js";
 import { setLoopStorageForTests } from "../src/loop-files.js";
-import { approveLoopApproval, createNamedLoop, requestRework, respondToLoopApproval, saveLoopSchedule, saveLoopSteps, startDueLoops, startLoop } from "../src/loops.js";
+import { approveLoopApproval, createNamedLoop, requestRework, respondToLoopApproval, saveLoopSchedule, saveLoopSteps, setLoopPaused, startDueLoops, startLoop } from "../src/loops.js";
 import * as hub from "../src/hub.js";
 import { runTool } from "../src/tools.js";
 import type { Agent } from "../src/types.js";
@@ -225,10 +225,52 @@ test("a loop step is claimed in order, approved in the inbox, and can be sent ba
   const waiting = memory.rows("tasks").find((row) => row.loop_run_id && String(row.title).startsWith("Only when asked") && row.status === "queued");
   assert.ok(waiting);
   await hub.claimTask(person(CLAUDE, "claude"), { task_id: String(waiting.id) });
+  await assert.rejects(
+    () => setLoopPaused({ userId: USER, workspaceId: WS, loopId: manual.id, paused: false }),
+    (error: unknown) => error instanceof HubError && error.status === 409,
+  );
   manualRow.is_active = true;
   await hub.completeTask(person(CLAUDE, "claude"), { task_id: String(waiting.id), summary: "Done once." });
   assert.equal(manualRow.is_active, false);
   assert.equal(memory.rows("loop_runs").filter((row) => row.loop_id === manual.id && row.status === "running").length, 0);
+
+  const stacked = await createNamedLoop({ userId: USER, workspaceId: WS, name: "Stacked hourly" });
+  await saveLoopSteps({
+    userId: USER,
+    workspaceId: WS,
+    loopId: stacked.id,
+    steps: [{ kind: "agent", title: "Sweep", instructions: "Sweep the inbox.", agent_id: CLAUDE }],
+  });
+  await saveLoopSchedule({
+    userId: USER,
+    workspaceId: WS,
+    loopId: stacked.id,
+    schedule: { kind: "hourly", interval: null, time: null, days: null, timezone: "Europe/London", cron: null, overlap: "stack", maxQueued: 2 },
+  });
+  const stackedRow = memory.rows("loops").find((row) => row.id === stacked.id);
+  assert.ok(stackedRow);
+  stackedRow.is_active = true;
+  stackedRow.next_run_at = new Date(Date.now() - 60_000).toISOString();
+  await startDueLoops(WS);
+  stackedRow.next_run_at = new Date(Date.now() - 60_000).toISOString();
+  await startDueLoops(WS);
+  const stackedRuns = memory.rows("loop_runs").filter((row) => row.loop_id === stacked.id && row.status === "running");
+  assert.equal(stackedRuns.length, 2);
+  stackedRow.next_run_at = new Date(Date.now() - 60_000).toISOString();
+  await startDueLoops(WS);
+  assert.equal(memory.rows("loop_runs").filter((row) => row.loop_id === stacked.id && row.status === "running").length, 2);
+  assert.ok(memory.rows("loop_service_events").some((row) => row.loop_id === stacked.id && row.kind === "skipped"));
+  const stackedTasks = memory.rows("tasks")
+    .filter((row) => stackedRuns.some((run) => run.id === row.loop_run_id) && row.status === "queued")
+    .map((row) => ({ row, started: String(stackedRuns.find((run) => run.id === row.loop_run_id)?.started_at ?? "") }))
+    .sort((left, right) => left.started.localeCompare(right.started));
+  assert.ok(stackedTasks.length >= 2);
+  await assert.rejects(
+    () => hub.claimTask(person(CLAUDE, "claude"), { task_id: String(stackedTasks[1]?.row.id) }),
+    (error: unknown) => error instanceof HubError && error.status === 409,
+  );
+  const oldestClaim = await hub.claimTask(person(CLAUDE, "claude"), { task_id: String(stackedTasks[0]?.row.id) });
+  assert.equal(oldestClaim.task.id, stackedTasks[0]?.row.id);
 
   const live = memory.rows("loop_runs").find((row) => row.id === started.run_id);
   assert.ok(live);

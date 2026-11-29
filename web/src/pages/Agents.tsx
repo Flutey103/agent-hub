@@ -14,9 +14,10 @@ import { Field, Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/menu"
 import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverSend } from "@/lib/api"
-import { useActivity, useAgents, useToolCalls } from "@/lib/queries"
+import { useActivity, useAgents, useLoops, useServiceEvents, useToolCalls } from "@/lib/queries"
 import { SERVER_URL, supabase } from "@/lib/supabase"
 import { usePreviewLock } from "@/lib/task-actions"
+import { cadenceHours, serviceSuggestion, serviceWindow } from "../../../shared/service-flag"
 import { checkInSummary } from "@/lib/check-in"
 import { timeAgo, type Agent, type ToolCall } from "@/lib/types"
 import { usePageTitle } from "@/lib/utils"
@@ -51,6 +52,8 @@ export default function AgentsPage() {
   const qc = useQueryClient()
   const locked = usePreviewLock()
   const agents = useAgents()
+  const service = useServiceEvents()
+  const loopList = useLoops()
   const calls = useToolCalls()
   const activity = useActivity(80)
   const endpoint = mcpEndpoint()
@@ -256,6 +259,23 @@ export default function AgentsPage() {
                         {checkInSummary(agent).next ? `Next check-in ${checkInSummary(agent).next}` : checkInSummary(agent).line}
                         {checkInSummary(agent).overdue ? <span className="ml-2 rounded-full bg-amber-200 px-2 py-0.5 font-medium text-amber-950">Overdue</span> : null}
                       </p>
+                      {serviceWindow(service.data ?? [], agent.id).flagged ? (
+                        <p className="mt-2 text-sm text-amber-800 dark:text-amber-200">
+                          <span className="mr-2 rounded-full bg-amber-200 px-2 py-0.5 text-xs font-medium text-amber-950">Missing loop runs</span>
+                          {(() => {
+                            const miss = (service.data ?? []).find((event) => event.agent_id === agent.id && (event.kind === "skipped" || event.kind === "late"))
+                            const loop = (loopList.data ?? []).find((item) => item.id === miss?.loop_id)
+                            return serviceSuggestion({
+                              agentName: agent.name,
+                              agentHours: cadenceHours(agent.check_in_kind),
+                              loopName: loop?.name ?? null,
+                              loopHours: cadenceHours(loop?.schedule_kind, loop?.schedule_interval),
+                              overdue: checkInSummary(agent).overdue,
+                            }).body
+                          })()}{" "}
+                          <Link className="underline" to={paths.checkIns(agent.id)}>Set up check-ins</Link>
+                        </p>
+                      ) : null}
                     </div>
                   </div>
                   <div className="mt-2 flex flex-wrap gap-1">

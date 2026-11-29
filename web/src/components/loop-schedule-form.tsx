@@ -16,13 +16,25 @@ const ZONES = ["Europe/London", "Europe/Paris", "UTC", "America/New_York", "Amer
 const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0]
 const DAY_LABEL = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 
-export function LoopScheduleForm({ value, onChange }: { value: LoopSchedule; onChange: (next: LoopSchedule) => void }) {
+export function LoopScheduleForm({
+  value,
+  onChange,
+  overlap = "wait",
+  maxQueued = 5,
+  onOverlap,
+}: {
+  value: LoopSchedule
+  onChange: (next: LoopSchedule) => void
+  overlap?: "wait" | "stack"
+  maxQueued?: number
+  onOverlap?: (overlap: "wait" | "stack", maxQueued: number) => void
+}) {
   const zones = ZONES.includes(value.timezone) ? ZONES : [value.timezone, ...ZONES]
   return (
     <div id="loop-schedule" className="space-y-3 rounded-lg border p-3">
       <div>
         <h2 className="text-sm font-medium">Schedule</h2>
-        <p className="mt-1 text-xs text-muted-foreground">Times use this timezone. The default is Europe/London. A missed window starts once, not once per hour it was late.</p>
+        <p className="mt-1 text-xs text-muted-foreground">Times use this timezone. The default is Europe/London. The assistant's own check-in is separate from this schedule.</p>
       </div>
       <Field label="When">
         <select
@@ -97,6 +109,38 @@ export function LoopScheduleForm({ value, onChange }: { value: LoopSchedule; onC
           ))}
         </select>
       </Field>
+      {value.kind === "manual" ? (
+        <p className="text-xs text-muted-foreground">A manual loop runs once each time you turn it on. It does not stack.</p>
+      ) : (
+        <div id="loop-overlap" className="space-y-2">
+          <div className="text-sm font-medium">If a run is still going</div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {(
+              [
+                ["wait", "Wait for the last run to finish"],
+                ["stack", "Let runs stack on schedule"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={overlap === id}
+                className={cn("min-h-11 rounded-md border px-3 text-left text-sm", overlap === id && "border-foreground bg-accent")}
+                onClick={() => onOverlap?.(id, maxQueued)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {overlap === "stack" ? (
+            <Field label="Most queued runs" hint="Further slots are skipped and recorded.">
+              <Input type="number" min={1} max={20} value={maxQueued} onChange={(event) => onOverlap?.("stack", Number(event.target.value) || 5)} />
+            </Field>
+          ) : (
+            <p className="text-xs text-muted-foreground">A slot that comes due while a run is open is skipped, not queued.</p>
+          )}
+        </div>
+      )}
     </div>
   )
 }

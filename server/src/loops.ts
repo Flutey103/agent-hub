@@ -4,6 +4,7 @@
  */
 import { CronExpressionParser } from "cron-parser";
 import { cronFor, DEFAULT_TIMEZONE, isTimezone, scheduleOf, type LoopSchedule } from "../../shared/loop-schedule.js";
+import { recordServiceEvent } from "./loop-service.js";
 import { db, HubError, must } from "./db.js";
 import { commentsForFiles } from "./file-comments.js";
 import { assertLoopFileInput, signLoopObject, storeLoopObject, textPreview } from "./loop-files.js";
@@ -94,10 +95,19 @@ export async function assertLoopTaskClaimable(workspaceId: string, taskId: strin
 }
 
 async function runningRunId(loopId: string, workspaceId: string): Promise<string | null> {
-  const result = await db.from("loop_runs").select("id").eq("loop_id", loopId).eq("workspace_id", workspaceId).eq("status", "running").limit(1);
+  const rows = await openRuns(loopId, workspaceId);
+  return rows[0]?.id ?? null;
+}
+
+async function openRuns(loopId: string, workspaceId: string): Promise<{ id: string; picked_up_at: string | null }[]> {
+  const result = await db.from("loop_runs").select("id, picked_up_at").eq("loop_id", loopId).eq("workspace_id", workspaceId).eq("status", "running");
   if (result.error) throw new HubError(result.error.message, 500);
-  const row = ((result.data ?? []) as { id: string }[])[0];
-  return row?.id ?? null;
+  return (result.data ?? []) as { id: string; picked_up_at: string | null }[];
+}
+
+async function firstAgentId(loopId: string, workspaceId: string): Promise<string | null> {
+  const steps = await stepsFor(loopId, workspaceId);
+  return steps.find((step) => step.kind === "agent" && step.agent_id)?.agent_id ?? null;
 }
 
 export async function createStageTask(loop: Loop, run: LoopRun, stageIndex: number, carriedArtifactIds: string[]) {
@@ -170,7 +180,7 @@ export async function advanceLoop(task: Task) {
   await createStageTask(loop, run, next, task.output_artifact_ids);
 }
 
-export async function startLoop(loopId: string, opts?: { userId?: string }) {
+export async function startLoop(loopId: string, opts?: { userId?: string; slotAt?: string | null }) {
   const loop = must(await db.from("loops").select("*").eq("id", loopId).maybeSingle(), "Loop") as Loop;
   if (opts?.userId) {
     try {
@@ -181,18 +191,54 @@ export async function startLoop(loopId: string, opts?: { userId?: string }) {
     }
   }
   if (!loop.is_active) throw new HubError("This loop is inactive", 409);
-  if (await runningRunId(loop.id, loop.workspace_id)) throw new HubError("A run is already in progress", 409);
+  const open = await openRuns(loop.id, loop.workspace_id);
+  const policy = loop.overlap_policy ?? "wait";
+  const cap = loop.max_queued ?? 5;
+  if (isManualLoop(loop) || policy !== "stack") {
+    if (open.length) throw new HubError("A run is already in progress", 409);
+  } else if (open.length >= cap) {
+    throw new HubError("This loop already has as many queued runs as it allows", 409);
+  }
   const steps = await stepsFor(loop.id, loop.workspace_id);
+  const slot = opts?.slotAt === undefined ? loop.next_run_at : opts.slotAt;
+  const exclusive = isManualLoop(loop) || policy !== "stack";
   if (steps.length) {
-    const inserted = await db.from("loop_runs").insert({ loop_id: loop.id, workspace_id: loop.workspace_id, status: "running", current_stage: 0 }).select("*").single();
+    const inserted = await db.from("loop_runs").insert({
+      loop_id: loop.id,
+      workspace_id: loop.workspace_id,
+      status: "running",
+      current_stage: 0,
+      exclusive,
+      slot_at: slot,
+      available_at: new Date().toISOString(),
+      started_at: new Date().toISOString(),
+    }).select("*").single();
     if (inserted.error && /duplicate|unique/i.test(inserted.error.message)) throw new HubError("A run is already in progress", 409);
     const run = must(inserted, "Loop run insert") as LoopRun;
     const opened = await openStep(loop, run, steps, steps[0], null);
     const nextRun = nextRunForLoop(loop);
     await db.from("loops").update({ next_run_at: nextRun?.toISOString() ?? null }).eq("id", loop.id).eq("workspace_id", loop.workspace_id);
+    await recordServiceEvent({
+      workspaceId: loop.workspace_id,
+      loopId: loop.id,
+      loopRunId: run.id,
+      taskId: opened.task_id,
+      agentId: steps[0]?.agent_id ?? null,
+      kind: "offered",
+      slotAt: slot,
+    });
     return { run_id: run.id, first_task_id: opened.task_id, approval_id: opened.approval_id, next_run_at: nextRun };
   }
-  const inserted = await db.from("loop_runs").insert({ loop_id: loop.id, workspace_id: loop.workspace_id, status: "running", current_stage: 0 }).select("*").single();
+  const inserted = await db.from("loop_runs").insert({
+    loop_id: loop.id,
+    workspace_id: loop.workspace_id,
+    status: "running",
+    current_stage: 0,
+    exclusive,
+    slot_at: slot,
+    available_at: new Date().toISOString(),
+    started_at: new Date().toISOString(),
+  }).select("*").single();
   if (inserted.error && /duplicate|unique/i.test(inserted.error.message)) throw new HubError("A run is already in progress", 409);
   const run = must(inserted, "Loop run insert") as LoopRun;
   const first = await createStageTask(loop, run, 0, []);
@@ -217,6 +263,7 @@ async function openDueLoop(loopId: string): Promise<boolean> {
     await db.from("loops").update({ next_run_at: null }).eq("id", loop.id).eq("workspace_id", loop.workspace_id);
     return false;
   }
+  const slot = loop.next_run_at;
   const next = nextRunForLoop(loop);
   const claim = await db
     .from("loops")
@@ -226,9 +273,27 @@ async function openDueLoop(loopId: string): Promise<boolean> {
     .lte("next_run_at", new Date().toISOString())
     .select("id");
   if (claim.error || !claim.data?.length) return false;
-  if (await runningRunId(loop.id, loop.workspace_id)) return false;
+  const open = await openRuns(loop.id, loop.workspace_id);
+  const policy = loop.overlap_policy ?? "wait";
+  const cap = loop.max_queued ?? 5;
+  const blocked = policy === "stack" ? open.length >= cap : open.length > 0;
+  if (blocked) {
+    const waiting = open.some((run) => !run.picked_up_at);
+    if (waiting) {
+      const agentId = await firstAgentId(loop.id, loop.workspace_id);
+      await recordServiceEvent({
+        workspaceId: loop.workspace_id,
+        loopId: loop.id,
+        loopRunId: open[0]?.id ?? null,
+        agentId,
+        kind: "skipped",
+        slotAt: slot,
+      });
+    }
+    return false;
+  }
   try {
-    await startLoop(loop.id);
+    await startLoop(loop.id, { slotAt: slot });
     return true;
   } catch (error) {
     if (error instanceof HubError && error.status === 409) return false;
@@ -290,7 +355,7 @@ export async function saveLoopSchedule(input: {
   userId: string;
   workspaceId: string;
   loopId: string;
-  schedule: LoopSchedule;
+  schedule: LoopSchedule & { overlap?: "wait" | "stack"; maxQueued?: number };
 }) {
   await requireMembership(input.userId, input.workspaceId);
   const timezone = isTimezone(input.schedule.timezone) ? input.schedule.timezone : null;
@@ -312,6 +377,7 @@ export async function saveLoopSchedule(input: {
       schedule_timezone: timezone,
       cron,
       next_run_at: next?.toISOString() ?? null,
+      ...(input.schedule.overlap ? { overlap_policy: input.schedule.overlap, max_queued: Math.min(20, Math.max(1, input.schedule.maxQueued ?? 5)) } : {}),
     })
     .eq("id", input.loopId)
     .eq("workspace_id", input.workspaceId)
@@ -323,6 +389,15 @@ export async function saveLoopSchedule(input: {
 
 export async function setLoopPaused(input: { userId: string; workspaceId: string; loopId: string; paused: boolean }) {
   await requireMembership(input.userId, input.workspaceId);
+  if (!input.paused) {
+    const loaded = await db.from("loops").select("*").eq("id", input.loopId).eq("workspace_id", input.workspaceId).maybeSingle();
+    if (loaded.error) throw new HubError(loaded.error.message, 500);
+    const loop = loaded.data as Loop | null;
+    if (!loop) throw new HubError("Not found", 404);
+    if (isManualLoop(loop) && (loop.overlap_policy ?? "wait") === "wait" && (await runningRunId(loop.id, loop.workspace_id))) {
+      throw new HubError("A run is already in progress. This loop waits until that run finishes.", 409);
+    }
+  }
   const saved = await db
     .from("loops")
     .update({ is_active: !input.paused })
