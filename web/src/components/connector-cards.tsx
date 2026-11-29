@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { groupConnectors, type ConnectorId } from "../../../shared/connectors"
+import { checkInSummary } from "@/lib/check-in"
 import { AgentAvatar } from "@/components/agent-avatar"
 import { Button } from "@/components/ui/button"
 import { timeAgo, type Agent } from "@/lib/types"
@@ -83,7 +84,10 @@ function AgentList({ agents }: { agents: Agent[] }) {
                 <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">Deactivated</span>
               )}
             </div>
-            <p className="text-xs text-muted-foreground">{agent.last_seen_at ? `Seen ${timeAgo(agent.last_seen_at)}` : "Not seen yet"}</p>
+            <p className="text-xs text-muted-foreground">
+              {agent.last_seen_at ? `Seen ${timeAgo(agent.last_seen_at)}` : "Not seen yet"}
+              {checkInSummary(agent).overdue ? " · Overdue" : ""}
+            </p>
           </div>
         </li>
       ))}

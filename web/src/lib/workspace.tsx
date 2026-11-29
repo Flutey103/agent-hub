@@ -206,6 +206,7 @@ export function usePaths() {
     knowledge: `${basePath}/knowledge`,
     facts: `${basePath}/knowledge/facts`,
     agents: `${basePath}/agents`,
+    checkIns: (id: string) => `${basePath}/agents/${id}/check-ins`,
     activity: `${basePath}/activity`,
     settings: `${basePath}/settings`,
   }

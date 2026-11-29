@@ -10,6 +10,7 @@ import { WorkspaceProvider } from "@/lib/workspace"
 import ActivityPage from "@/pages/Activity"
 import BoardPage from "@/pages/Board"
 import AgentsPage from "@/pages/Agents"
+import CheckInSetupPage from "@/pages/CheckInSetup"
 import ForgotPasswordPage from "@/pages/ForgotPassword"
 import HomePage from "@/pages/Home"
 import InboxPage from "@/pages/Inbox"
@@ -46,6 +47,7 @@ function appRoutes() {
       <Route path="workflows" element={<WorkflowsPage />} />
       <Route path="knowledge/facts" element={<KnowledgePage view="facts" />} />
       <Route path="knowledge" element={<KnowledgePage view="documents" />} />
+      <Route path="agents/:id/check-ins" element={<CheckInSetupPage />} />
       <Route path="agents" element={<AgentsPage />} />
       <Route path="activity" element={<ActivityPage />} />
       <Route path="settings" element={<SettingsPage />} />

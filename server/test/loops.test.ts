@@ -55,6 +55,10 @@ test("a loop step is claimed in order, approved in the inbox, and can be sent ba
   memory.rows("agents").push({ ...person(CLAUDE, "claude"), is_active: true }, { ...person(GROK, "grok"), is_active: true });
 
   const created = await createNamedLoop({ userId: USER, workspaceId: WS, name: "Weekly briefing" });
+  assert.equal(memory.rows("loops").find((row) => row.id === created.id)?.is_active, false);
+  const createdRow = memory.rows("loops").find((row) => row.id === created.id);
+  assert.ok(createdRow);
+  createdRow.is_active = true;
   await assert.rejects(() => createNamedLoop({ userId: STRANGER, workspaceId: WS, name: "Nope" }), (error: unknown) => error instanceof HubError && error.status === 404);
   const saved = await saveLoopSteps({
     userId: USER,
@@ -156,6 +160,7 @@ test("a loop step is claimed in order, approved in the inbox, and can be sent ba
   const listedStep = listedAgain.find((task) => task.id === rework.task_id) as { rework_count?: number; open_comments?: number };
   assert.equal(listedStep.rework_count, 1);
   assert.equal(listedStep.open_comments, 1);
+  assert.ok(memory.rows("agents").find((row) => row.id === CLAUDE)?.last_check_in_at);
 
   await assert.rejects(() => startLoop(created.id, { userId: USER }), (error: unknown) => error instanceof HubError && error.status === 409);
 
@@ -175,6 +180,7 @@ test("a loop step is claimed in order, approved in the inbox, and can be sent ba
   assert.equal(hourly.cron, "0 * * * *");
   const digestRow = memory.rows("loops").find((row) => row.id === digest.id);
   assert.ok(digestRow);
+  digestRow.is_active = true;
   digestRow.next_run_at = new Date(Date.now() - 5 * 60 * 60 * 1000).toISOString();
   await startDueLoops(WS);
   assert.equal(memory.rows("loop_runs").filter((row) => row.loop_id === digest.id && row.status === "running").length, 1);
@@ -210,8 +216,19 @@ test("a loop step is claimed in order, approved in the inbox, and can be sent ba
   manualRow.next_run_at = new Date(Date.now() - 60_000).toISOString();
   await startDueLoops(WS);
   assert.equal(memory.rows("loop_runs").filter((row) => row.loop_id === manual.id).length, 0);
-  const before = await hub.listMyTasks(person(CLAUDE, "claude"));
-  assert.equal(before.some((task) => task.title?.startsWith("Only when asked")), false);
+  manualRow.is_active = true;
+  await startDueLoops(WS);
+  assert.equal(memory.rows("loop_runs").filter((row) => row.loop_id === manual.id && row.status === "running").length, 1);
+  manualRow.is_active = false;
+  await startDueLoops(WS);
+  assert.equal(memory.rows("loop_runs").filter((row) => row.loop_id === manual.id && row.status === "running").length, 1);
+  const waiting = memory.rows("tasks").find((row) => row.loop_run_id && String(row.title).startsWith("Only when asked") && row.status === "queued");
+  assert.ok(waiting);
+  await hub.claimTask(person(CLAUDE, "claude"), { task_id: String(waiting.id) });
+  manualRow.is_active = true;
+  await hub.completeTask(person(CLAUDE, "claude"), { task_id: String(waiting.id), summary: "Done once." });
+  assert.equal(manualRow.is_active, false);
+  assert.equal(memory.rows("loop_runs").filter((row) => row.loop_id === manual.id && row.status === "running").length, 0);
 
   const live = memory.rows("loop_runs").find((row) => row.id === started.run_id);
   assert.ok(live);

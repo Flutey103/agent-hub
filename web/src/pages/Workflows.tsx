@@ -3,11 +3,13 @@ import { useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
+import { ActivateSwitch } from "@/components/activate-switch"
 import { Button } from "@/components/ui/button"
 import { Field, Input } from "@/components/ui/input"
 import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
-import { useLoopRuns, useLoops } from "@/lib/queries"
+import { useAgents, useLoopRuns, useLoopSteps, useLoops } from "@/lib/queries"
+import { checkInSummary } from "@/lib/check-in"
 import { serverPost } from "@/lib/api"
 import { usePreviewLock } from "@/lib/task-actions"
 import { loopCard } from "@/lib/loop-status"
@@ -24,6 +26,8 @@ export default function WorkflowsPage() {
   const locked = usePreviewLock()
   const loops = useLoops()
   const runs = useLoopRuns()
+  const steps = useLoopSteps()
+  const agents = useAgents()
   const [open, setOpen] = useState(false)
   const [name, setName] = useState("")
   const [busy, setBusy] = useState<string | null>(null)
@@ -49,30 +53,14 @@ export default function WorkflowsPage() {
     }
   }
 
-  async function run(id: string) {
-    if (locked("Running a loop")) return
+  async function setActive(id: string, active: boolean, agentName: string | null, warning: string | null) {
+    if (locked(active ? "Activating a loop" : "Deactivating a loop")) return
     setBusy(id)
     try {
-      await serverPost(`/human/loops/${id}/run`)
-      await qc.invalidateQueries({ queryKey: ["tasks"] })
+      await serverPost(`/workspaces/${workspaceId}/loops/${id}/pause`, { paused: !active })
       await qc.invalidateQueries({ queryKey: ["loops"] })
-      await qc.invalidateQueries({ queryKey: ["loop_runs"] })
-      await qc.invalidateQueries({ queryKey: ["loop-approvals"] })
-      toast("Run started")
-    } catch (error) {
-      toast.error((error as Error).message)
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  async function pause(id: string, paused: boolean) {
-    if (locked(paused ? "Pausing a loop" : "Resuming a loop")) return
-    setBusy(id)
-    try {
-      await serverPost(`/workspaces/${workspaceId}/loops/${id}/pause`, { paused })
-      await qc.invalidateQueries({ queryKey: ["loops"] })
-      toast(paused ? "Paused" : "Resumed")
+      toast(active ? `Active. ${agentName ?? "The assistant"} picks it up on the next check-in.` : "Inactive. A run already going will finish. No new run will start.")
+      if (active && warning) toast(warning)
     } catch (error) {
       toast.error((error as Error).message)
     } finally {
@@ -87,7 +75,7 @@ export default function WorkflowsPage() {
     <div>
       <PageHeader
         title="Loops"
-        description="Name a loop, add steps, then choose when it runs. Agents only see a loop while a run is in progress."
+        description="A loop runs only when it is Active and an assistant checks in."
         actions={
           <Button className="w-full sm:w-auto" onClick={() => setOpen(true)}>
             New loop
@@ -95,11 +83,17 @@ export default function WorkflowsPage() {
         }
       />
       {(loops.data ?? []).length === 0 ? (
-        <EmptyState title="No loops yet" body="Start with a name. You can add steps after the loop exists." action={{ label: "New loop", onClick: () => setOpen(true) }} />
+        <EmptyState title="No loops yet" body="Start with a name. A new loop stays inactive until you turn it on, and it runs only when an assistant checks in." action={{ label: "New loop", onClick: () => setOpen(true) }} />
       ) : (
         <div className="space-y-3">
           {(loops.data ?? []).map((loop) => {
-            const card = loopCard(loop, runs.data ?? [])
+            const ordered = (steps.data ?? []).filter((step) => step.loop_id === loop.id).slice().sort((left, right) => left.position - right.position)
+            const running = (runs.data ?? []).find((run) => run.loop_id === loop.id && run.status === "running")
+            const step = (running ? ordered.find((item) => item.position === running.current_stage && item.kind === "agent") : undefined) ?? ordered.find((item) => item.kind === "agent")
+            const agent = (agents.data ?? []).find((item) => item.id === step?.agent_id)
+            const card = loopCard(loop, runs.data ?? [], agent?.name)
+            const pickup = agent ? checkInSummary(agent) : null
+            const warning = !agent ? null : !agent.check_in_kind ? `${agent.name} has no check-in schedule.` : pickup?.overdue ? `${agent.name} is overdue for a check-in.` : null
             return (
               <article key={loop.id} className="rounded-lg border p-4">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -108,16 +102,16 @@ export default function WorkflowsPage() {
                     <p className="mt-1 text-sm font-medium">{card.status}</p>
                     <p className="mt-1 text-xs text-muted-foreground">{card.schedule}</p>
                     <p className="mt-1 text-xs text-muted-foreground">{card.last ? `Last run ${timeAgo(card.last)}` : "No runs yet"}</p>
+                    <p className="mt-2 text-sm text-muted-foreground">
+                      {agent ? `${agent.name} picks this up on their next check-in.` : "The assistant on the first step picks this up on their next check-in."}
+                      {card.running && !loop.is_active ? " This run will finish. No new run will start." : ""}
+                    </p>
+                    {pickup ? <p className="mt-1 text-xs text-muted-foreground">{pickup.line}{pickup.overdue ? " Overdue." : ""}</p> : null}
                     {loop.description ? <p className="mt-2 text-sm text-muted-foreground">{loop.description}</p> : null}
                   </div>
-                  <div className="grid grid-cols-2 gap-2 sm:flex">
-                    <Button variant="outline" disabled={busy === loop.id} onClick={() => void pause(loop.id, loop.is_active)}>
-                      {loop.is_active ? "Pause" : "Resume"}
-                    </Button>
-                    <Button disabled={busy === loop.id || card.running} onClick={() => void run(loop.id)}>
-                      {card.running ? "Running" : busy === loop.id ? "Starting…" : "Run now"}
-                    </Button>
-                    <Button variant="outline" className="col-span-2 sm:col-span-1" asChild>
+                  <div className="flex flex-col gap-2 sm:items-end">
+                    <ActivateSwitch active={loop.is_active} disabled={busy === loop.id} onChange={(active) => void setActive(loop.id, active, agent?.name ?? null, warning)} />
+                    <Button variant="outline" className="w-full sm:w-auto" asChild>
                       <Link to={paths.loop(loop.id)}>Open</Link>
                     </Button>
                   </div>

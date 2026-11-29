@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { toast } from "sonner"
@@ -7,6 +7,7 @@ import { scheduleOf, type LoopSchedule } from "../../../shared/loop-schedule"
 import { LoopScheduleForm } from "@/components/loop-schedule-form"
 import { demoLoops } from "@/lib/demo-data"
 import { AgentAvatar } from "@/components/agent-avatar"
+import { ActivateSwitch } from "@/components/activate-switch"
 import { Button } from "@/components/ui/button"
 import { Field, Input, Textarea } from "@/components/ui/input"
 import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
@@ -16,6 +17,7 @@ import { useAgents } from "@/lib/queries"
 import { usePreviewLock } from "@/lib/task-actions"
 import { timeAgo } from "@/lib/types"
 import { cn, usePageTitle } from "@/lib/utils"
+import { checkInSummary } from "@/lib/check-in"
 import { usePaths, useWorkspace } from "@/lib/workspace"
 
 interface DraftStep {
@@ -60,6 +62,7 @@ export default function WorkflowEditorPage() {
   const creating = !id
   usePageTitle(`${creating ? "New loop" : "Loop"} — ${productName}`)
   const paths = usePaths()
+  const qc = useQueryClient()
   const navigate = useNavigate()
   const { workspaceId, demo } = useWorkspace()
   const locked = usePreviewLock()
@@ -77,7 +80,7 @@ export default function WorkflowEditorPage() {
     enabled: Boolean(id) && !demo,
     queryFn: () =>
       serverSend<{
-        loop: { name: string; schedule_kind?: LoopSchedule["kind"]; schedule_interval?: number | null; schedule_time?: string | null; schedule_days?: number[] | null; schedule_timezone?: string | null; cron?: string | null }
+        loop: { name: string; is_active?: boolean; schedule_kind?: LoopSchedule["kind"]; schedule_interval?: number | null; schedule_time?: string | null; schedule_days?: number[] | null; schedule_timezone?: string | null; cron?: string | null }
         steps: DraftStep[]
         runs: { id: string; status: string; current_stage: number; started_at: string }[]
         approvals: DetailApproval[]
@@ -218,7 +221,46 @@ export default function WorkflowEditorPage() {
       <Link to={paths.loops} className="mb-3 inline-flex min-h-11 items-center text-sm text-muted-foreground">
         Loops
       </Link>
-      <PageHeader title={sample ? sampleLoop?.name || "Loop" : name || "Loop"} description={sample ? "Sample loop. Nothing you change here is saved." : "Steps run in order. An approval stops in your inbox."} />
+      <PageHeader
+        title={sample ? sampleLoop?.name || "Loop" : name || "Loop"}
+        description={sample ? "Sample loop. Nothing you change here is saved. A loop runs only when it is Active and an assistant checks in." : "Steps run in order. Turn it Active for an assistant to pick up the next check-in. An approval stops in your inbox."}
+        actions={
+          <ActivateSwitch
+            active={sample ? Boolean(sampleLoop?.is_active) : Boolean(detail.data?.loop.is_active)}
+            disabled={busy}
+            onChange={(active) => {
+              const owner = agents.find((agent) => agent.id === steps.find((step) => step.kind === "agent")?.agent_id)
+              const summary = owner ? checkInSummary(owner) : null
+              const warning = !owner ? null : !owner.check_in_kind ? `${owner.name} has no check-in schedule.` : summary?.overdue ? `${owner.name} is overdue for a check-in.` : null
+              if (sample || locked(active ? "Activating a loop" : "Deactivating a loop")) {
+                if (active && warning) toast(warning)
+                return
+              }
+              setBusy(true)
+              void serverPost(`/workspaces/${workspaceId}/loops/${id}/pause`, { paused: !active })
+                .then(() => {
+                  toast(active ? "Active" : "Inactive. A run already going will finish.")
+                  if (active && warning) toast(warning)
+                  return qc.invalidateQueries({ queryKey: ["loop-detail", workspaceId, id] })
+                })
+                .catch((saveError: Error) => setError(saveError.message))
+                .finally(() => setBusy(false))
+            }}
+          />
+        }
+      />
+      {(() => {
+        const runList = sample ? demoRuns.filter((run) => run.loop_id === id) : (detail.data?.runs ?? [])
+        const running = runList.find((run) => run.status === "running")
+        const index = running ? running.current_stage : steps.findIndex((step) => step.kind === "agent")
+        const focus = steps[index]
+        const owner = focus?.kind === "agent" ? agents.find((agent) => agent.id === focus.agent_id) : undefined
+        if (!owner) return null
+        const summary = checkInSummary(owner)
+        if (!owner.check_in_kind) return <p className="mb-3 text-sm text-amber-800 dark:text-amber-200">{owner.name} has no check-in schedule. This step waits until they call in.</p>
+        if (summary.overdue) return <p className="mb-3 text-sm text-amber-800 dark:text-amber-200">{owner.name} is overdue for a check-in. {summary.line}</p>
+        return null
+      })()}
       {error ? <ErrorText message={error} /> : null}
       <LoopScheduleForm value={schedule} onChange={setSchedule} />
       <Button
@@ -285,7 +327,13 @@ export default function WorkflowEditorPage() {
                       ))}
                       {agents.length === 0 ? <p className="text-sm text-muted-foreground">Connect an assistant before assigning a step.</p> : null}
                     </div>
-                    {owner ? <p className="mt-2 text-xs text-muted-foreground">Responsible: {owner.name}</p> : null}
+                    {owner ? (
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        Responsible: {owner.name}. {checkInSummary(owner).line}
+                        {checkInSummary(owner).overdue ? " Overdue." : ""}
+                        {!owner.check_in_kind ? " This step waits until you set a check-in schedule." : ""}
+                      </p>
+                    ) : null}
                   </div>
                 ) : (
                   <p className="text-sm text-muted-foreground">When this opens, the previous assistant's summary and files land in your inbox.</p>
