@@ -342,6 +342,8 @@ api.post("/workspaces/:workspaceId/loops/:loopId/schedule", async (c) => {
           days,
           timezone: typeof body.timezone === "string" ? body.timezone : "Europe/London",
           cron: typeof body.cron === "string" ? body.cron : null,
+          overlap: body.overlap === "stack" ? "stack" : body.overlap === "wait" ? "wait" : undefined,
+          maxQueued: typeof body.max_queued === "number" ? body.max_queued : undefined,
         },
       }),
     );

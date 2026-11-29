@@ -46,6 +46,7 @@ async function database(): Promise<PGlite> {
     "supabase/migrations/20261129180000_file_comments_rework.sql",
     "supabase/migrations/20261129190000_loop_schedules.sql",
     "supabase/migrations/20261129220000_agent_check_ins.sql",
+    "supabase/migrations/20261129230000_loop_overlap.sql",
   ]) {
     await db.exec(readFileSync(resolve(root, file), "utf8"));
   }
@@ -123,6 +124,13 @@ test("RLS and hub functions refuse cross-tenant access", { timeout: 120_000 }, a
   assert.equal(checkIn.rows[0].update_last, false);
   const forced = await db.query<{ forced: boolean }>("select relforcerowsecurity as forced from pg_class where relname = 'agents'");
   assert.equal(forced.rows[0].forced, true);
+  const overlap = await db.query<{ forced: boolean; insertable: boolean }>(
+    `select c.relforcerowsecurity as forced,
+      has_table_privilege('authenticated', 'public.loop_service_events', 'INSERT') as insertable
+     from pg_class c where c.relname = 'loop_service_events'`,
+  );
+  assert.equal(overlap.rows[0].forced, true);
+  assert.equal(overlap.rows[0].insertable, false);
   await db.query(`insert into activity (workspace_id, task_id, event) values ($1, $2, 'created')`, [workspaceA.id, taskA.rows[0].id]);
   await db.query(`insert into tool_calls (workspace_id, tool) values ($1, 'list_my_tasks')`, [workspaceA.id]);
 

@@ -1,6 +1,8 @@
 import { useState } from "react"
 import { groupConnectors, type ConnectorId } from "../../../shared/connectors"
+import { serviceWindow, type ServiceEvent } from "../../../shared/service-flag"
 import { checkInSummary } from "@/lib/check-in"
+import { useServiceEvents } from "@/lib/queries"
 import { AgentAvatar } from "@/components/agent-avatar"
 import { Button } from "@/components/ui/button"
 import { timeAgo, type Agent } from "@/lib/types"
@@ -25,25 +27,26 @@ const CARDS: { id: ConnectorId; name: string; steps: string[] }[] = [
 
 export function ConnectorCards({ agents }: { agents: Agent[] }) {
   const groups = groupConnectors(agents)
+  const events = useServiceEvents()
   return (
     <div className="space-y-3">
       <div className="grid gap-3 lg:grid-cols-3">
         {CARDS.map((card) => (
-          <ConnectorCard key={card.id} name={card.name} steps={card.steps} agents={groups[card.id]} />
+          <ConnectorCard key={card.id} name={card.name} steps={card.steps} agents={groups[card.id]} events={events.data ?? []} />
         ))}
       </div>
       {groups.other.length > 0 ? (
         <section className="rounded-lg border p-3">
           <h3 className="font-medium">Other connected agents</h3>
           <p className="mt-1 text-xs text-muted-foreground">These are in this workspace and are not Claude, ChatGPT, or Grok.</p>
-          <AgentList agents={groups.other} />
+          <AgentList agents={groups.other} events={events.data ?? []} />
         </section>
       ) : null}
     </div>
   )
 }
 
-function ConnectorCard({ name, steps, agents }: { name: string; steps: string[]; agents: Agent[] }) {
+function ConnectorCard({ name, steps, agents, events }: { name: string; steps: string[]; agents: Agent[]; events: ServiceEvent[] }) {
   const [open, setOpen] = useState(false)
   const linked = agents.length > 0
   return (
@@ -52,7 +55,7 @@ function ConnectorCard({ name, steps, agents }: { name: string; steps: string[];
         <h3 className="font-medium">{name}</h3>
         {agents.length > 1 ? <span className="shrink-0 text-xs text-muted-foreground">{agents.length} assistants</span> : null}
       </div>
-      {linked ? <AgentList agents={agents} /> : null}
+      {linked ? <AgentList agents={agents} events={events} /> : null}
       {linked ? (
         <Button type="button" variant="ghost" className="mt-2 min-h-11 w-full justify-start px-2" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
           {open ? "Hide setup steps" : "Reconnect / setup steps"}
@@ -69,7 +72,7 @@ function ConnectorCard({ name, steps, agents }: { name: string; steps: string[];
   )
 }
 
-function AgentList({ agents }: { agents: Agent[] }) {
+function AgentList({ agents, events = [] }: { agents: Agent[]; events?: ServiceEvent[] }) {
   return (
     <ul className="mt-2 space-y-2">
       {agents.map((agent) => (
@@ -87,6 +90,7 @@ function AgentList({ agents }: { agents: Agent[] }) {
             <p className="text-xs text-muted-foreground">
               {agent.last_seen_at ? `Seen ${timeAgo(agent.last_seen_at)}` : "Not seen yet"}
               {checkInSummary(agent).overdue ? " · Overdue" : ""}
+              {serviceWindow(events, agent.id).flagged ? " · Missing loop runs" : ""}
             </p>
           </div>
         </li>

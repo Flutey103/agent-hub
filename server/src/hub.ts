@@ -7,6 +7,7 @@ import { claimBoardTask, completeBoardTaskForAgent, listAssignedBoardTasks, rele
 import { db, HubError, must } from "./db.js";
 import { env } from "./env.js";
 import { recordCheckIn } from "./check-ins.js";
+import { noteLoopPickup } from "./loop-service.js";
 import { advanceLoop, assertLoopTaskClaimable, loopClaimExtras, startDueLoops } from "./loops.js";
 import type { Agent, Artifact, Task } from "./types.js";
 
@@ -68,9 +69,10 @@ export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolea
   }
   const { data, error } = await db.rpc("tasks_for_agent", { p_agent_id: agent.id });
   if (error) throw new HubError(error.message, 500);
-  const openRuns = await db.from("loop_runs").select("id").eq("workspace_id", workspaceId).eq("status", "running");
+  const openRuns = await db.from("loop_runs").select("id, started_at").eq("workspace_id", workspaceId).eq("status", "running").order("started_at");
   if (openRuns.error) throw new HubError(openRuns.error.message, 500);
   const openRunIds = new Set(((openRuns.data ?? []) as { id: string }[]).map((run) => run.id));
+  const runStarted = new Map(((openRuns.data ?? []) as { id: string; started_at?: string }[]).map((run) => [run.id, run.started_at ?? ""]));
   const tasks = ((data ?? []) as Task[]).filter((task) => task.workspace_id === workspaceId && (!task.loop_run_id || openRunIds.has(task.loop_run_id)));
   const filtered = opts.include_claimed === false ? tasks.filter((t) => t.status === "queued") : tasks;
   const queue = [];
@@ -86,6 +88,7 @@ export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolea
       brief_preview: t.brief.slice(0, 240),
       kind: t.loop_run_id ? ("loop_step" as const) : ("queue" as const),
       step_index: t.stage_index,
+      loop_run_id: t.loop_run_id,
     };
     if (!t.loop_run_id) {
       queue.push(item);
@@ -94,14 +97,40 @@ export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolea
     const extra = await loopClaimExtras(t);
     queue.push(extra ? { ...item, ...extra } : item);
   }
+  queue.sort((left, right) => {
+    if (left.kind !== "loop_step" || right.kind !== "loop_step") return 0;
+    const started = (runStarted.get(left.loop_run_id ?? "") ?? "").localeCompare(runStarted.get(right.loop_run_id ?? "") ?? "");
+    if (started !== 0) return started;
+    return (left.step_index ?? 0) - (right.step_index ?? 0);
+  });
   const board = await listAssignedBoardTasks(agent);
   const boardItems = opts.include_claimed === false ? board.filter((task) => task.status === "queued") : board;
   return [...queue, ...boardItems];
 }
 
+async function assertOldestLoopStep(agent: Agent, taskId: string) {
+  const workspaceId = workspaceOf(agent);
+  const loaded = await db.from("tasks").select("loop_run_id").eq("id", taskId).eq("workspace_id", workspaceId).maybeSingle();
+  if (loaded.error) throw new HubError(loaded.error.message, 500);
+  const loopRunId = (loaded.data as { loop_run_id?: string | null } | null)?.loop_run_id;
+  if (!loopRunId) return;
+  const run = await db.from("loop_runs").select("id, loop_id, started_at").eq("id", loopRunId).eq("workspace_id", workspaceId).maybeSingle();
+  if (run.error || !run.data) return;
+  const current = run.data as { id: string; loop_id: string; started_at?: string };
+  const siblings = await db.from("loop_runs").select("id, started_at").eq("loop_id", current.loop_id).eq("workspace_id", workspaceId).eq("status", "running");
+  if (siblings.error) throw new HubError(siblings.error.message, 500);
+  const older = ((siblings.data ?? []) as { id: string; started_at?: string }[]).filter((item) => item.id !== current.id && (item.started_at ?? "") < (current.started_at ?? ""));
+  if (!older.length) return;
+  const tasks = await db.from("tasks").select("status, assignee_agent_id").eq("workspace_id", workspaceId).in("loop_run_id", older.map((item) => item.id));
+  if (tasks.error) throw new HubError(tasks.error.message, 500);
+  const waiting = ((tasks.data ?? []) as { status: string; assignee_agent_id: string | null }[]).some((item) => item.status === "queued" && (!item.assignee_agent_id || item.assignee_agent_id === agent.id));
+  if (waiting) throw new HubError("An earlier run of this loop is still waiting", 409);
+}
+
 export async function claimTask(agent: Agent, input: { task_id: string; lease_minutes?: number }) {
   const workspaceId = workspaceOf(agent);
   await assertLoopTaskClaimable(workspaceId, input.task_id);
+  await assertOldestLoopStep(agent, input.task_id);
   const lease = input.lease_minutes ?? env.defaultLeaseMinutes;
   const { data, error } = await db.rpc("claim_task", { p_task_id: input.task_id, p_agent_id: agent.id, p_lease_minutes: lease });
   if (error) throw new HubError(error.message, 500);
@@ -114,6 +143,7 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
   if (task.workspace_id !== workspaceId) {
     throw new HubError("Task is not available to claim (already claimed, not yet scheduled, or outside your capabilities)", 409);
   }
+  if (task.loop_run_id) await noteLoopPickup(agent, task);
   const inputs = await latestArtifactsByIds(workspaceId, task.input_artifact_ids);
   const parent = task.parent_task_id
     ? ((

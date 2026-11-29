@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/input"
 import { EmptyState, ErrorText, LoadingBlock, PageHeader, StatusLabel } from "@/components/ui-bits"
 import { AgentAvatar, AgentIdentity, approvalAgent } from "@/components/agent-avatar"
-import { useAgents, useOpenApprovals, useTasks } from "@/lib/queries"
+import { useAgents, useOpenApprovals, useServiceNotices, useTasks } from "@/lib/queries"
 import { serverPost } from "@/lib/api"
 import { approveTask, refreshWork, requestTaskChanges, usePreviewLock } from "@/lib/task-actions"
 import { PRIORITY_LABEL, timeAgo, type Task } from "@/lib/types"
@@ -23,6 +23,7 @@ export default function InboxPage() {
   const locked = usePreviewLock()
   const tasksQuery = useTasks()
   const approvals = useOpenApprovals()
+  const notices = useServiceNotices()
   const agents = useAgents()
   const items = (tasksQuery.data ?? []).filter((task) => task.status === "awaiting_human")
   const [selected, setSelected] = useState<string | null>(null)
@@ -86,6 +87,25 @@ export default function InboxPage() {
   return (
     <div>
       <PageHeader title="Inbox" description="Approvals and questions. On a keyboard, J and K move, A approves, R requests changes." />
+      {(notices.data ?? []).length > 0 ? (
+        <section className="mb-6 space-y-3">
+          <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Check-ins</h2>
+          {(notices.data ?? []).map((notice) => {
+            const agent = (agents.data ?? []).find((item) => item.id === notice.agent_id)
+            return (
+              <article key={notice.id} className="rounded-lg border p-3">
+                <h3 className="text-sm font-medium">{notice.headline}{agent ? ` · ${agent.name}` : ""}</h3>
+                <p className="mt-1 text-sm text-muted-foreground">{notice.body}</p>
+                {agent ? (
+                  <Link className="mt-2 inline-flex min-h-11 items-center text-sm underline" to={paths.checkIns(agent.id)}>
+                    Set up check-ins
+                  </Link>
+                ) : null}
+              </article>
+            )
+          })}
+        </section>
+      ) : null}
       {(approvals.data ?? []).length > 0 ? (
         <section className="mb-6 space-y-3">
           <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Loop approvals</h2>

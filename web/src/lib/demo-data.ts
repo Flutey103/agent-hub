@@ -422,7 +422,9 @@ export const demoLoops: Loop[] = [
     id: "loop-digest",
     slug: "morning-digest",
     name: "Morning digest (sample)",
-    description: "Sample loop. Waiting for the next morning. No run is in progress.",
+    description: "Sample loop. Runs are allowed to stack. Three are queued.",
+    overlap_policy: "stack",
+    max_queued: 5,
     cron: "30 8 * * *",
     next_run_at: londonClock(1, 8, 30),
     is_active: true,
@@ -562,6 +564,22 @@ export const demoFileComments = [
   },
 ]
 
+export const demoServiceEvents = [
+  { id: "svc-1", agent_id: "agent-grok", loop_id: "loop-weekly", kind: "skipped" as const, slot_at: ago(5 * 60 * minute), created_at: ago(5 * 60 * minute) },
+  { id: "svc-2", agent_id: "agent-grok", loop_id: "loop-weekly", kind: "skipped" as const, slot_at: ago(4 * 60 * minute), created_at: ago(4 * 60 * minute) },
+  { id: "svc-3", agent_id: "agent-grok", loop_id: "loop-weekly", kind: "late" as const, slot_at: ago(3 * 60 * minute), created_at: ago(3 * 60 * minute) },
+  { id: "svc-4", agent_id: "agent-grok", loop_id: "loop-weekly", kind: "offered" as const, slot_at: ago(2 * 60 * minute), created_at: ago(2 * 60 * minute) },
+]
+
+export const demoServiceNotices = [
+  {
+    id: "notice-grok",
+    agent_id: "agent-grok",
+    headline: "Missing loop runs",
+    body: "Grok's check-ins should be often enough, but they are not arriving. Check that the scheduled task is actually running.",
+  },
+]
+
 export const demoBoardFiles = [
   { id: "file-board", board_task_id: "board-stacey", name: "questionnaire-sample.md", content_type: "text/markdown" },
 ]
@@ -596,10 +614,26 @@ export const demoRuns: LoopRun[] = [
   {
     id: "run-digest",
     loop_id: "loop-digest",
-    status: "done",
+    status: "running",
     current_stage: 0,
-    started_at: ago(20 * 60 * minute),
-    completed_at: ago(19 * 60 * minute),
+    started_at: ago(3 * 60 * minute),
+    completed_at: null,
+  },
+  {
+    id: "run-digest-2",
+    loop_id: "loop-digest",
+    status: "running",
+    current_stage: 0,
+    started_at: ago(2 * 60 * minute),
+    completed_at: null,
+  },
+  {
+    id: "run-digest-3",
+    loop_id: "loop-digest",
+    status: "running",
+    current_stage: 0,
+    started_at: ago(60 * minute),
+    completed_at: null,
   },
   {
     id: "run-catalog",

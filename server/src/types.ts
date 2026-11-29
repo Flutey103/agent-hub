@@ -122,6 +122,8 @@ export interface Loop {
   schedule_time?: string | null;
   schedule_days?: number[] | null;
   schedule_timezone?: string | null;
+  overlap_policy?: "wait" | "stack";
+  max_queued?: number;
   stages: LoopStage[];
 }
 
@@ -133,4 +135,8 @@ export interface LoopRun {
   current_stage: number;
   started_at: string;
   completed_at: string | null;
+  exclusive?: boolean;
+  slot_at?: string | null;
+  available_at?: string | null;
+  picked_up_at?: string | null;
 }

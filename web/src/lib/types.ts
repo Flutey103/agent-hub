@@ -123,6 +123,8 @@ export interface Loop {
   schedule_time?: string | null;
   schedule_days?: number[] | null;
   schedule_timezone?: string | null;
+  overlap_policy?: "wait" | "stack";
+  max_queued?: number;
 }
 
 export interface HandoffNote {

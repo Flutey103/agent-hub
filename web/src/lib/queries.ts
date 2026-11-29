@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect } from "react"
-import { demoActivity, demoAgents, demoApprovals, demoArtifacts, demoBoardEvents, demoBoardTasks, demoFacts, demoLoopSteps, demoLoops, demoMembers, demoNotes, demoRuns, demoTasks, demoToolCalls } from "./demo-data"
+import { demoActivity, demoAgents, demoApprovals, demoArtifacts, demoBoardEvents, demoBoardTasks, demoFacts, demoLoopSteps, demoLoops, demoMembers, demoNotes, demoRuns, demoServiceEvents, demoServiceNotices, demoTasks, demoToolCalls } from "./demo-data"
 import { serverSend } from "./api"
 import { supabase } from "./supabase"
+import type { ServiceEvent } from "../../../shared/service-flag"
 import type { ActivityRow, Agent, Artifact, BoardTask, Fact, HandoffNote, Loop, LoopRun, Member, Task, ToolCall } from "./types"
 import type { BoardMetricEvent } from "../../../shared/board-metrics"
 import { useWorkspace } from "./workspace"
@@ -158,6 +159,32 @@ export function useOpenApprovals() {
       if (demo) return inDemoWorkspace(workspaceId) ? demoApprovals : []
       const result = await serverSend<{ approvals: typeof demoApprovals }>("GET", `/workspaces/${workspaceId}/loop-approvals`)
       return result.approvals
+    },
+  })
+}
+
+export function useServiceEvents() {
+  const { workspaceId, demo } = useWorkspace()
+  return useQuery({
+    queryKey: ["loop-service", workspaceId, demo],
+    queryFn: async () => {
+      if (demo) return inDemoWorkspace(workspaceId) ? demoServiceEvents : []
+      const { data, error } = await supabase.from("loop_service_events").select("id, agent_id, loop_id, kind, slot_at, created_at").eq("workspace_id", workspaceId).order("created_at", { ascending: false }).limit(200)
+      if (error) return []
+      return (data ?? []) as ServiceEvent[]
+    },
+  })
+}
+
+export function useServiceNotices() {
+  const { workspaceId, demo } = useWorkspace()
+  return useQuery({
+    queryKey: ["service-notices", workspaceId, demo],
+    queryFn: async () => {
+      if (demo) return inDemoWorkspace(workspaceId) ? demoServiceNotices : []
+      const { data, error } = await supabase.from("agent_service_notices").select("id, agent_id, headline, body").eq("workspace_id", workspaceId).order("created_at", { ascending: false })
+      if (error) return []
+      return (data ?? []) as { id: string; agent_id: string; headline: string; body: string }[]
     },
   })
 }

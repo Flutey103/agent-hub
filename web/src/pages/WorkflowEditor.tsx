@@ -73,6 +73,8 @@ export default function WorkflowEditorPage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [schedule, setSchedule] = useState<LoopSchedule>(() => scheduleOf({}))
+  const [overlap, setOverlap] = useState<"wait" | "stack">("wait")
+  const [maxQueued, setMaxQueued] = useState(5)
   const [scheduleReady, setScheduleReady] = useState(false)
 
   const detail = useQuery({
@@ -80,7 +82,7 @@ export default function WorkflowEditorPage() {
     enabled: Boolean(id) && !demo,
     queryFn: () =>
       serverSend<{
-        loop: { name: string; is_active?: boolean; schedule_kind?: LoopSchedule["kind"]; schedule_interval?: number | null; schedule_time?: string | null; schedule_days?: number[] | null; schedule_timezone?: string | null; cron?: string | null }
+        loop: { name: string; is_active?: boolean; overlap_policy?: "wait" | "stack"; max_queued?: number; schedule_kind?: LoopSchedule["kind"]; schedule_interval?: number | null; schedule_time?: string | null; schedule_days?: number[] | null; schedule_timezone?: string | null; cron?: string | null }
         steps: DraftStep[]
         runs: { id: string; status: string; current_stage: number; started_at: string }[]
         approvals: DetailApproval[]
@@ -111,12 +113,18 @@ export default function WorkflowEditorPage() {
     if (scheduleReady || creating) return
     if (sample) {
       const loop = demoLoops.find((item) => item.id === id)
-      if (loop) setSchedule(scheduleOf(loop))
+      if (loop) {
+        setSchedule(scheduleOf(loop))
+        setOverlap(loop.overlap_policy ?? "wait")
+        setMaxQueued(loop.max_queued ?? 5)
+      }
       setScheduleReady(true)
       return
     }
     if (detail.data?.loop) {
       setSchedule(scheduleOf(detail.data.loop))
+      setOverlap(detail.data.loop.overlap_policy ?? "wait")
+      setMaxQueued(detail.data.loop.max_queued ?? 5)
       setScheduleReady(true)
     }
   }, [creating, detail.data, id, sample, scheduleReady])
@@ -262,7 +270,7 @@ export default function WorkflowEditorPage() {
         return null
       })()}
       {error ? <ErrorText message={error} /> : null}
-      <LoopScheduleForm value={schedule} onChange={setSchedule} />
+      <LoopScheduleForm value={schedule} onChange={setSchedule} overlap={overlap} maxQueued={maxQueued} onOverlap={(next, cap) => { setOverlap(next); setMaxQueued(cap) }} />
       <Button
         className="mt-3 w-full sm:w-auto"
         disabled={busy}
@@ -277,6 +285,8 @@ export default function WorkflowEditorPage() {
             days: schedule.days,
             timezone: schedule.timezone,
             cron: schedule.cron,
+            overlap,
+            max_queued: maxQueued,
           })
             .then(() => toast("Schedule saved"))
             .catch((saveError: Error) => setError(saveError.message))
