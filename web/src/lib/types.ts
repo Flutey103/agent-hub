@@ -112,6 +112,11 @@ export interface Loop {
   next_run_at: string | null;
   is_active: boolean;
   stages: LoopStage[];
+  schedule_kind?: "manual" | "hourly" | "every_n_hours" | "daily" | "weekly" | "cron";
+  schedule_interval?: number | null;
+  schedule_time?: string | null;
+  schedule_days?: number[] | null;
+  schedule_timezone?: string | null;
 }
 
 export interface HandoffNote {

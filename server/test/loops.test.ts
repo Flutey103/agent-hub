@@ -3,7 +3,7 @@ import { after, test } from "node:test";
 import { setDbForTests } from "../src/db.js";
 import { HubError } from "../src/db.js";
 import { setLoopStorageForTests } from "../src/loop-files.js";
-import { approveLoopApproval, createNamedLoop, requestRework, respondToLoopApproval, saveLoopSteps, startLoop } from "../src/loops.js";
+import { approveLoopApproval, createNamedLoop, requestRework, respondToLoopApproval, saveLoopSchedule, saveLoopSteps, startDueLoops, startLoop } from "../src/loops.js";
 import * as hub from "../src/hub.js";
 import { runTool } from "../src/tools.js";
 import type { Agent } from "../src/types.js";
@@ -156,6 +156,72 @@ test("a loop step is claimed in order, approved in the inbox, and can be sent ba
   const listedStep = listedAgain.find((task) => task.id === rework.task_id) as { rework_count?: number; open_comments?: number };
   assert.equal(listedStep.rework_count, 1);
   assert.equal(listedStep.open_comments, 1);
+
+  await assert.rejects(() => startLoop(created.id, { userId: USER }), (error: unknown) => error instanceof HubError && error.status === 409);
+
+  const digest = await createNamedLoop({ userId: USER, workspaceId: WS, name: "Morning digest" });
+  await saveLoopSteps({
+    userId: USER,
+    workspaceId: WS,
+    loopId: digest.id,
+    steps: [{ kind: "agent", title: "Digest", instructions: "Summarise overnight mail.", agent_id: CLAUDE }],
+  });
+  const hourly = await saveLoopSchedule({
+    userId: USER,
+    workspaceId: WS,
+    loopId: digest.id,
+    schedule: { kind: "hourly", interval: null, time: null, days: null, timezone: "Europe/London", cron: null },
+  });
+  assert.equal(hourly.cron, "0 * * * *");
+  const digestRow = memory.rows("loops").find((row) => row.id === digest.id);
+  assert.ok(digestRow);
+  digestRow.next_run_at = new Date(Date.now() - 5 * 60 * 60 * 1000).toISOString();
+  await startDueLoops(WS);
+  assert.equal(memory.rows("loop_runs").filter((row) => row.loop_id === digest.id && row.status === "running").length, 1);
+  const opened = (await hub.listMyTasks(person(CLAUDE, "claude"))).find((task) => task.title === "Morning digest: Digest");
+  assert.equal(opened?.kind, "loop_step");
+  digestRow.next_run_at = new Date(Date.now() - 60_000).toISOString();
+  await startDueLoops(WS);
+  assert.equal(memory.rows("loop_runs").filter((row) => row.loop_id === digest.id && row.status === "running").length, 1);
+
+  digestRow.is_active = false;
+  for (const run of memory.rows("loop_runs")) {
+    if (run.loop_id === digest.id) run.status = "done";
+  }
+  digestRow.next_run_at = new Date(Date.now() - 60_000).toISOString();
+  await startDueLoops(WS);
+  assert.equal(memory.rows("loop_runs").filter((row) => row.loop_id === digest.id && row.status === "running").length, 0);
+
+  const manual = await createNamedLoop({ userId: USER, workspaceId: WS, name: "Only when asked" });
+  await saveLoopSteps({
+    userId: USER,
+    workspaceId: WS,
+    loopId: manual.id,
+    steps: [{ kind: "agent", title: "Wait", instructions: "Do not start yourself.", agent_id: CLAUDE }],
+  });
+  await saveLoopSchedule({
+    userId: USER,
+    workspaceId: WS,
+    loopId: manual.id,
+    schedule: { kind: "manual", interval: null, time: null, days: null, timezone: "Europe/London", cron: null },
+  });
+  const manualRow = memory.rows("loops").find((row) => row.id === manual.id);
+  assert.ok(manualRow);
+  manualRow.next_run_at = new Date(Date.now() - 60_000).toISOString();
+  await startDueLoops(WS);
+  assert.equal(memory.rows("loop_runs").filter((row) => row.loop_id === manual.id).length, 0);
+  const before = await hub.listMyTasks(person(CLAUDE, "claude"));
+  assert.equal(before.some((task) => task.title?.startsWith("Only when asked")), false);
+
+  const live = memory.rows("loop_runs").find((row) => row.id === started.run_id);
+  assert.ok(live);
+  live.status = "cancelled";
+  const hidden = await hub.listMyTasks(person(CLAUDE, "claude"));
+  assert.equal(hidden.some((task) => task.id === rework.task_id), false);
+  await assert.rejects(
+    () => hub.claimTask(person(CLAUDE, "claude"), { task_id: rework.task_id }),
+    (error: unknown) => error instanceof HubError && error.status === 409,
+  );
 });
 
 after(() => {

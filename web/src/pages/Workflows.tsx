@@ -10,6 +10,7 @@ import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { useLoopRuns, useLoops } from "@/lib/queries"
 import { serverPost } from "@/lib/api"
 import { usePreviewLock } from "@/lib/task-actions"
+import { loopCard } from "@/lib/loop-status"
 import { timeAgo } from "@/lib/types"
 import { usePageTitle } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
@@ -65,6 +66,20 @@ export default function WorkflowsPage() {
     }
   }
 
+  async function pause(id: string, paused: boolean) {
+    if (locked(paused ? "Pausing a loop" : "Resuming a loop")) return
+    setBusy(id)
+    try {
+      await serverPost(`/workspaces/${workspaceId}/loops/${id}/pause`, { paused })
+      await qc.invalidateQueries({ queryKey: ["loops"] })
+      toast(paused ? "Paused" : "Resumed")
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
   if (loops.isLoading) return <LoadingBlock />
   if (loops.error) return <ErrorText message={loops.error.message} />
 
@@ -72,7 +87,7 @@ export default function WorkflowsPage() {
     <div>
       <PageHeader
         title="Loops"
-        description="Name a loop, then add steps. Each finished step opens the next one."
+        description="Name a loop, add steps, then choose when it runs. Agents only see a loop while a run is in progress."
         actions={
           <Button className="w-full sm:w-auto" onClick={() => setOpen(true)}>
             New loop
@@ -84,22 +99,25 @@ export default function WorkflowsPage() {
       ) : (
         <div className="space-y-3">
           {(loops.data ?? []).map((loop) => {
-            const history = (runs.data ?? []).filter((run) => run.loop_id === loop.id)
+            const card = loopCard(loop, runs.data ?? [])
             return (
               <article key={loop.id} className="rounded-lg border p-4">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div className="min-w-0">
                     <h2 className="font-medium">{loop.name}</h2>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {loop.is_active ? "Active" : "Paused"} · {loop.stages.length ? `${loop.stages.length} saved stages` : "Steps live on the loop"} · {history.length} runs
-                    </p>
+                    <p className="mt-1 text-sm font-medium">{card.status}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{card.schedule}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{card.last ? `Last run ${timeAgo(card.last)}` : "No runs yet"}</p>
                     {loop.description ? <p className="mt-2 text-sm text-muted-foreground">{loop.description}</p> : null}
                   </div>
                   <div className="grid grid-cols-2 gap-2 sm:flex">
-                    <Button disabled={busy === loop.id} onClick={() => void run(loop.id)}>
-                      {busy === loop.id ? "Starting…" : "Run"}
+                    <Button variant="outline" disabled={busy === loop.id} onClick={() => void pause(loop.id, loop.is_active)}>
+                      {loop.is_active ? "Pause" : "Resume"}
                     </Button>
-                    <Button variant="outline" asChild>
+                    <Button disabled={busy === loop.id || card.running} onClick={() => void run(loop.id)}>
+                      {card.running ? "Running" : busy === loop.id ? "Starting…" : "Run now"}
+                    </Button>
+                    <Button variant="outline" className="col-span-2 sm:col-span-1" asChild>
                       <Link to={paths.loop(loop.id)}>Open</Link>
                     </Button>
                   </div>

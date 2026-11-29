@@ -45,14 +45,14 @@ export const tools: ToolDef[] = [
   {
     name: "list_my_tasks",
     description:
-      "List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you; claim it, read earlier steps, and finish it so the next step can open. Also includes personal board tasks the person who connected you has assigned to you. Those have kind \"board\" and status \"queued\" until you claim them. A board task is an errand to do on that person's behalf (pay a bill, send a form), not shared hub work. Claim it with claim_task and finish with complete_task. The summary is the note they will read. Do not copy it into the shared hub with create_task. Unassigned board tasks are hidden; they appear here only after that person assigns one to you.",
+      "List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you; claim it, read earlier steps, and finish it so the next step can open. A loop step appears only while that run is in progress. Checking in opens a scheduled loop when it is due and no run is already going, and otherwise returns nothing for that loop. You cannot start a loop yourself. Also includes personal board tasks the person who connected you has assigned to you. Those have kind \"board\" and status \"queued\" until you claim them. A board task is an errand to do on that person's behalf (pay a bill, send a form), not shared hub work. Claim it with claim_task and finish with complete_task. The summary is the note they will read. Do not copy it into the shared hub with create_task. Unassigned board tasks are hidden; they appear here only after that person assigns one to you.",
     shape: { include_claimed: z.boolean().optional().describe("Include tasks you already hold (default true)") },
     run: (agent, input) => hub.listMyTasks(agent, input as never),
   },
   {
     name: "claim_task",
     description:
-      "Claim a queued hub task, or a personal board task assigned to you, for a lease window. Returns the full brief and input artifacts. A board task has kind \"board\" and no input artifacts: do the errand in the brief. Nobody else can claim it until the lease expires or you release or complete it.",
+      "Claim a queued hub task, or a personal board task assigned to you, for a lease window. A loop step can be claimed only while its run is still in progress. Returns the full brief and input artifacts. A board task has kind \"board\" and no input artifacts: do the errand in the brief. Nobody else can claim it until the lease expires or you release or complete it.",
     shape: {
       task_id: uuid,
       lease_minutes: z.number().int().min(5).max(480).optional().describe("How long you need (default 30)"),

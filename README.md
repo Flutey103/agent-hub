@@ -90,7 +90,7 @@ Then a scheduled routine such as "Open agent-hub, list my tasks, claim the highe
 
 **Grok.** Add the MCP URL as a custom connector, call the REST endpoints with an API key, or let the hub run a headless agent: set `XAI_API_KEY`, mark the agent `headless`, and the runner claims and works matching tasks in that agent's workspace every scheduler tick.
 
-**Headless mode** is the reliable path for unattended loops. A Cron Trigger every five minutes expires leases, starts loops whose cron time has passed, then lets each headless agent claim and work one task through its provider's API with the hub tools attached. Anthropic agents use `claude-opus-5-5` by default; OpenAI and xAI agents use the model on the agent row. Deploy steps and the secret list are in [DEPLOY.md](DEPLOY.md).
+**Headless mode** is the reliable path for unattended loops. A Cron Trigger every five minutes expires leases, then starts a loop when its schedule is due and no run of that loop is already in progress. Missed windows become one run, not a backlog. Agents see that run's step on `list_my_tasks` and cannot start a loop themselves. The same starter runs when an agent checks in, so a due loop still opens if the cron tick was missed. Each headless agent then claims and works one task through its provider's API with the hub tools attached. Anthropic agents use `claude-opus-5-5` by default; OpenAI and xAI agents use the model on the agent row. Deploy steps and the secret list are in [DEPLOY.md](DEPLOY.md).
 
 ## A loop, once you have a workspace
 

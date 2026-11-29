@@ -3,6 +3,7 @@
  * Every row stays in the loop's workspace. A human caller must be a member.
  */
 import { CronExpressionParser } from "cron-parser";
+import { cronFor, DEFAULT_TIMEZONE, isTimezone, scheduleOf, type LoopSchedule } from "../../shared/loop-schedule.js";
 import { db, HubError, must } from "./db.js";
 import { commentsForFiles } from "./file-comments.js";
 import { assertLoopFileInput, signLoopObject, storeLoopObject, textPreview } from "./loop-files.js";
@@ -51,12 +52,46 @@ export interface LoopFileRow {
   created_at: string;
 }
 
-export function nextRunFromCron(cron: string, from = new Date()): Date | null {
+export function scheduleFromLoop(loop: Loop): LoopSchedule {
+  return scheduleOf(loop);
+}
+
+/** The next instant strictly after `from`. Missed ticks collapse into this one future time. */
+export function nextRunFromCron(cron: string, from = new Date(), timezone = DEFAULT_TIMEZONE): Date | null {
   try {
-    return CronExpressionParser.parse(cron, { currentDate: from }).next().toDate();
+    const expr = CronExpressionParser.parse(cron, { currentDate: from, tz: isTimezone(timezone) ? timezone : DEFAULT_TIMEZONE });
+    let next = expr.next().toDate();
+    if (next.getTime() <= from.getTime()) next = expr.next().toDate();
+    return next;
   } catch {
     return null;
   }
+}
+
+export function nextRunForLoop(loop: Loop, from = new Date()): Date | null {
+  const schedule = scheduleFromLoop(loop);
+  const cron = cronFor(schedule);
+  if (!cron) return null;
+  return nextRunFromCron(cron, from, schedule.timezone);
+}
+
+export async function assertLoopTaskClaimable(workspaceId: string, taskId: string) {
+  const task = await db.from("tasks").select("loop_run_id").eq("id", taskId).eq("workspace_id", workspaceId).maybeSingle();
+  if (task.error) throw new HubError(task.error.message, 500);
+  const runId = (task.data as { loop_run_id?: string | null } | null)?.loop_run_id;
+  if (!runId) return;
+  const run = await db.from("loop_runs").select("status").eq("id", runId).eq("workspace_id", workspaceId).maybeSingle();
+  if (run.error) throw new HubError(run.error.message, 500);
+  if ((run.data as { status?: string } | null)?.status !== "running") {
+    throw new HubError("This loop is not available to claim", 409);
+  }
+}
+
+async function runningRunId(loopId: string, workspaceId: string): Promise<string | null> {
+  const result = await db.from("loop_runs").select("id").eq("loop_id", loopId).eq("workspace_id", workspaceId).eq("status", "running").limit(1);
+  if (result.error) throw new HubError(result.error.message, 500);
+  const row = ((result.data ?? []) as { id: string }[])[0];
+  return row?.id ?? null;
 }
 
 export async function createStageTask(loop: Loop, run: LoopRun, stageIndex: number, carriedArtifactIds: string[]) {
@@ -140,23 +175,22 @@ export async function startLoop(loopId: string, opts?: { userId?: string }) {
       throw error;
     }
   }
+  if (await runningRunId(loop.id, loop.workspace_id)) throw new HubError("A run is already in progress", 409);
   const steps = await stepsFor(loop.id, loop.workspace_id);
   if (steps.length) {
-    const run = must(
-      await db.from("loop_runs").insert({ loop_id: loop.id, workspace_id: loop.workspace_id, status: "running", current_stage: 0 }).select("*").single(),
-      "Loop run insert",
-    ) as LoopRun;
+    const inserted = await db.from("loop_runs").insert({ loop_id: loop.id, workspace_id: loop.workspace_id, status: "running", current_stage: 0 }).select("*").single();
+    if (inserted.error && /duplicate|unique/i.test(inserted.error.message)) throw new HubError("A run is already in progress", 409);
+    const run = must(inserted, "Loop run insert") as LoopRun;
     const opened = await openStep(loop, run, steps, steps[0], null);
-    const nextRun = loop.cron ? nextRunFromCron(loop.cron) : null;
+    const nextRun = nextRunForLoop(loop);
     await db.from("loops").update({ next_run_at: nextRun?.toISOString() ?? null }).eq("id", loop.id).eq("workspace_id", loop.workspace_id);
     return { run_id: run.id, first_task_id: opened.task_id, approval_id: opened.approval_id, next_run_at: nextRun };
   }
-  const run = must(
-    await db.from("loop_runs").insert({ loop_id: loop.id, workspace_id: loop.workspace_id, status: "running", current_stage: 0 }).select("*").single(),
-    "Loop run insert",
-  ) as LoopRun;
+  const inserted = await db.from("loop_runs").insert({ loop_id: loop.id, workspace_id: loop.workspace_id, status: "running", current_stage: 0 }).select("*").single();
+  if (inserted.error && /duplicate|unique/i.test(inserted.error.message)) throw new HubError("A run is already in progress", 409);
+  const run = must(inserted, "Loop run insert") as LoopRun;
   const first = await createStageTask(loop, run, 0, []);
-  const nextRun = loop.cron ? nextRunFromCron(loop.cron) : null;
+  const nextRun = nextRunForLoop(loop);
   await db.from("loops").update({ next_run_at: nextRun?.toISOString() ?? null }).eq("id", loop.id).eq("workspace_id", loop.workspace_id);
   return { run_id: run.id, first_task_id: first.id, next_run_at: nextRun };
 }
@@ -167,34 +201,101 @@ export async function startLoop(loopId: string, opts?: { userId?: string }) {
  * predicate after taking the row lock, so two overlapping cron invocations
  * only one of them inserts a run. Each run stays in that loop's workspace.
  */
-export async function startDueLoops() {
+async function openDueLoop(loopId: string): Promise<boolean> {
+  const loaded = await db.from("loops").select("*").eq("id", loopId).maybeSingle();
+  if (loaded.error || !loaded.data) return false;
+  const loop = loaded.data as Loop;
+  if (!loop.is_active || !loop.next_run_at || new Date(loop.next_run_at).getTime() > Date.now()) return false;
+  const schedule = scheduleFromLoop(loop);
+  if (schedule.kind === "manual" || !cronFor(schedule)) {
+    await db.from("loops").update({ next_run_at: null }).eq("id", loop.id).eq("workspace_id", loop.workspace_id);
+    return false;
+  }
+  const next = nextRunForLoop(loop);
+  const claim = await db
+    .from("loops")
+    .update({ next_run_at: next?.toISOString() ?? null })
+    .eq("id", loop.id)
+    .eq("workspace_id", loop.workspace_id)
+    .lte("next_run_at", new Date().toISOString())
+    .select("id");
+  if (claim.error || !claim.data?.length) return false;
+  if (await runningRunId(loop.id, loop.workspace_id)) return false;
+  try {
+    await startLoop(loop.id);
+    return true;
+  } catch (error) {
+    if (error instanceof HubError && error.status === 409) return false;
+    throw error;
+  }
+}
+
+/** Worker cron, and a lazy fallback when an agent checks in. At most one new run if several windows were missed. */
+export async function startDueLoops(workspaceId?: string) {
   const now = new Date().toISOString();
-  const { data, error } = await db.from("loops").select("id,slug,workspace_id").eq("is_active", true).lte("next_run_at", now);
+  let query = db.from("loops").select("id,slug,workspace_id").eq("is_active", true).lte("next_run_at", now);
+  if (workspaceId) query = query.eq("workspace_id", workspaceId);
+  const { data, error } = await query;
   if (error) {
     console.error(JSON.stringify({ message: "due loops query failed", error: error.message }));
     return;
   }
-  for (const l of data ?? []) {
-    const holdUntil = new Date(Date.now() + 60_000).toISOString();
-    const claim = await db
-      .from("loops")
-      .update({ next_run_at: holdUntil })
-      .eq("id", l.id)
-      .eq("workspace_id", l.workspace_id)
-      .lte("next_run_at", now)
-      .select("id");
-    if (claim.error) {
-      console.error(JSON.stringify({ message: "loop claim failed", slug: l.slug, error: claim.error.message }));
-      continue;
-    }
-    if (!claim.data?.length) continue;
+  for (const loop of data ?? []) {
     try {
-      await startLoop(l.id);
-      console.log(JSON.stringify({ message: "loop started", slug: l.slug, workspaceId: l.workspace_id }));
-    } catch (e) {
-      console.error(JSON.stringify({ message: "loop start failed", slug: l.slug, error: (e as Error).message }));
+      const started = await openDueLoop(loop.id);
+      if (started) console.log(JSON.stringify({ message: "loop started", slug: loop.slug, workspaceId: loop.workspace_id }));
+    } catch (error) {
+      console.error(JSON.stringify({ message: "loop start failed", slug: loop.slug, error: error instanceof Error ? error.message : String(error) }));
     }
   }
+}
+
+export async function saveLoopSchedule(input: {
+  userId: string;
+  workspaceId: string;
+  loopId: string;
+  schedule: LoopSchedule;
+}) {
+  await requireMembership(input.userId, input.workspaceId);
+  const timezone = isTimezone(input.schedule.timezone) ? input.schedule.timezone : null;
+  if (!timezone) throw new HubError("Choose a known timezone", 400);
+  const cron = cronFor({ ...input.schedule, timezone });
+  if (input.schedule.kind !== "manual" && !cron) throw new HubError("That schedule is incomplete", 400);
+  const existing = await db.from("loops").select("*").eq("id", input.loopId).eq("workspace_id", input.workspaceId).maybeSingle();
+  if (existing.error) throw new HubError(existing.error.message, 500);
+  if (!existing.data) throw new HubError("Not found", 404);
+  const next = cron ? nextRunFromCron(cron, new Date(), timezone) : null;
+  if (cron && !next) throw new HubError("That schedule is incomplete", 400);
+  const saved = await db
+    .from("loops")
+    .update({
+      schedule_kind: input.schedule.kind,
+      schedule_interval: input.schedule.kind === "every_n_hours" ? input.schedule.interval : null,
+      schedule_time: input.schedule.kind === "daily" || input.schedule.kind === "weekly" ? input.schedule.time : null,
+      schedule_days: input.schedule.kind === "weekly" ? input.schedule.days : null,
+      schedule_timezone: timezone,
+      cron,
+      next_run_at: next?.toISOString() ?? null,
+    })
+    .eq("id", input.loopId)
+    .eq("workspace_id", input.workspaceId)
+    .select("id, cron, next_run_at, schedule_kind, schedule_timezone")
+    .single();
+  if (saved.error || !saved.data) throw new HubError(saved.error?.message ?? "Could not save the schedule", 500);
+  return saved.data;
+}
+
+export async function setLoopPaused(input: { userId: string; workspaceId: string; loopId: string; paused: boolean }) {
+  await requireMembership(input.userId, input.workspaceId);
+  const saved = await db
+    .from("loops")
+    .update({ is_active: !input.paused })
+    .eq("id", input.loopId)
+    .eq("workspace_id", input.workspaceId)
+    .select("id, is_active")
+    .single();
+  if (saved.error || !saved.data) throw new HubError(saved.error?.message ?? "Not found", 404);
+  return saved.data as { id: string; is_active: boolean };
 }
 
 /** Human completion from the web UI: marks done and advances the loop. */
@@ -339,9 +440,22 @@ export async function createNamedLoop(input: { userId: string; workspaceId: stri
     if (!existing.data) break;
     slug = `${base}-${n}`.slice(0, 48);
   }
+  const workspace = await db.from("workspaces").select("timezone").eq("id", input.workspaceId).maybeSingle();
+  const workspaceZone = (workspace.data as { timezone?: string } | null)?.timezone;
+  const timezone = workspaceZone && isTimezone(workspaceZone) ? workspaceZone : DEFAULT_TIMEZONE;
   const created = await db
     .from("loops")
-    .insert({ workspace_id: input.workspaceId, slug, name, description: null, cron: null, is_active: true, stages: [] })
+    .insert({
+      workspace_id: input.workspaceId,
+      slug,
+      name,
+      description: null,
+      cron: null,
+      is_active: true,
+      stages: [],
+      schedule_kind: "manual",
+      schedule_timezone: timezone,
+    })
     .select("id, name, slug")
     .single();
   if (created.error || !created.data) throw new HubError(created.error?.message ?? "Could not create the loop", 500);
