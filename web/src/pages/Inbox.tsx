@@ -151,11 +151,12 @@ function ApprovalCard({
   agentName,
   avatarUrl,
 }: {
-  approval: { id: string; summary: string; loop_name?: string; files?: { id: string; name: string }[]; agent_id: string | null }
+  approval: { id: string; summary: string; loop_id?: string; loop_run_id?: string; step_position?: number; loop_name?: string; files?: { id: string; name: string; content_type?: string }[]; agent_id: string | null }
   agentName: string | null
   avatarUrl?: string | null
 }) {
   const { workspaceId } = useWorkspace()
+  const paths = usePaths()
   const qc = useQueryClient()
   const locked = usePreviewLock()
   const [response, setResponse] = useState("")
@@ -170,10 +171,10 @@ function ApprovalCard({
     setBusy(true)
     try {
       if (kind === "approve") await serverPost(`/workspaces/${workspaceId}/loop-approvals/${approval.id}/approve`)
-      else await serverPost(`/workspaces/${workspaceId}/loop-approvals/${approval.id}/respond`, { response: response.trim() })
+      else await serverPost(`/workspaces/${workspaceId}/loop-reworks`, { loop_run_id: approval.loop_run_id, step_position: Math.max(0, (approval.step_position ?? 1) - 1), note: response.trim() })
       await qc.invalidateQueries({ queryKey: ["loop-approvals"] })
       await qc.invalidateQueries({ queryKey: ["tasks"] })
-      toast(kind === "approve" ? "Approved" : "Sent back to the assistant")
+      toast(kind === "approve" ? "Approved" : "Sent back to the assistant who did this step")
     } catch (error) {
       toast.error((error as Error).message)
     } finally {
@@ -192,11 +193,14 @@ function ApprovalCard({
         </p>
       ) : null}
       {approval.files?.length ? (
-        <ul className="mt-2 text-sm">
+        <div className="mt-2 flex flex-wrap gap-2">
           {approval.files.map((file) => (
-            <li key={file.id}>{file.name}</li>
+            <Link key={file.id} to={paths.loopFile(approval.loop_id ?? "", file.id)} className="inline-flex min-h-11 items-center gap-2 rounded-md border px-2 text-sm">
+              {file.content_type?.startsWith("image/") ? <span className="size-10 rounded bg-orange-200" /> : <span className="inline-flex size-10 items-center justify-center rounded bg-muted text-[10px]">MD</span>}
+              {file.name}
+            </Link>
           ))}
-        </ul>
+        </div>
       ) : null}
       <Textarea className="mt-3" value={response} onChange={(event) => setResponse(event.target.value)} placeholder="Response, if you want the assistant to try again" />
       <div className="mt-3 grid grid-cols-2 gap-2">
@@ -204,7 +208,7 @@ function ApprovalCard({
           Approve
         </Button>
         <Button variant="outline" disabled={busy} onClick={() => void act("respond")}>
-          Send back
+          Request rework
         </Button>
       </div>
     </article>

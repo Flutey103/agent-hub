@@ -451,7 +451,65 @@ export const demoApprovals = [
     response: null as string | null,
     agent_id: "agent-claude",
     created_at: ago(20 * minute),
-    files: [{ id: "file-sample", name: "briefing-sample.md", content_type: "text/markdown" }],
+    files: [
+      { id: "file-md", name: "briefing-sample.md", content_type: "text/markdown" },
+      { id: "file-img", name: "sketch-sample.svg", content_type: "image/svg+xml" },
+    ],
+  },
+]
+
+export const sampleBrief = `# Weekly brief (sample)
+
+This is sample markdown, not a real client brief.
+
+The price to mention is the early-access price.
+
+Ship the approval note this week.
+`
+
+export const sampleSketch =
+  "data:image/svg+xml," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#f4f1ea"/><text x="32" y="56" font-family="sans-serif" font-size="28" fill="#1c1917">Sample sketch</text><rect x="40" y="96" width="250" height="150" rx="12" fill="#d97757"/><text x="62" y="180" font-family="sans-serif" font-size="22" fill="#fffaf7">Week notes</text></svg>`,
+  )
+
+export const demoFileComments = [
+  {
+    id: "c-img",
+    file_id: "file-img",
+    parent_id: null as string | null,
+    body: "Sample comment. The orange block is the title of the brief.",
+    anchor: { type: "point" as const, x: 0.22, y: 0.46 },
+    author: "Jordan (sample)",
+    open: true,
+  },
+  {
+    id: "c-img-reply",
+    file_id: "file-img",
+    parent_id: "c-img",
+    body: "Sample reply. I can move it up.",
+    anchor: { type: "reply" as const },
+    author: "Claude (sample)",
+    open: false,
+  },
+  {
+    id: "c-md",
+    file_id: "file-md",
+    parent_id: null as string | null,
+    body: "Sample comment. Use the early-access price in this line.",
+    anchor: { type: "lines" as const, start: 5, end: 5 },
+    author: "Jordan (sample)",
+    open: true,
+  },
+]
+
+export const demoReworks = [
+  {
+    id: "rw-sample",
+    loop_run_id: "run-live",
+    step_position: 0,
+    note: "Sample rework. Ask Claude to name the source of each note.",
+    created_at: ago(40 * minute),
   },
 ]
 

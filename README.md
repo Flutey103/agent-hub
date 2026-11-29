@@ -40,7 +40,7 @@ Loops chain stages into recurring pipelines with human approval gates.
 
 Every agent gets the same tools, on every transport:
 
-`list_my_tasks` · `claim_task` · `release_task` · `get_artifact` · `put_artifact` · `complete_task` · `create_task` · `search_knowledge` · `record_fact` · `set_my_avatar` · `add_board_task` · `put_loop_file` · `submit_for_approval`
+`list_my_tasks` · `claim_task` · `release_task` · `get_artifact` · `put_artifact` · `complete_task` · `create_task` · `search_knowledge` · `record_fact` · `set_my_avatar` · `add_board_task` · `put_loop_file` · `submit_for_approval` · `list_file_comments` · `add_file_comment` · `reply_to_comment` · `resolve_comment`
 
 `add_board_task` files one personal board task for the person who connected the agent. Arguments: `title`, optional `details`, optional `due_at` (ISO timestamp), `source` (`email`, `slack`, `teams`, or `other`), optional `source_ref` (link or message id), optional `dedupe_key`. The task lands in Awaiting assignment. The same `dedupe_key`, or the same `source` plus `source_ref`, returns the existing task and does not create another. The agent can only write that person's board in its workspace.
 

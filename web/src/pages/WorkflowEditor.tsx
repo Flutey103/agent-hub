@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Field, Input, Textarea } from "@/components/ui/input"
 import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverPost, serverSend } from "@/lib/api"
-import { demoApprovals, demoLoopSteps, demoRuns } from "@/lib/demo-data"
+import { demoApprovals, demoLoopSteps, demoRuns, sampleSketch } from "@/lib/demo-data"
 import { useAgents } from "@/lib/queries"
 import { usePreviewLock } from "@/lib/task-actions"
 import { timeAgo } from "@/lib/types"
@@ -70,7 +70,16 @@ export default function WorkflowEditorPage() {
   const detail = useQuery({
     queryKey: ["loop-detail", workspaceId, id, demo],
     enabled: Boolean(id) && !demo,
-    queryFn: () => serverSend<{ loop: { name: string }; steps: DraftStep[]; runs: { id: string; status: string; current_stage: number; started_at: string }[]; approvals: DetailApproval[]; files: DetailFile[]; tasks: DetailTask[] }>("GET", `/workspaces/${workspaceId}/loops/${id}`),
+    queryFn: () =>
+      serverSend<{
+        loop: { name: string }
+        steps: DraftStep[]
+        runs: { id: string; status: string; current_stage: number; started_at: string }[]
+        approvals: DetailApproval[]
+        files: DetailFile[]
+        tasks: DetailTask[]
+        reworks: { id: string; loop_run_id: string; step_position: number; note: string }[]
+      }>("GET", `/workspaces/${workspaceId}/loops/${id}`),
   })
 
   const sample = demo && id === "loop-weekly"
@@ -130,7 +139,13 @@ export default function WorkflowEditorPage() {
   const tasks = sample
     ? [{ id: "sample-task", title: "Research the week (sample)", status: "done", stage_index: 0, result_summary: "Sample output. Three notes from last week, ready for approval.", loop_run_id: "run-live", assignee_agent_id: "agent-claude" }]
     : (detail.data?.tasks ?? [])
-  const files = sample ? [{ id: "file-sample", name: "briefing-sample.md", loop_run_id: "run-live", step_position: 0 }] : (detail.data?.files ?? [])
+  const files = sample
+    ? [
+        { id: "file-md", name: "briefing-sample.md", loop_run_id: "run-live", step_position: 0, content_type: "text/markdown" },
+        { id: "file-img", name: "sketch-sample.svg", loop_run_id: "run-live", step_position: 0, content_type: "image/svg+xml" },
+      ]
+    : (detail.data?.files ?? [])
+  const reworks = sample ? [{ id: "rw-sample", loop_run_id: "run-live", step_position: 0, note: "Sample rework. Ask Claude to name the source of each note." }] : ((detail.data?.reworks ?? []) as { id: string; loop_run_id: string; step_position: number; note: string }[])
 
   function move(index: number, direction: -1 | 1) {
     setSteps((current) => {
@@ -171,6 +186,10 @@ export default function WorkflowEditorPage() {
 
   if (!demo && detail.isLoading) return <LoadingBlock />
   if (!demo && detail.error) return <ErrorText message={detail.error.message} />
+
+  function update(index: number, patch: Partial<DraftStep>) {
+    setSteps((current) => current.map((step, item) => (item === index ? { ...step, ...patch } : step)))
+  }
 
   return (
     <div>
@@ -279,11 +298,38 @@ export default function WorkflowEditorPage() {
                       {approval ? <p className="mt-1 text-sm whitespace-pre-wrap">{approval.summary}</p> : null}
                       {approval?.response ? <p className="mt-1 text-sm text-muted-foreground">Response: {approval.response}</p> : null}
                       {stepFiles.length ? (
-                        <ul className="mt-1 text-sm">
+                        <div className="mt-2 flex flex-wrap gap-2">
                           {stepFiles.map((file) => (
-                            <li key={file.id}>{file.url ? <a className="underline" href={file.url}>{file.name}</a> : file.name}</li>
+                            <Link key={file.id} to={paths.loopFile(id ?? "", file.id)} className="inline-flex min-h-11 items-center gap-2 rounded-md border px-2 text-sm">
+                              <FileThumb name={file.name} contentType={"content_type" in file ? String(file.content_type) : ""} src={file.id === "file-img" ? sampleSketch : undefined} />
+                              {file.name}
+                            </Link>
                           ))}
-                        </ul>
+                        </div>
+                      ) : null}
+                      {reworks
+                        .filter((item) => item.loop_run_id === run.id && item.step_position === index)
+                        .map((item) => (
+                          <p key={item.id} className="mt-1 text-sm text-muted-foreground">
+                            Rework: {item.note}
+                          </p>
+                        ))}
+                      {task?.status === "done" ? (
+                        <Button
+                          variant="outline"
+                          className="mt-2"
+                          onClick={() => {
+                            if (sample) {
+                              toast("Sample rework", { description: "This reopens the step for the assistant who just finished it." })
+                              return
+                            }
+                            const note = window.prompt("What should the assistant change?")
+                            if (!note?.trim() || locked("Requesting rework")) return
+                            void serverPost(`/workspaces/${workspaceId}/loop-reworks`, { loop_run_id: run.id, step_position: index, note: note.trim() }).then(() => toast("Sent back to the assistant"))
+                          }}
+                        >
+                          Request rework
+                        </Button>
                       ) : null}
                     </li>
                   )
@@ -295,8 +341,10 @@ export default function WorkflowEditorPage() {
       </section>
     </div>
   )
+}
 
-  function update(index: number, patch: Partial<DraftStep>) {
-    setSteps((current) => current.map((step, item) => (item === index ? { ...step, ...patch } : step)))
-  }
+function FileThumb({ name, contentType, src }: { name: string; contentType: string; src?: string }) {
+  if (src || contentType.startsWith("image/")) return <img src={src} alt="" className="size-10 rounded object-cover" />
+  const ext = name.split(".").pop()?.slice(0, 4).toUpperCase() || "FILE"
+  return <span className="inline-flex size-10 items-center justify-center rounded bg-muted text-[10px] font-medium">{ext}</span>
 }

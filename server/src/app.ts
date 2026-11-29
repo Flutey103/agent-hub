@@ -12,7 +12,8 @@ import { UPLOAD_MAX_BYTES, backfillAgentAvatars, createAvatarTask, removeCustomA
 import { authenticateAgent, authenticateUser, bearerFrom } from "./auth.js";
 import { db, HubError } from "./db.js";
 import { ConfigError } from "./env.js";
-import { approveLoopApproval, completeHumanTask, createNamedLoop, listLoopDetail, listOpenApprovals, respondToLoopApproval, saveLoopSteps, startLoop } from "./loops.js";
+import { addFileComment, listFileComments, setCommentResolved } from "./file-comments.js";
+import { approveLoopApproval, completeHumanTask, createNamedLoop, listLoopDetail, listOpenApprovals, requestRework, respondToLoopApproval, saveLoopSteps, startLoop } from "./loops.js";
 import { handleMcp } from "./mcp.js";
 import { handleAuthorize } from "./oauth.js";
 import { clearSessionCookie, sessionCookie } from "./session-cookie.js";
@@ -207,6 +208,72 @@ api.post("/workspaces/:workspaceId/loop-approvals/:approvalId/approve", async (c
   if (user instanceof Response) return user;
   try {
     return c.json(await approveLoopApproval({ userId: user.id, workspaceId: c.req.param("workspaceId"), approvalId: c.req.param("approvalId") }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/loop-reworks", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    return c.json(
+      await requestRework({
+        userId: user.id,
+        workspaceId: c.req.param("workspaceId"),
+        loopRunId: typeof body.loop_run_id === "string" ? body.loop_run_id : "",
+        stepPosition: typeof body.step_position === "number" ? body.step_position : Number(body.step_position),
+        note: typeof body.note === "string" ? body.note : "",
+      }),
+    );
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/files/:fileId/comments", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    const comment = await addFileComment({
+      workspaceId: c.req.param("workspaceId"),
+      fileId: c.req.param("fileId"),
+      body: typeof body.body === "string" ? body.body : "",
+      anchor: body.anchor,
+      userId: user.id,
+      parentId: typeof body.parent_id === "string" ? body.parent_id : null,
+    });
+    return c.json({ comment });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/comments/:commentId/resolve", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    const comment = await setCommentResolved(c.req.param("workspaceId"), c.req.param("commentId"), body.resolved !== false);
+    return c.json({ comment });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/files/:fileId/comments", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    return c.json({ comments: await listFileComments(c.req.param("workspaceId"), c.req.param("fileId")) });
   } catch (error) {
     return toolError(c, error);
   }

@@ -23,6 +23,7 @@ import SettingsPage from "@/pages/Settings"
 import SignUpPage from "@/pages/SignUp"
 import TaskDetailPage from "@/pages/TaskDetail"
 import TasksPage from "@/pages/Tasks"
+import FileViewPage from "@/pages/FileView"
 import WorkflowEditorPage from "@/pages/WorkflowEditor"
 import WorkflowsPage from "@/pages/Workflows"
 
@@ -35,6 +36,7 @@ function appRoutes() {
       <Route path="tasks/:id" element={<TaskDetailPage />} />
       <Route path="tasks" element={<TasksPage />} />
       <Route path="board" element={<BoardPage />} />
+      <Route path="loops/:id/files/:fileId" element={<FileViewPage />} />
       <Route path="loops/new" element={<WorkflowEditorPage />} />
       <Route path="loops/:id" element={<WorkflowEditorPage />} />
       <Route path="loops" element={<WorkflowsPage />} />
