@@ -383,8 +383,8 @@ export const demoLoops: Loop[] = [
   {
     id: "loop-weekly",
     slug: "weekly-briefing",
-    name: "Weekly briefing",
-    description: "Claude drafts, Grok reviews, you approve.",
+    name: "Weekly briefing (sample)",
+    description: "Sample loop. Claude researches, you approve, Grok publishes.",
     cron: "0 9 * * 1",
     next_run_at: ago(-2 * 24 * 60 * minute),
     is_active: true,
@@ -406,6 +406,52 @@ export const demoLoops: Loop[] = [
       { name: "Import", brief: "Import the catalog and stop if it is empty.", capability: "web-research" },
       { name: "Check", brief: "Confirm the import is usable.", human: true },
     ],
+  },
+]
+
+export const demoLoopSteps = [
+  {
+    id: "step-research",
+    loop_id: "loop-weekly",
+    position: 0,
+    kind: "agent" as const,
+    title: "Research the week (sample)",
+    instructions: "Sample step. Collect what changed and leave a short brief.",
+    agent_id: "agent-claude",
+  },
+  {
+    id: "step-approve",
+    loop_id: "loop-weekly",
+    position: 1,
+    kind: "approval" as const,
+    title: "Approve the briefing (sample)",
+    instructions: "Sample approval. Read the brief and the attached file.",
+    agent_id: null,
+  },
+  {
+    id: "step-publish",
+    loop_id: "loop-weekly",
+    position: 2,
+    kind: "agent" as const,
+    title: "Publish the posts (sample)",
+    instructions: "Sample step. Turn the approved brief into two short posts.",
+    agent_id: "agent-grok",
+  },
+]
+
+export const demoApprovals = [
+  {
+    id: "appr-sample",
+    loop_id: "loop-weekly",
+    loop_run_id: "run-live",
+    loop_name: "Weekly briefing (sample)",
+    step_position: 1,
+    summary: "Sample approval request. Claude finished the weekly brief. The attached file is an example, not a real document.",
+    status: "open" as const,
+    response: null as string | null,
+    agent_id: "agent-claude",
+    created_at: ago(20 * minute),
+    files: [{ id: "file-sample", name: "briefing-sample.md", content_type: "text/markdown" }],
   },
 ]
 

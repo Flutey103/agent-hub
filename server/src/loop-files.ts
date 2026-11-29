@@ -1,0 +1,63 @@
+/**
+ * Loop run files live in the private Supabase Storage bucket `loop-files`.
+ * The browser never receives the service key. It gets a short-lived signed URL.
+ */
+import { db, HubError } from "./db.js";
+
+export const LOOP_FILE_BUCKET = "loop-files";
+export const LOOP_FILE_MAX_BYTES = 8 * 1024 * 1024;
+const SIGNED_URL_SECONDS = 15 * 60;
+
+const ALLOWED_TYPES = new Set([
+  "text/plain",
+  "text/markdown",
+  "text/csv",
+  "application/json",
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+]);
+
+type StorageDouble = {
+  put(path: string, bytes: Uint8Array, contentType: string): Promise<void>;
+  sign(path: string): Promise<string>;
+};
+
+let testStorage: StorageDouble | null = null;
+
+/** Tests skip the network and keep bytes in memory. */
+export function setLoopStorageForTests(storage: StorageDouble | null): void {
+  testStorage = storage;
+}
+
+export function assertLoopFileInput(filename: string, mediaType: string, base64: string): { name: string; bytes: Uint8Array } {
+  const name = filename.trim().replace(/\\/g, "/").split("/").pop()?.replace(/[^\w.\- ()]+/g, "") ?? "";
+  if (!name || name.length > 120) throw new HubError("File name must be 1-120 characters", 400);
+  if (!ALLOWED_TYPES.has(mediaType)) throw new HubError("That file type is not accepted", 400);
+  if (base64.length > Math.ceil((LOOP_FILE_MAX_BYTES * 4) / 3) + 8) throw new HubError("Files must be 8 MB or smaller", 400);
+  let bytes: Uint8Array;
+  try {
+    bytes = Uint8Array.from(Buffer.from(base64, "base64"));
+  } catch {
+    throw new HubError("File contents must be base64", 400);
+  }
+  if (bytes.byteLength < 1 || bytes.byteLength > LOOP_FILE_MAX_BYTES) throw new HubError("Files must be 8 MB or smaller", 400);
+  return { name, bytes };
+}
+
+export async function storeLoopObject(path: string, bytes: Uint8Array, contentType: string): Promise<void> {
+  if (testStorage) {
+    await testStorage.put(path, bytes, contentType);
+    return;
+  }
+  const { error } = await db.storage.from(LOOP_FILE_BUCKET).upload(path, bytes, { contentType, upsert: false });
+  if (error) throw new HubError(error.message, 500);
+}
+
+export async function signLoopObject(path: string): Promise<string> {
+  if (testStorage) return testStorage.sign(path);
+  const signed = await db.storage.from(LOOP_FILE_BUCKET).createSignedUrl(path, SIGNED_URL_SECONDS);
+  if (signed.error || !signed.data?.signedUrl) throw new HubError(signed.error?.message ?? "Could not sign the file", 500);
+  return signed.data.signedUrl;
+}

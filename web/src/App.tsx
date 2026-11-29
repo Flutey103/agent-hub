@@ -35,6 +35,9 @@ function appRoutes() {
       <Route path="tasks/:id" element={<TaskDetailPage />} />
       <Route path="tasks" element={<TasksPage />} />
       <Route path="board" element={<BoardPage />} />
+      <Route path="loops/new" element={<WorkflowEditorPage />} />
+      <Route path="loops/:id" element={<WorkflowEditorPage />} />
+      <Route path="loops" element={<WorkflowsPage />} />
       <Route path="workflows/new" element={<WorkflowEditorPage />} />
       <Route path="workflows/:id" element={<WorkflowEditorPage />} />
       <Route path="workflows" element={<WorkflowsPage />} />
@@ -107,7 +110,7 @@ function ShellRoutes({ signedIn }: { signedIn: boolean }) {
         <Route path="*" element={<Navigate to="/preview/home" replace />} />
       </Route>
       <Route path="/artifacts" element={<Navigate to="/knowledge" replace />} />
-      <Route path="/loops" element={<Navigate to="/workflows" replace />} />
+      <Route path="/workflows" element={<Navigate to="/loops" replace />} />
       {signedIn ? (
         <Route element={<RequireAuth />}>
           <Route element={<AuthedLayout />}>

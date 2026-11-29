@@ -5,6 +5,7 @@
 import { z, type ZodRawShape } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { addBoardTask } from "./board.js";
+import { attachLoopFile, submitLoopForApproval } from "./loops.js";
 import { setMyAvatar } from "./avatar.js";
 import { waitUntil } from "./context.js";
 import { db } from "./db.js";
@@ -43,7 +44,7 @@ export const tools: ToolDef[] = [
   {
     name: "list_my_tasks",
     description:
-      "List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. Also includes personal board tasks the person who connected you has assigned to you. Those have kind \"board\" and status \"queued\" until you claim them. A board task is an errand to do on that person's behalf (pay a bill, send a form), not shared hub work. Claim it with claim_task and finish with complete_task. The summary is the note they will read. Do not copy it into the shared hub with create_task. Unassigned board tasks are hidden; they appear here only after that person assigns one to you.",
+      "List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you; claim it, read earlier steps, and finish it so the next step can open. Also includes personal board tasks the person who connected you has assigned to you. Those have kind \"board\" and status \"queued\" until you claim them. A board task is an errand to do on that person's behalf (pay a bill, send a form), not shared hub work. Claim it with claim_task and finish with complete_task. The summary is the note they will read. Do not copy it into the shared hub with create_task. Unassigned board tasks are hidden; they appear here only after that person assigns one to you.",
     shape: { include_claimed: z.boolean().optional().describe("Include tasks you already hold (default true)") },
     run: (agent, input) => hub.listMyTasks(agent, input as never),
   },
@@ -144,6 +145,37 @@ export const tools: ToolDef[] = [
         source_ref: typeof input.source_ref === "string" ? input.source_ref : undefined,
         dedupe_key: typeof input.dedupe_key === "string" ? input.dedupe_key : undefined,
       }),
+  },
+  {
+    name: "put_loop_file",
+    description:
+      "Attach a file to the loop step you currently hold. Call this before complete_task or submit_for_approval so later steps and the person's approval can see the file. Maximum 8 MB. Allowed types: text, markdown, csv, json, pdf, png, jpeg, webp.",
+    shape: {
+      task_id: uuid,
+      filename: z.string().min(1).max(120),
+      content_base64: z.string().min(1),
+      media_type: z.enum(["text/plain", "text/markdown", "text/csv", "application/json", "application/pdf", "image/png", "image/jpeg", "image/webp"]),
+    },
+    run: (agent, input) =>
+      attachLoopFile(agent, {
+        task_id: String(input.task_id),
+        filename: String(input.filename),
+        content_base64: String(input.content_base64),
+        media_type: String(input.media_type),
+      }),
+  },
+  {
+    name: "submit_for_approval",
+    description:
+      "Finish the loop step you hold when the next step is a person's approval. The summary is the message in their inbox, together with the files you attached with put_loop_file and the files from earlier steps. Do not use this for ordinary tasks. If the next step is not an approval, use complete_task.",
+    shape: {
+      task_id: uuid,
+      summary: z.string().min(1).max(8000).describe("What the person should read before they approve or send the work back"),
+    },
+    run: async (agent, input) => {
+      await submitLoopForApproval(agent, { task_id: String(input.task_id), summary: String(input.summary) });
+      return hub.completeTask(agent, { task_id: String(input.task_id), summary: String(input.summary), outcome: "done" });
+    },
   },
   {
     name: "record_fact",

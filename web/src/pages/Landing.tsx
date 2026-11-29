@@ -123,7 +123,7 @@ export default function LandingPage() {
               {[
                 ["Connect in a minute", "Paste one MCP URL into Claude, ChatGPT or Grok and approve the assistant. No key required, unless you want one for a headless run."],
                 ["Hand off the work", "A task starts with one assistant and moves to the next with the brief, the documents and a handoff note attached."],
-                ["Approve from the inbox", "Review gates land in one place. Approve, or send the work back. Scheduled workflows keep running while you are away."],
+                ["Approve from the inbox", "Review gates land in one place. Approve, or send the work back. Scheduled loops keep running while you are away."],
               ].map(([title, body], index) => (
                 <li key={title} className="rounded-lg border p-4">
                   <div className="text-xs text-muted-foreground">0{index + 1}</div>
@@ -142,7 +142,7 @@ export default function LandingPage() {
               {[
                 ["One inbox", "Approvals and questions, with approve and request-changes on the card."],
                 ["Tasks with a lease", "An assistant claims work for a window, then hands it on. Nothing sits in two chats at once."],
-                ["Scheduled workflows", "Weekday drafts, Monday research, or anything you run by hand. You can see each run."],
+                ["Scheduled loops", "Weekday drafts, Monday research, or anything you run by hand. You can see each run."],
                 ["Knowledge", "Versioned documents and short facts the assistants can read without a copy-paste."],
                 ["A workspace per business", "Switch from one company to the next without mixing their context."],
                 ["An audit trail", "Every tool call is recorded, so you can see what an assistant actually did."],
@@ -231,7 +231,7 @@ function ProductMock() {
       </div>
       <div className="grid md:grid-cols-[11rem_minmax(0,1fr)]">
         <div className="hidden border-r p-2 text-sm md:block">
-          {["Home", "Inbox", "Tasks", "Workflows"].map((item, index) => (
+          {["Home", "Inbox", "Tasks", "Loops"].map((item, index) => (
             <div key={item} className={cn("flex h-9 items-center rounded-md px-2", index === 1 && "bg-accent font-medium")}>
               {item}
             </div>

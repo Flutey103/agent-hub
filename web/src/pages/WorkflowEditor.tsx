@@ -1,212 +1,302 @@
-import { useQueryClient } from "@tanstack/react-query"
-import { useEffect, useMemo, useState } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { useEffect, useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
-import { CRON_PRESETS, WORKFLOW_TEMPLATES } from "@/config/workflows"
+import { AgentAvatar } from "@/components/agent-avatar"
 import { Button } from "@/components/ui/button"
 import { Field, Input, Textarea } from "@/components/ui/input"
-import { Select } from "@/components/ui/menu"
 import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
-import { useAgents, useLoops } from "@/lib/queries"
-import { supabase } from "@/lib/supabase"
+import { serverPost, serverSend } from "@/lib/api"
+import { demoApprovals, demoLoopSteps, demoRuns } from "@/lib/demo-data"
+import { useAgents } from "@/lib/queries"
 import { usePreviewLock } from "@/lib/task-actions"
-import type { LoopStage } from "@/lib/types"
-import { usePageTitle } from "@/lib/utils"
+import { timeAgo } from "@/lib/types"
+import { cn, usePageTitle } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
 
-interface DraftStage {
+interface DraftStep {
+  kind: "agent" | "approval"
+  title: string
+  instructions: string
+  agent_id: string
+}
+
+interface DetailFile {
+  id: string
   name: string
-  brief: string
-  acceptance: string
-  route: string
-  review: string
+  loop_run_id: string
+  step_position: number | null
+  url?: string
 }
 
-const emptyStage = (): DraftStage => ({ name: "", brief: "", acceptance: "", route: "any", review: "none" })
-
-function slugify(value: string) {
-  const slug = value.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48)
-  return slug || "workflow"
+interface DetailTask {
+  id: string
+  title: string
+  status: string
+  stage_index: number | null
+  result_summary: string | null
+  loop_run_id: string
+  assignee_agent_id: string | null
 }
 
-function fromStage(stage: LoopStage, agents: { id: string; slug: string }[]): DraftStage {
-  let route = "any"
-  if (stage.human) route = "human"
-  else if (stage.agent) route = `agent:${stage.agent}`
-  else if (stage.capability) route = `cap:${stage.capability}`
-  return {
-    name: stage.name,
-    brief: stage.brief,
-    acceptance: stage.acceptance ?? "",
-    route: agents.some((agent) => `agent:${agent.slug}` === route) || route === "human" || route.startsWith("cap:") || route === "any" ? route : "any",
-    review: stage.review_by || "none",
-  }
+interface DetailApproval {
+  id: string
+  loop_run_id: string
+  step_position: number
+  summary: string
+  status: string
+  response: string | null
+  agent_id: string | null
 }
 
-function toStage(draft: DraftStage): LoopStage {
-  const stage: LoopStage = { name: draft.name.trim(), brief: draft.brief.trim() }
-  if (draft.acceptance.trim()) stage.acceptance = draft.acceptance.trim()
-  if (draft.route === "human") stage.human = true
-  else if (draft.route.startsWith("cap:")) stage.capability = draft.route.slice(4)
-  else if (draft.route.startsWith("agent:")) stage.agent = draft.route.slice(6)
-  if (draft.review !== "none") stage.review_by = draft.review
-  return stage
-}
+const emptyAgent = (): DraftStep => ({ kind: "agent", title: "", instructions: "", agent_id: "" })
 
 export default function WorkflowEditorPage() {
   const { id } = useParams()
   const creating = !id
-  usePageTitle(`${creating ? "New workflow" : "Edit workflow"} — ${productName}`)
+  usePageTitle(`${creating ? "New loop" : "Loop"} — ${productName}`)
   const paths = usePaths()
   const navigate = useNavigate()
-  const { workspaceId } = useWorkspace()
+  const { workspaceId, demo } = useWorkspace()
   const locked = usePreviewLock()
-  const qc = useQueryClient()
-  const loops = useLoops()
   const agentsQuery = useAgents()
-  const existing = (loops.data ?? []).find((loop) => loop.id === id)
   const [name, setName] = useState("")
-  const [description, setDescription] = useState("")
-  const [cron, setCron] = useState("manual")
-  const [customCron, setCustomCron] = useState("")
-  const [active, setActive] = useState(true)
-  const [stages, setStages] = useState<DraftStage[]>([emptyStage(), emptyStage()])
-  const [loaded, setLoaded] = useState(creating)
+  const [steps, setSteps] = useState<DraftStep[]>([])
+  const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const detail = useQuery({
+    queryKey: ["loop-detail", workspaceId, id, demo],
+    enabled: Boolean(id) && !demo,
+    queryFn: () => serverSend<{ loop: { name: string }; steps: DraftStep[]; runs: { id: string; status: string; current_stage: number; started_at: string }[]; approvals: DetailApproval[]; files: DetailFile[]; tasks: DetailTask[] }>("GET", `/workspaces/${workspaceId}/loops/${id}`),
+  })
+
+  const sample = demo && id === "loop-weekly"
   useEffect(() => {
-    if (creating || !existing || loaded || agentsQuery.isLoading) return
-    setName(existing.name)
-    setDescription(existing.description ?? "")
-    const preset = CRON_PRESETS.find((item) => item.cron === existing.cron)
-    setCron(preset ? preset.id : "custom")
-    setCustomCron(preset ? "" : (existing.cron ?? ""))
-    setActive(existing.is_active)
-    setStages(existing.stages.map((stage) => fromStage(stage, agentsQuery.data ?? [])))
-    setLoaded(true)
-  }, [creating, existing, loaded, agentsQuery.data, agentsQuery.isLoading])
+    if (loaded || creating) return
+    if (sample) {
+      setSteps(demoLoopSteps.filter((step) => step.loop_id === id).map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions, agent_id: step.agent_id ?? "" })))
+      setLoaded(true)
+      return
+    }
+    if (detail.data) {
+      setName(detail.data.loop.name)
+      setSteps(detail.data.steps.map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions ?? "", agent_id: step.agent_id ?? "" })))
+      setLoaded(true)
+    }
+  }, [creating, detail.data, id, loaded, sample])
 
-  const capabilities = useMemo(() => Array.from(new Set((agentsQuery.data ?? []).flatMap((agent) => agent.capabilities))).sort(), [agentsQuery.data])
-  const routeOptions = [
-    { value: "any", label: "Any assistant" },
-    { value: "human", label: "Me" },
-    ...capabilities.map((capability) => ({ value: `cap:${capability}`, label: capability, group: "Capability" })),
-    ...(agentsQuery.data ?? []).map((agent) => ({ value: `agent:${agent.slug}`, label: agent.name, group: "Assistant" })),
-  ]
-  const reviewOptions = [{ value: "none", label: "No review" }, ...capabilities.map((capability) => ({ value: capability, label: capability }))]
+  if (creating) {
+    return (
+      <div className="mx-auto max-w-lg">
+        <Link to={paths.loops} className="mb-3 inline-flex min-h-11 items-center text-sm text-muted-foreground">
+          Loops
+        </Link>
+        <PageHeader title="New loop" description="Name it first. Steps come after the loop exists." />
+        <div className="space-y-3">
+          <Field label="Name">
+            <Input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} placeholder="Weekly briefing" />
+          </Field>
+          {error ? <ErrorText message={error} /> : null}
+          <Button
+            className="w-full"
+            disabled={busy}
+            onClick={() => {
+              if (locked("Creating a loop")) return
+              const trimmed = name.trim()
+              if (!trimmed) {
+                setError("Name the loop first.")
+                return
+              }
+              setBusy(true)
+              void serverPost<{ loop: { id: string } }>(`/workspaces/${workspaceId}/loops`, { name: trimmed })
+                .then((created) => navigate(paths.loop(created.loop.id)))
+                .catch((createError: Error) => setError(createError.message))
+                .finally(() => setBusy(false))
+            }}
+          >
+            Create loop
+          </Button>
+        </div>
+      </div>
+    )
+  }
 
-  function applyTemplate(templateId: string) {
-    const template = WORKFLOW_TEMPLATES.find((item) => item.id === templateId)
-    if (!template) return
-    setName(template.name)
-    setDescription(template.description)
-    const preset = CRON_PRESETS.find((item) => item.cron === template.cron)
-    setCron(preset?.id ?? "manual")
-    setStages(template.stages.map((stage) => fromStage(stage, agentsQuery.data ?? [])))
+  const agents = (agentsQuery.data ?? []).filter((agent) => agent.is_active)
+  const runs = sample ? demoRuns.filter((run) => run.loop_id === id) : (detail.data?.runs ?? [])
+  const approvals = sample ? demoApprovals.filter((item) => item.loop_id === id) : (detail.data?.approvals ?? [])
+  const tasks = sample
+    ? [{ id: "sample-task", title: "Research the week (sample)", status: "done", stage_index: 0, result_summary: "Sample output. Three notes from last week, ready for approval.", loop_run_id: "run-live", assignee_agent_id: "agent-claude" }]
+    : (detail.data?.tasks ?? [])
+  const files = sample ? [{ id: "file-sample", name: "briefing-sample.md", loop_run_id: "run-live", step_position: 0 }] : (detail.data?.files ?? [])
+
+  function move(index: number, direction: -1 | 1) {
+    setSteps((current) => {
+      const next = [...current]
+      const target = index + direction
+      if (target < 0 || target >= next.length) return current
+      const [item] = next.splice(index, 1)
+      next.splice(target, 0, item)
+      return next
+    })
   }
 
   async function save() {
-    if (locked("Saving a workflow")) return
-    const cleaned = stages.map(toStage).filter((stage) => stage.name && stage.brief)
-    if (!name.trim() || cleaned.length === 0) {
-      setError("Add a name and at least one stage with a name and a brief.")
-      return
-    }
-    const cronValue = cron === "custom" ? customCron.trim() : (CRON_PRESETS.find((item) => item.id === cron)?.cron ?? null)
-    if (cron === "custom" && (cronValue ?? "").split(/\s+/).length !== 5) {
-      setError("A custom schedule needs five cron fields, for example 0 9 * * 1-5.")
-      return
+    if (locked("Saving steps")) return
+    for (const step of steps) {
+      if (!step.title.trim()) {
+        setError("Every step needs a title.")
+        return
+      }
+      if (step.kind === "agent" && !step.agent_id) {
+        setError("Choose an assistant for each step that is not an approval.")
+        return
+      }
     }
     setBusy(true)
     setError(null)
-    const payload = { name: name.trim(), description: description.trim() || null, cron: cronValue || null, is_active: active, stages: cleaned }
-    const result = creating
-      ? await supabase.from("loops").insert({ ...payload, workspace_id: workspaceId, slug: slugify(name) }).select("id").single()
-      : await supabase.from("loops").update(payload).eq("id", id).eq("workspace_id", workspaceId).select("id").single()
-    setBusy(false)
-    if (result.error) {
-      setError(result.error.message)
-      return
+    try {
+      await serverPost(`/workspaces/${workspaceId}/loops/${id}/steps`, {
+        steps: steps.map((step) => ({ kind: step.kind, title: step.title.trim(), instructions: step.instructions.trim(), agent_id: step.kind === "agent" ? step.agent_id : null })),
+      })
+      toast("Steps saved")
+    } catch (saveError) {
+      setError((saveError as Error).message)
+    } finally {
+      setBusy(false)
     }
-    await qc.invalidateQueries({ queryKey: ["loops"] })
-    toast("Workflow saved")
-    navigate(paths.workflows)
   }
 
-  if (!creating && loops.isLoading) return <LoadingBlock />
-  if (!creating && !loops.isLoading && !existing) return <ErrorText message="Workflow not found" />
+  if (!demo && detail.isLoading) return <LoadingBlock />
+  if (!demo && detail.error) return <ErrorText message={detail.error.message} />
 
   return (
-    <div className="mx-auto max-w-2xl">
-      <Link to={paths.workflows} className="mb-3 inline-flex min-h-11 items-center text-sm text-muted-foreground">
-        Workflows
+    <div>
+      <Link to={paths.loops} className="mb-3 inline-flex min-h-11 items-center text-sm text-muted-foreground">
+        Loops
       </Link>
-      <PageHeader title={creating ? "New workflow" : "Edit workflow"} description="Stages run in order. A human stage waits in your inbox." />
-      {creating ? (
-        <div className="mb-4 grid gap-2 sm:grid-cols-2">
-          {WORKFLOW_TEMPLATES.map((template) => (
-            <Button key={template.id} variant="outline" onClick={() => applyTemplate(template.id)}>
-              Use “{template.name}”
-            </Button>
-          ))}
-        </div>
-      ) : null}
+      <PageHeader title={sample ? "Weekly briefing (sample)" : name || "Loop"} description={sample ? "Sample loop for a walkthrough. Nothing you change here is saved." : "Steps run in order. An approval stops in your inbox."} />
+      {error ? <ErrorText message={error} /> : null}
       <div className="space-y-3">
-        <Field label="Name">
-          <Input value={name} onChange={(event) => setName(event.target.value)} required maxLength={80} />
-        </Field>
-        <Field label="Description">
-          <Textarea value={description} onChange={(event) => setDescription(event.target.value)} />
-        </Field>
-        <Field label="Schedule" hint="The schedule arms after the first run.">
-          <Select value={cron} onValueChange={setCron} options={[...CRON_PRESETS.map((item) => ({ value: item.id, label: item.label })), { value: "custom", label: "Custom cron" }]} />
-        </Field>
-        {cron === "custom" ? (
-          <Field label="Cron">
-            <Input value={customCron} onChange={(event) => setCustomCron(event.target.value)} placeholder="0 9 * * 1-5" />
-          </Field>
-        ) : null}
-        <Button variant={active ? "secondary" : "outline"} onClick={() => setActive((value) => !value)}>
-          {active ? "Active" : "Paused"}
-        </Button>
-        <div className="space-y-3">
-          {stages.map((stage, index) => (
-            <div key={index} className="space-y-2 rounded-lg border p-3">
-              <div className="text-sm font-medium">Stage {index + 1}</div>
-              <Field label="Name">
-                <Input value={stage.name} onChange={(event) => update(index, { name: event.target.value })} />
-              </Field>
-              <Field label="Brief">
-                <Textarea value={stage.brief} onChange={(event) => update(index, { brief: event.target.value })} />
-              </Field>
-              <Field label="Who does it">
-                <Select value={stage.route} onValueChange={(route) => update(index, { route })} options={routeOptions} />
-              </Field>
-              <Field label="Review by">
-                <Select value={stage.review} onValueChange={(review) => update(index, { review })} options={reviewOptions} />
-              </Field>
-              {stages.length > 1 ? (
-                <Button variant="ghost" onClick={() => setStages((current) => current.filter((_, item) => item !== index))}>
-                  Remove stage
+        {steps.map((step, index) => {
+          const owner = agents.find((agent) => agent.id === step.agent_id)
+          return (
+            <section key={`${step.kind}-${index}`} className="rounded-lg border p-3">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <h2 className="text-sm font-medium">
+                  {index + 1}. {step.kind === "approval" ? "Approval" : "Assistant step"}
+                </h2>
+                <div className="flex">
+                  <Button variant="ghost" className="px-3" disabled={index === 0} onClick={() => move(index, -1)} aria-label={`Move step ${index + 1} up`}>
+                    Up
+                  </Button>
+                  <Button variant="ghost" className="px-3" disabled={index === steps.length - 1} onClick={() => move(index, 1)} aria-label={`Move step ${index + 1} down`}>
+                    Down
+                  </Button>
+                </div>
+              </div>
+              <div className="space-y-2">
+                <Field label="Title">
+                  <Input value={step.title} onChange={(event) => update(index, { title: event.target.value })} maxLength={200} />
+                </Field>
+                <Field label="Instructions">
+                  <Textarea value={step.instructions} onChange={(event) => update(index, { instructions: event.target.value })} maxLength={8000} />
+                </Field>
+                {step.kind === "agent" ? (
+                  <div>
+                    <div className="mb-1.5 text-sm font-medium">Assistant</div>
+                    <div className="flex flex-wrap gap-2">
+                      {agents.map((agent) => (
+                        <button
+                          key={agent.id}
+                          type="button"
+                          onClick={() => update(index, { agent_id: agent.id })}
+                          className={cn("inline-flex min-h-11 items-center gap-2 rounded-md border px-3 text-sm", step.agent_id === agent.id && "border-foreground")}
+                        >
+                          <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="sm" />
+                          {agent.name}
+                        </button>
+                      ))}
+                      {agents.length === 0 ? <p className="text-sm text-muted-foreground">Connect an assistant before assigning a step.</p> : null}
+                    </div>
+                    {owner ? <p className="mt-2 text-xs text-muted-foreground">Responsible: {owner.name}</p> : null}
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground">When this opens, the previous assistant's summary and files land in your inbox.</p>
+                )}
+                <Button variant="ghost" onClick={() => setSteps((current) => current.filter((_, item) => item !== index))}>
+                  Delete step
                 </Button>
-              ) : null}
-            </div>
-          ))}
-        </div>
-        <Button variant="outline" className="w-full" onClick={() => setStages((current) => [...current, emptyStage()])}>
-          Add stage
+              </div>
+            </section>
+          )
+        })}
+      </div>
+      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+        <Button variant="outline" onClick={() => setSteps((current) => [...current, emptyAgent()])}>
+          Add step
         </Button>
-        {error ? <p className="text-sm text-destructive">{error}</p> : null}
-        <Button className="w-full sm:w-auto" disabled={busy} onClick={() => void save()}>
-          {busy ? "Saving…" : "Save workflow"}
+        <Button variant="outline" onClick={() => setSteps((current) => [...current, { kind: "approval", title: "Approval", instructions: "", agent_id: "" }])}>
+          Add approval
         </Button>
       </div>
+      <Button className="mt-3 w-full sm:w-auto" disabled={busy} onClick={() => void save()}>
+        {busy ? "Saving…" : "Save steps"}
+      </Button>
+      <section className="mt-8">
+        <h2 className="text-sm font-medium">Run history</h2>
+        <p className="mt-1 text-xs text-muted-foreground">{sample ? "Sample timeline." : "Each run keeps the step, the summary, the files, and the approval."}</p>
+        {runs.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">No runs yet.</p> : null}
+        <div className="mt-3 space-y-4">
+          {runs.map((run) => (
+            <article key={run.id} className="rounded-lg border p-3">
+              <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
+                <span className="font-medium capitalize">{run.status}</span>
+                <span className="text-muted-foreground">Step {run.current_stage + 1}</span>
+                <span className="text-muted-foreground">{timeAgo(run.started_at)}</span>
+              </div>
+              <ol className="mt-3 space-y-3">
+                {steps.map((step, index) => {
+                  const task = tasks.find((item) => item.loop_run_id === run.id && item.stage_index === index)
+                  const approval = approvals.find((item) => item.loop_run_id === run.id && item.step_position === index)
+                  const stepFiles = files.filter((file) => file.loop_run_id === run.id && file.step_position === index)
+                  const owner = agents.find((agent) => agent.id === (task?.assignee_agent_id || step.agent_id))
+                  return (
+                    <li key={`${run.id}-${index}`} className="border-l-2 pl-3">
+                      <div className="text-sm font-medium">{step.title || `Step ${index + 1}`}</div>
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                        {step.kind === "approval" ? <span>Approval · {approval?.status ?? "waiting"}</span> : <span>{task?.status ?? "not opened"}</span>}
+                        {owner ? (
+                          <span className="inline-flex items-center gap-1">
+                            <AgentAvatar name={owner.name} avatarUrl={owner.avatar_url} seed={owner.id} size="sm" />
+                            {owner.name}
+                          </span>
+                        ) : null}
+                      </div>
+                      {task?.result_summary ? <p className="mt-1 text-sm whitespace-pre-wrap">{task.result_summary}</p> : null}
+                      {approval ? <p className="mt-1 text-sm whitespace-pre-wrap">{approval.summary}</p> : null}
+                      {approval?.response ? <p className="mt-1 text-sm text-muted-foreground">Response: {approval.response}</p> : null}
+                      {stepFiles.length ? (
+                        <ul className="mt-1 text-sm">
+                          {stepFiles.map((file) => (
+                            <li key={file.id}>{file.url ? <a className="underline" href={file.url}>{file.name}</a> : file.name}</li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </li>
+                  )
+                })}
+              </ol>
+            </article>
+          ))}
+        </div>
+      </section>
     </div>
   )
 
-  function update(index: number, patch: Partial<DraftStage>) {
-    setStages((current) => current.map((stage, item) => (item === index ? { ...stage, ...patch } : stage)))
+  function update(index: number, patch: Partial<DraftStep>) {
+    setSteps((current) => current.map((step, item) => (item === index ? { ...step, ...patch } : step)))
   }
 }

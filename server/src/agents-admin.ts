@@ -197,6 +197,9 @@ const REPOINT: { table: string; column: string }[] = [
   { table: "facts", column: "recorded_by" },
   { table: "activity", column: "agent_id" },
   { table: "tool_calls", column: "agent_id" },
+  { table: "loop_steps", column: "agent_id" },
+  { table: "loop_files", column: "created_by_agent" },
+  { table: "loop_approvals", column: "agent_id" },
 ];
 
 export interface MergeDuplicatesResult {

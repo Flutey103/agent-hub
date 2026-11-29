@@ -6,7 +6,7 @@
 import { claimBoardTask, completeBoardTaskForAgent, listAssignedBoardTasks, releaseBoardTask } from "./board.js";
 import { db, HubError, must } from "./db.js";
 import { env } from "./env.js";
-import { advanceLoop } from "./loops.js";
+import { advanceLoop, loopClaimExtras } from "./loops.js";
 import type { Agent, Artifact, Task } from "./types.js";
 
 function workspaceOf(agent: Agent): string {
@@ -72,7 +72,8 @@ export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolea
     due_at: t.due_at,
     lease_expires_at: t.lease_expires_at,
     brief_preview: t.brief.slice(0, 240),
-    kind: "queue" as const,
+    kind: t.loop_run_id ? ("loop_step" as const) : ("queue" as const),
+    step_index: t.stage_index,
   }));
   const board = await listAssignedBoardTasks(agent);
   const boardItems = opts.include_claimed === false ? board.filter((task) => task.status === "queued") : board;
@@ -104,7 +105,7 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
           .maybeSingle()
       ).data as Partial<Task> | null)
     : null;
-  return {
+  const built = {
     task: {
       id: task.id,
       title: task.title,
@@ -115,11 +116,21 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
       lease_expires_at: task.lease_expires_at,
       review_by_capability: task.review_by_capability,
       parent_task: parent,
-      kind: "queue" as const,
+      kind: task.loop_run_id ? ("loop_step" as const) : ("queue" as const),
     },
     inputs: inputs.map((a) => ({ id: a.id, key: a.key, version: a.version, title: a.title, kind: a.kind, content: a.content, metadata: a.metadata })),
     instructions:
       "Do the work described in brief. Save any output with put_artifact (pass task_id so it is attached). Record durable findings with record_fact. Finish with complete_task including a handoff note. Call release_task if you cannot do it.",
+  };
+  if (!task.loop_run_id) return built;
+  const loop = await loopClaimExtras(task);
+  if (!loop) return built;
+  return {
+    task: { ...built.task, kind: "loop_step" as const, step_index: loop.step_index, next_is_approval: loop.next_is_approval, earlier: loop.earlier, files: loop.files },
+    inputs: built.inputs,
+    instructions: loop.next_is_approval
+      ? "This is a loop step. Read earlier steps and files. Save files you create with put_loop_file. The next step is a person's approval: call submit_for_approval with a summary they can read."
+      : "This is a loop step. Read earlier steps and files. Save files you create with put_loop_file. Finish with complete_task. The summary is given to the next step.",
   };
 }
 
@@ -278,7 +289,7 @@ export async function completeTask(
       } else {
         await db.from("tasks").update({ status: "done", completed_at: now }).eq("id", parent.id).eq("workspace_id", workspaceId);
         await logActivity(workspaceId, agent.id, parent.id, "approved", { by: agent.slug });
-        await advanceLoop({ ...parent, status: "done" });
+        await advanceLoop({ ...parent, status: "done", result_summary: input.summary });
       }
     }
     await logActivity(workspaceId, agent.id, task.id, "completed", { verdict: input.verdict ?? null });
@@ -291,7 +302,7 @@ export async function completeTask(
     .eq("id", task.id)
     .eq("workspace_id", workspaceId);
   await logActivity(workspaceId, agent.id, task.id, "completed", { outputs: task.output_artifact_ids.length });
-  await advanceLoop({ ...task, status: "done" });
+  await advanceLoop({ ...task, status: "done", result_summary: input.summary });
   return { ok: true, task_id: task.id, status: "done" };
 }
 

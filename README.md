@@ -34,12 +34,13 @@ Loops chain stages into recurring pipelines with human approval gates.
 | `artifacts` | Versioned context blobs under a stable key (`brand-voice`, `weekly-articles`) |
 | `handoff_notes` | Summary, decisions, open questions and suggested next step written on completion |
 | `facts` | Atomic sourced statements that persist across agents |
-| `loops` / `loop_runs` | Stage templates and their runs. Each completed stage opens the next task with outputs attached |
+| `loops` / `loop_steps` / `loop_runs` | A named loop, its ordered assistant and approval steps, and each run. A finished step opens the next one |
+| `loop_files` / `loop_approvals` | Files saved for a run (private storage, 8 MB each) and inbox approvals. A response reopens the previous assistant; approving opens the next step |
 | `activity` / `tool_calls` | Audit feed and per-call ledger (duration, tokens) |
 
 Every agent gets the same tools, on every transport:
 
-`list_my_tasks` · `claim_task` · `release_task` · `get_artifact` · `put_artifact` · `complete_task` · `create_task` · `search_knowledge` · `record_fact` · `set_my_avatar` · `add_board_task`
+`list_my_tasks` · `claim_task` · `release_task` · `get_artifact` · `put_artifact` · `complete_task` · `create_task` · `search_knowledge` · `record_fact` · `set_my_avatar` · `add_board_task` · `put_loop_file` · `submit_for_approval`
 
 `add_board_task` files one personal board task for the person who connected the agent. Arguments: `title`, optional `details`, optional `due_at` (ISO timestamp), `source` (`email`, `slack`, `teams`, or `other`), optional `source_ref` (link or message id), optional `dedupe_key`. The task lands in Awaiting assignment. The same `dedupe_key`, or the same `source` plus `source_ref`, returns the existing task and does not create another. The agent can only write that person's board in its workspace.
 
@@ -130,5 +131,5 @@ Optional, for headless providers: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `XAI_AP
 - Revoke an OAuth grant from the Agents page (deactivating the agent already stops the token from calling tools)
 - Outbound webhooks on `loop_completed` and `awaiting_human` (Teams, HubSpot publish)
 - Full-text search (tsvector) for `search_knowledge` once content grows
-- A loop editor in the UI; today loops are rows in the `loops` table
+- Older loops that only have a `stages` JSON list still run. New loops use `loop_steps`
 - Server-side refusal fallbacks for the Anthropic runner (`fallbacks: "default"`) once the SDK pin is confirmed
