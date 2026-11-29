@@ -38,6 +38,7 @@ export interface BoardTask {
   dedupe_key?: string | null
   status: BoardTaskStatus
   assignee_agent_id: string | null
+  assignee_user_id?: string | null
   claimed_by: string | null
   lease_expires_at?: string | null
   claim_count?: number

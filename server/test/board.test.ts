@@ -94,7 +94,7 @@ test("scanning agents file one person's board and assigned agents finish it", as
 
   const tool = toolByName.get("add_board_task");
   assert.ok(tool);
-  assert.match(tool.description, /unassigned/);
+  assert.match(tool.description, /Awaiting assignment/);
   assert.match(toolByName.get("list_my_tasks")?.description ?? "", /kind "board"/);
 
   const added = (await runTool(mine, "add_board_task", {
@@ -252,6 +252,69 @@ test("scanning agents file one person's board and assigned agents finish it", as
   assert.equal(removed.status, 200);
   assert.equal(memory.rows("board_tasks").some((row) => row.id === third.id), false);
   assert.equal(memory.rows("board_task_events").some((row) => row.board_task_id === third.id), true);
+
+  const taken = await app.request(`http://localhost/api/workspaces/${WS_A}/board`, {
+    method: "POST",
+    headers: { authorization: "Bearer session", "content-type": "application/json" },
+    body: JSON.stringify({ title: "Take this myself" }),
+  });
+  assert.equal(taken.status, 200);
+  const takenBody = (await taken.json()) as { task: { id: string } };
+  const assignedEvents = memory.rows("board_task_events").filter((row) => row.event === "assigned").length;
+  const both = await app.request(`http://localhost/api/workspaces/${WS_A}/board/${takenBody.task.id}/assign`, {
+    method: "POST",
+    headers: { authorization: "Bearer session", "content-type": "application/json" },
+    body: JSON.stringify({ self: true, agent_id: AGENT_A }),
+  });
+  assert.equal(both.status, 400);
+  const toMe = await app.request(`http://localhost/api/workspaces/${WS_A}/board/${takenBody.task.id}/assign`, {
+    method: "POST",
+    headers: { authorization: "Bearer session", "content-type": "application/json" },
+    body: JSON.stringify({ self: true }),
+  });
+  assert.equal(toMe.status, 200);
+  const mineTask = (await toMe.json()) as { task: { status: string; assignee_user_id: string | null; assignee_agent_id: string | null } };
+  assert.equal(mineTask.task.status, "assigned");
+  assert.equal(mineTask.task.assignee_user_id, USER_A);
+  assert.equal(mineTask.task.assignee_agent_id, null);
+  assert.equal(memory.rows("board_task_events").filter((row) => row.event === "assigned").length, assignedEvents);
+  assert.equal((await hub.listMyTasks(mine)).some((task) => task.id === takenBody.task.id), false);
+  const doneByMe = await app.request(`http://localhost/api/workspaces/${WS_A}/board/${takenBody.task.id}/complete`, {
+    method: "POST",
+    headers: { authorization: "Bearer session", "content-type": "application/json" },
+    body: JSON.stringify({ result_note: "I did it" }),
+  });
+  assert.equal(doneByMe.status, 200);
+  assert.equal(memory.rows("board_tasks").find((row) => row.id === takenBody.task.id)?.completed_by, "human");
+  assert.equal(memory.rows("board_task_events").filter((row) => row.event === "human_completed" && row.board_task_id === takenBody.task.id).length, 1);
+  const handedOn = await app.request(`http://localhost/api/workspaces/${WS_A}/board`, {
+    method: "POST",
+    headers: { authorization: "Bearer session", "content-type": "application/json" },
+    body: JSON.stringify({ title: "Then hand it over" }),
+  });
+  const handedBody = (await handedOn.json()) as { task: { id: string } };
+  await app.request(`http://localhost/api/workspaces/${WS_A}/board/${handedBody.task.id}/assign`, {
+    method: "POST",
+    headers: { authorization: "Bearer session", "content-type": "application/json" },
+    body: JSON.stringify({ self: true }),
+  });
+  const toAgent = await app.request(`http://localhost/api/workspaces/${WS_A}/board/${handedBody.task.id}/assign`, {
+    method: "POST",
+    headers: { authorization: "Bearer session", "content-type": "application/json" },
+    body: JSON.stringify({ agent_id: AGENT_A }),
+  });
+  assert.equal(toAgent.status, 200);
+  const agentTask = memory.rows("board_tasks").find((row) => row.id === handedBody.task.id);
+  assert.equal(agentTask?.assignee_agent_id, AGENT_A);
+  assert.equal(agentTask?.assignee_user_id, null);
+  assert.equal(agentTask?.status, "assigned");
+  const cleared = await app.request(`http://localhost/api/workspaces/${WS_A}/board/${handedBody.task.id}/unassign`, {
+    method: "POST",
+    headers: { authorization: "Bearer session" },
+  });
+  assert.equal(cleared.status, 200);
+  assert.equal(memory.rows("board_tasks").find((row) => row.id === handedBody.task.id)?.status, "inbox");
+  assert.equal(memory.rows("board_tasks").find((row) => row.id === handedBody.task.id)?.assignee_user_id, null);
 
   memory.rows("board_tasks").push({
     id: "99999999-9999-4999-8999-999999999999",

@@ -86,7 +86,7 @@ export const tools: ToolDef[] = [
   {
     name: "complete_task",
     description:
-      "Finish a task you hold. For hub work, write a handoff note. For a personal board task (kind board), the summary is the result the person reads. Use outcome failed if it cannot be done: hub tasks go to the human inbox, and board tasks return to that person's inbox unassigned. For review tasks, set verdict.",
+      "Finish a task you hold. For hub work, write a handoff note. For a personal board task (kind board), the summary is the result the person reads. Use outcome failed if it cannot be done: hub tasks go to the human inbox, and board tasks return to Awaiting assignment. For review tasks, set verdict.",
     shape: {
       task_id: uuid,
       summary: z.string().min(1).describe("What you did and what the next agent needs to know"),
@@ -126,7 +126,7 @@ export const tools: ToolDef[] = [
   {
     name: "add_board_task",
     description:
-      "Add one personal board task for the person who connected you, from a scheduled scan of their email, Slack, or Teams. It lands in their inbox, unassigned, until they assign it to an assistant. Pass source and, when you have one, source_ref (a link or message id). Pass dedupe_key, or source_ref, so a later scan of the same item returns the existing task and does not create a duplicate or change it. You can only write the board of the person who connected you, in this workspace. You cannot file tasks for anyone else.",
+      "Add one personal board task for the person who connected you, from a scheduled scan of their email, Slack, or Teams. It lands in Awaiting assignment until they assign it to themself or an assistant. Pass source and, when you have one, source_ref (a link or message id). Pass dedupe_key, or source_ref, so a later scan of the same item returns the existing task and does not create a duplicate or change it. You can only write the board of the person who connected you, in this workspace. You cannot file tasks for anyone else.",
     shape: {
       title: z.string().min(1).max(200).describe("Short name, such as Pay the gas bill"),
       details: z.string().max(8000).optional().describe("What the person needs to know or do"),
