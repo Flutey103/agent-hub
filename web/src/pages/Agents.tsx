@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useMemo, useState, type FormEvent } from "react"
 import { Link } from "react-router-dom"
 import { AgentAvatar } from "@/components/agent-avatar"
+import { AgentCapabilities } from "@/components/agent-capabilities"
 import { ConnectorCards } from "@/components/connector-cards"
 import { DeleteIconButton } from "@/components/delete-icon-button"
 import { AvatarUpload } from "@/components/avatar-upload"
@@ -13,8 +14,9 @@ import { Button } from "@/components/ui/button"
 import { Field, Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/menu"
 import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
-import { serverSend } from "@/lib/api"
-import { useActivity, useAgents, useLoops, useServiceEvents, useToolCalls } from "@/lib/queries"
+import { serverPost, serverSend } from "@/lib/api"
+import type { SelfTaskId } from "../../../shared/capability-report"
+import { useActivity, useAgents, useCapabilitySnapshots, useLoops, useServiceEvents, useSystemTasks, useToolCalls } from "@/lib/queries"
 import { SERVER_URL, supabase } from "@/lib/supabase"
 import { usePreviewLock } from "@/lib/task-actions"
 import { cadenceHours, serviceSuggestion, serviceWindow } from "../../../shared/service-flag"
@@ -54,6 +56,8 @@ export default function AgentsPage() {
   const agents = useAgents()
   const service = useServiceEvents()
   const loopList = useLoops()
+  const catalogues = useCapabilitySnapshots()
+  const systemTasks = useSystemTasks()
   const calls = useToolCalls()
   const activity = useActivity(80)
   const endpoint = mcpEndpoint()
@@ -284,7 +288,12 @@ export default function AgentsPage() {
                         {capability}
                       </span>
                     ))}
-                    {agent.oauth_client_id ? <span className="rounded-full border px-2 py-0.5 text-xs">OAuth</span> : null}
+                        {(() => {
+                          const latest = (catalogues.data ?? []).find((item) => item.agent_id === agent.id)
+                          if (!latest) return null
+                          return <span className="rounded-full border px-2 py-0.5 text-xs">{latest.payload.connections.length} apps, {latest.payload.skills.length} skills</span>
+                        })()}
+                        {agent.oauth_client_id ? <span className="rounded-full border px-2 py-0.5 text-xs">OAuth</span> : null}
                     {agent.has_api_key ? <span className="rounded-full border px-2 py-0.5 text-xs">API key</span> : null}
                   </div>
                 </button>
@@ -308,6 +317,8 @@ export default function AgentsPage() {
           <AgentProfile
             key={liveProfile.id}
             agent={liveProfile}
+            snapshots={catalogues.data ?? []}
+            pending={systemTasks.data ?? []}
             calls={calls.data ?? []}
             activity={activity.data ?? []}
             onRevoke={() => setRevoke(liveProfile)}
@@ -339,6 +350,8 @@ export default function AgentsPage() {
 
 function AgentProfile({
   agent,
+  snapshots,
+  pending,
   calls,
   activity,
   onRevoke,
@@ -348,6 +361,8 @@ function AgentProfile({
   onDelete,
 }: {
   agent: Agent
+  snapshots: { id: string; agent_id: string; payload: import("../../../shared/capability-report").CapabilityReport; created_at: string }[]
+  pending: { id: string; assignee_agent_id: string; system_kind: SelfTaskId; status: string; title: string }[]
   calls: ToolCall[]
   activity: { id: number; agent_id: string | null; event: string; created_at: string }[]
   onRevoke: () => void
@@ -403,6 +418,23 @@ function AgentProfile({
         </div>
         {canDelete ? <DeleteIconButton label="Delete agent" onClick={onDelete} /> : null}
       </div>
+      <AgentCapabilities
+        agent={agent}
+        snapshots={snapshots}
+        pending={pending}
+        busy={busy ? "pending" : null}
+        onIssue={(template) => {
+          if (locked("Sending a self-task")) return
+          setBusy(true)
+          void serverPost(`/workspaces/${workspaceId}/agents/${agent.id}/self-tasks`, { template })
+            .then(() => {
+              toast("Waiting for the next check-in")
+              return qc.invalidateQueries({ queryKey: ["system-tasks"] })
+            })
+            .catch((issueError: Error) => toast.error(issueError.message))
+            .finally(() => setBusy(false))
+        }}
+      />
       <AvatarUpload agent={agent} />
       <form
         className="space-y-2"

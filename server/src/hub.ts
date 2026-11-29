@@ -7,6 +7,7 @@ import { claimBoardTask, completeBoardTaskForAgent, listAssignedBoardTasks, rele
 import { db, HubError, must } from "./db.js";
 import { env } from "./env.js";
 import { recordCheckIn } from "./check-ins.js";
+import { storeCapabilityReport } from "./capability-sync.js";
 import { noteLoopPickup } from "./loop-service.js";
 import { advanceLoop, assertLoopTaskClaimable, loopClaimExtras, startDueLoops } from "./loops.js";
 import type { Agent, Artifact, Task } from "./types.js";
@@ -86,7 +87,7 @@ export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolea
       due_at: t.due_at,
       lease_expires_at: t.lease_expires_at,
       brief_preview: t.brief.slice(0, 240),
-      kind: t.loop_run_id ? ("loop_step" as const) : ("queue" as const),
+      kind: t.system_kind ? t.system_kind : t.loop_run_id ? ("loop_step" as const) : ("queue" as const),
       step_index: t.stage_index,
       loop_run_id: t.loop_run_id,
     };
@@ -166,12 +167,21 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
       lease_expires_at: task.lease_expires_at,
       review_by_capability: task.review_by_capability,
       parent_task: parent,
-      kind: task.loop_run_id ? ("loop_step" as const) : ("queue" as const),
+      kind: task.system_kind ? task.system_kind : task.loop_run_id ? ("loop_step" as const) : ("queue" as const),
     },
     inputs: inputs.map((a) => ({ id: a.id, key: a.key, version: a.version, title: a.title, kind: a.kind, content: a.content, metadata: a.metadata })),
     instructions:
       "Do the work described in brief. Save any output with put_artifact (pass task_id so it is attached). Record durable findings with record_fact. Finish with complete_task including a handoff note. Call release_task if you cannot do it.",
   };
+  if (task.system_kind === "system_capability_sync") {
+    return {
+      ...built,
+      instructions: "Call report_capabilities with this task_id and the JSON catalogue described in the brief. That marks the task done. complete_task accepts the same JSON as the summary if report_capabilities is unavailable.",
+    };
+  }
+  if (task.system_kind === "system_health_check") {
+    return { ...built, instructions: "Reply with complete_task and a short summary of what you can reach." };
+  }
   if (!task.loop_run_id) return built;
   const loop = await loopClaimExtras(task);
   if (!loop) return built;
@@ -281,6 +291,15 @@ export async function completeTask(
   if (!existing.data) return completeBoardTaskForAgent(agent, input);
   const task = await getTaskOwned(agent, input.task_id);
   if (task.status !== "claimed") throw new HubError(`Task is ${task.status}, not claimed`, 409);
+  if (task.system_kind === "system_capability_sync") {
+    let raw: unknown = input.summary;
+    try {
+      raw = JSON.parse(input.summary);
+    } catch {
+      throw new HubError("This sync needs the JSON catalogue. Call report_capabilities, or pass that JSON as the complete_task summary.", 400);
+    }
+    return storeCapabilityReport(agent, task.id, raw);
+  }
 
   await db.from("handoff_notes").insert({
     workspace_id: workspaceId,

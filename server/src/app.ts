@@ -29,6 +29,8 @@ import {
   updateBoardTask,
 } from "./board.js";
 import { deleteWorkspaceTask } from "./tasks-admin.js";
+import { issueSelfTask, selfTaskTemplates } from "./capability-sync.js";
+import type { SelfTaskId } from "../../shared/capability-report.js";
 import { requireMembership } from "./tenant.js";
 import { getWorkspaceFile, listBoardTaskFiles } from "./workspace-files.js";
 import { jsonSchemaFor, runTool, toolByName, tools } from "./tools.js";
@@ -315,6 +317,31 @@ api.post("/workspaces/:workspaceId/loop-approvals/:approvalId/respond", async (c
         response: typeof body.response === "string" ? body.response : "",
       }),
     );
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/agents/:agentId/self-tasks", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    return c.json({ templates: selfTaskTemplates() });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/agents/:agentId/self-tasks", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  const template = body.template === "system_health_check" ? "system_health_check" : body.template === "system_capability_sync" ? "system_capability_sync" : null;
+  if (!template) return c.json({ error: "Choose a self-task" }, 400);
+  try {
+    return c.json(await issueSelfTask({ userId: user.id, workspaceId: c.req.param("workspaceId"), agentId: c.req.param("agentId"), template: template as SelfTaskId }));
   } catch (error) {
     return toolError(c, error);
   }

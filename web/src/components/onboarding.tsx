@@ -4,7 +4,7 @@ import { Link } from "react-router-dom"
 import { toast } from "sonner"
 import { WORKFLOW_TEMPLATES } from "@/config/workflows"
 import { Button } from "@/components/ui/button"
-import { useAgents, useTasks } from "@/lib/queries"
+import { useAgents, useCapabilitySnapshots, useTasks } from "@/lib/queries"
 import { usePreviewLock } from "@/lib/task-actions"
 import { supabase } from "@/lib/supabase"
 import { cn } from "@/lib/utils"
@@ -16,6 +16,7 @@ export function Onboarding() {
   const { workspace, workspaceId, demo } = useWorkspace()
   const paths = usePaths()
   const agents = useAgents()
+  const catalogues = useCapabilitySnapshots()
   const tasks = useTasks()
   const qc = useQueryClient()
   const locked = usePreviewLock()
@@ -37,6 +38,13 @@ export function Onboarding() {
       detail: "A loop only moves when that assistant calls in.",
       action: "Set up",
       to: agents.data?.[0] ? paths.checkIns(agents.data[0].id) : paths.agents,
+    },
+    {
+      done: (catalogues.data ?? []).length > 0,
+      title: "See what an assistant can do",
+      detail: "After the first check-in, ask it to sync its apps and skills.",
+      action: "Open agents",
+      to: paths.agents,
     },
     { done: second, title: "Connect a second assistant", detail: "A handoff needs two. Grok or ChatGPT uses the same URL.", action: "Add another", to: paths.agents },
     { done: hasTask, title: "Give them a shared task", detail: "Or load the draft-and-review loop. Aim for a handoff in the first 10 minutes.", action: "New task", to: paths.newTask },
