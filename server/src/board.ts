@@ -175,13 +175,14 @@ export async function assignBoardTask(input: { userId: string; workspaceId: stri
   if (!row) throw new HubError("Not found", 404);
   if (!row.is_active) throw new HubError("That assistant is inactive", 400);
   if (row.created_by !== input.userId) throw new HubError("You can only assign a personal task to an assistant you connected", 403);
-  if (task.assignee_agent_id === row.id && (task.status === "assigned" || task.status === "in_progress")) return task;
+  if (task.assignee_agent_id === row.id && !task.assignee_user_id && (task.status === "assigned" || task.status === "in_progress")) return task;
   const now = nowIso();
   const updated = await db
     .from("board_tasks")
     .update({
       status: "assigned",
       assignee_agent_id: row.id,
+      assignee_user_id: null,
       claimed_by: null,
       lease_expires_at: null,
       claim_count: 0,
@@ -200,6 +201,35 @@ export async function assignBoardTask(input: { userId: string; workspaceId: stri
   return updated.data as BoardTask;
 }
 
+/** The owner takes the task. It stays assigned to them and does not count as handed to an assistant. */
+export async function assignBoardTaskToSelf(input: { userId: string; workspaceId: string; taskId: string }): Promise<BoardTask> {
+  const task = await loadOwned(input.userId, input.workspaceId, input.taskId);
+  if (task.status === "done" || task.status === "dismissed") throw new HubError("Create a new task instead of reopening this one", 409);
+  if (task.assignee_user_id === input.userId && !task.assignee_agent_id && task.status === "assigned") return task;
+  const now = nowIso();
+  const updated = await db
+    .from("board_tasks")
+    .update({
+      status: "assigned",
+      assignee_agent_id: null,
+      assignee_user_id: input.userId,
+      claimed_by: null,
+      lease_expires_at: null,
+      claim_count: 0,
+      assigned_at: now,
+      completed_by: null,
+      completed_at: null,
+      updated_at: now,
+    })
+    .eq("id", task.id)
+    .eq("workspace_id", task.workspace_id)
+    .eq("owner_user_id", task.owner_user_id)
+    .select("*")
+    .single();
+  if (updated.error || !updated.data) throw new HubError(updated.error?.message ?? "Could not assign the task", 500);
+  return updated.data as BoardTask;
+}
+
 export async function unassignBoardTask(input: { userId: string; workspaceId: string; taskId: string }): Promise<BoardTask> {
   const task = await loadOwned(input.userId, input.workspaceId, input.taskId);
   if (task.status !== "assigned" && task.status !== "in_progress") throw new HubError("This task is not assigned", 409);
@@ -208,6 +238,7 @@ export async function unassignBoardTask(input: { userId: string; workspaceId: st
     .update({
       status: "inbox",
       assignee_agent_id: null,
+      assignee_user_id: null,
       claimed_by: null,
       lease_expires_at: null,
       claim_count: 0,
@@ -259,6 +290,7 @@ export async function dismissBoardTask(input: { userId: string; workspaceId: str
     .update({
       status: "dismissed",
       assignee_agent_id: null,
+      assignee_user_id: null,
       claimed_by: null,
       lease_expires_at: null,
       updated_at: nowIso(),
@@ -392,7 +424,7 @@ export function boardClaimPayload(row: BoardTask) {
     },
     inputs: [] as [],
     instructions:
-      "This is a personal board task, not shared hub work. Do the errand in the brief on that person's behalf. Finish with complete_task; the summary is the note they will read. Use outcome failed if you cannot do it and the task returns to their inbox. Call release_task to leave it assigned for your next run. Do not call create_task to copy it into the shared queue.",
+      "This is a personal board task, not shared hub work. Do the errand in the brief on that person's behalf. Finish with complete_task; the summary is the note they will read. Use outcome failed if you cannot do it and the task returns to Awaiting assignment. Call release_task to leave it assigned for your next run. Do not call create_task to copy it into the shared queue.",
   };
 }
 
@@ -439,6 +471,7 @@ export async function completeBoardTaskForAgent(
     ? {
         status: "inbox",
         assignee_agent_id: null,
+        assignee_user_id: null,
         claimed_by: null,
         lease_expires_at: null,
         claim_count: 0,
@@ -502,9 +535,10 @@ export async function expireBoardLeases(now = new Date()): Promise<number> {
       ? {
           status: "inbox",
           assignee_agent_id: null,
+          assignee_user_id: null,
           claimed_by: null,
           lease_expires_at: null,
-          result_note: "Returned to your inbox after the assistant did not finish.",
+          result_note: "Returned to Awaiting assignment after the assistant did not finish.",
           updated_at: stamp,
         }
       : { status: "assigned", claimed_by: null, lease_expires_at: null, updated_at: stamp };

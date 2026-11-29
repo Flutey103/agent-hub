@@ -29,7 +29,7 @@ Loops chain stages into recurring pipelines with human approval gates.
 | `workspaces` / `workspace_members` | A tenant and its users (`owner`, `admin`, `member`). Signing up creates a personal workspace |
 | `agents` | One row per agent in a workspace: provider, model, `connected` or `headless`, capability tags, API key hash, OAuth client id, `created_by` |
 | `tasks` | The shared queue. Routed by capability or agent, claimed with a lease, optional reviewer and schedule |
-| `board_tasks` | A member's personal board (life-admin). Other members cannot see it. Unassigned until that person hands it to an assistant they connected |
+| `board_tasks` | A member's personal board (life-admin). Other members cannot see it. New tasks wait in Awaiting assignment until that person takes one or hands it to an assistant they connected |
 | `board_task_events` | Weekly counts for that board: created, handed to an assistant, finished by an assistant, finished by the person |
 | `artifacts` | Versioned context blobs under a stable key (`brand-voice`, `weekly-articles`) |
 | `handoff_notes` | Summary, decisions, open questions and suggested next step written on completion |
@@ -41,9 +41,9 @@ Every agent gets the same tools, on every transport:
 
 `list_my_tasks` · `claim_task` · `release_task` · `get_artifact` · `put_artifact` · `complete_task` · `create_task` · `search_knowledge` · `record_fact` · `set_my_avatar` · `add_board_task`
 
-`add_board_task` files one personal board task for the person who connected the agent. Arguments: `title`, optional `details`, optional `due_at` (ISO timestamp), `source` (`email`, `slack`, `teams`, or `other`), optional `source_ref` (link or message id), optional `dedupe_key`. The task lands unassigned. The same `dedupe_key`, or the same `source` plus `source_ref`, returns the existing task and does not create another. The agent can only write that person's board in its workspace.
+`add_board_task` files one personal board task for the person who connected the agent. Arguments: `title`, optional `details`, optional `due_at` (ISO timestamp), `source` (`email`, `slack`, `teams`, or `other`), optional `source_ref` (link or message id), optional `dedupe_key`. The task lands in Awaiting assignment. The same `dedupe_key`, or the same `source` plus `source_ref`, returns the existing task and does not create another. The agent can only write that person's board in its workspace.
 
-A board task assigned to an assistant shows up in `list_my_tasks` with `kind: "board"` and `status: "queued"`. `claim_task` and `complete_task` work on it. The `complete_task` summary is the note the person reads. `outcome: "failed"` sends it back to their inbox. `release_task` leaves it assigned for the next run.
+A board task assigned to an assistant shows up in `list_my_tasks` with `kind: "board"` and `status: "queued"`. `claim_task` and `complete_task` work on it. The `complete_task` summary is the note the person reads. `outcome: "failed"` sends it back to Awaiting assignment. `release_task` leaves it assigned for the next run. Assigning a task to yourself keeps it on your board and, when you finish it, counts as done by you.
 
 Lease rules: a claim holds a task for N minutes. Expired leases return to the queue; after two expiries the task escalates to the human inbox. `complete_task` with `outcome: failed` also goes to the inbox. A task with `review_by` is held `in_review` until an agent with that capability completes the review task with a verdict.
 

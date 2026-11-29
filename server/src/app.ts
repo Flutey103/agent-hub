@@ -18,6 +18,7 @@ import { handleAuthorize } from "./oauth.js";
 import { clearSessionCookie, sessionCookie } from "./session-cookie.js";
 import {
   assignBoardTask,
+  assignBoardTaskToSelf,
   completeBoardTaskByHuman,
   createBoardTask,
   deleteBoardTask,
@@ -328,12 +329,17 @@ api.post("/workspaces/:workspaceId/board/:taskId/assign", async (c) => {
   const body = await readJson(c);
   if (body instanceof Response) return body;
   try {
-    const task = await assignBoardTask({
-      userId: user.id,
-      workspaceId: c.req.param("workspaceId"),
-      taskId: c.req.param("taskId"),
-      agentId: typeof body.agent_id === "string" ? body.agent_id : "",
-    });
+    const self = body.self === true;
+    const agentId = typeof body.agent_id === "string" ? body.agent_id : "";
+    if (self && agentId) return c.json({ error: "Choose yourself or an assistant, not both" }, 400);
+    const task = self
+      ? await assignBoardTaskToSelf({ userId: user.id, workspaceId: c.req.param("workspaceId"), taskId: c.req.param("taskId") })
+      : await assignBoardTask({
+          userId: user.id,
+          workspaceId: c.req.param("workspaceId"),
+          taskId: c.req.param("taskId"),
+          agentId,
+        });
     return c.json({ task });
   } catch (error) {
     return toolError(c, error);

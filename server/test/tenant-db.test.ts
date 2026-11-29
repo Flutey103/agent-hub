@@ -41,6 +41,7 @@ async function database(): Promise<PGlite> {
     "supabase/migrations/20261128170000_task_created_by.sql",
     "supabase/migrations/20261128180000_agent_connection_key_select.sql",
     "supabase/migrations/20261129120000_personal_task_board.sql",
+    "supabase/migrations/20261129140000_board_assign_to_self.sql",
   ]) {
     await db.exec(readFileSync(resolve(root, file), "utf8"));
   }
@@ -265,6 +266,42 @@ test("personal board rows stay with their owner", { timeout: 120_000 }, async ()
     `insert into board_tasks (workspace_id, owner_user_id, title, details, source) values ($1, $2, 'Pay the gas bill', 'Account 42', 'email')`,
     [workspaceA.id, USER_A],
   );
+  const selfTask = await db.query<{ id: string }>(
+    `insert into board_tasks (workspace_id, owner_user_id, title, status, assignee_user_id, assigned_at)
+     values ($1, $2, 'Mine', 'assigned', $2, now()) returning id`,
+    [workspaceA.id, USER_A],
+  );
+  assert.ok(selfTask.rows[0].id);
+  const helper = await db.query<{ id: string }>(
+    `insert into agents (workspace_id, slug, name, provider, created_by) values ($1, 'helper', 'Helper', 'other', $2) returning id`,
+    [workspaceA.id, USER_A],
+  );
+  const switched = await db.query<{ id: string }>(
+    `insert into board_tasks (workspace_id, owner_user_id, title, status, assignee_agent_id, assigned_at)
+     values ($1, $2, 'Switch', 'assigned', $3, now()) returning id`,
+    [workspaceA.id, USER_A, helper.rows[0].id],
+  );
+  await db.query(`update board_tasks set assignee_agent_id = null, assignee_user_id = $2 where id = $1`, [switched.rows[0].id, USER_A]);
+  const keptAssigned = await db.query<{ status: string; assignee_user_id: string }>("select status, assignee_user_id from board_tasks where id = $1", [
+    switched.rows[0].id,
+  ]);
+  assert.equal(keptAssigned.rows[0].status, "assigned");
+  assert.equal(keptAssigned.rows[0].assignee_user_id, USER_A);
+  await db.query("delete from board_tasks where id = $1", [switched.rows[0].id]);
+  await assert.rejects(() =>
+    db.query(
+      `insert into board_tasks (workspace_id, owner_user_id, title, status, assignee_user_id, assignee_agent_id, assigned_at)
+       values ($1, $2, 'Both', 'assigned', $2, $3, now())`,
+      [workspaceA.id, USER_A, helper.rows[0].id],
+    ),
+  );
+  await assert.rejects(() =>
+    db.query(
+      `insert into board_tasks (workspace_id, owner_user_id, title, status, assignee_user_id, assigned_at)
+       values ($1, $2, 'Not mine', 'assigned', $3, now())`,
+      [workspaceA.id, USER_A, USER_B],
+    ),
+  );
 
   await db.query(
     `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'admin')`,
@@ -285,7 +322,10 @@ test("personal board rows stay with their owner", { timeout: 120_000 }, async ()
     await tx.query(`select set_config('request.jwt.claim.sub', $1, true)`, [USER_A]);
     await tx.exec("set local role authenticated");
     const tasks = await tx.query<{ title: string }>("select title from board_tasks");
-    assert.deepEqual(tasks.rows.map((row) => row.title), ["Pay the gas bill"]);
+    assert.deepEqual(
+      tasks.rows.map((row) => row.title).sort(),
+      ["Mine", "Pay the gas bill"],
+    );
     const events = await tx.query<{ n: number }>("select count(*)::int as n from board_task_events");
     assert.equal(events.rows[0].n, 1);
     await assert.rejects(() =>
