@@ -1,4 +1,5 @@
 import { startOfLocalWeek } from "../../../shared/board-metrics"
+import type { CapabilityReport } from "../../../shared/capability-report"
 import type { ActivityRow, Agent, Artifact, BoardTask, Fact, HandoffNote, Loop, LoopRun, Member, Task, ToolCall } from "./types"
 
 const minute = 60_000
@@ -578,6 +579,50 @@ export const demoServiceNotices = [
     headline: "Missing loop runs",
     body: "Grok's check-ins should be often enough, but they are not arriving. Check that the scheduled task is actually running.",
   },
+]
+
+const claudeNow: CapabilityReport = {
+  schema_version: 1,
+  agent: { name: "Claude", platform: "Claude", model: "claude-opus" },
+  connections: [
+    { name: "Gmail", provider: "google", status: "connected", scopes: ["mail.read"], tools_count: 4 },
+    { name: "Slack", provider: "slack", status: "needs_auth", notes: "Sample. The workspace token expired." },
+    { name: "GitHub", provider: "github", status: "connected", tools_count: 8 },
+  ],
+  skills: [
+    { name: "Draft in the house voice", description: "Sample skill. Writes in the Northwind voice.", source: "user" },
+    { name: "Read a thread", description: "Sample skill. Summarises a mail or chat thread.", source: "built-in" },
+    { name: "File a pull request", description: "Sample skill. Opens a pull request from a brief.", source: "plugin" },
+  ],
+  tools: [
+    { name: "search", namespace: "gmail", description: "Sample tool." },
+    { name: "send", namespace: "gmail" },
+    { name: "list_issues", namespace: "github" },
+  ],
+  reported_at: ago(2 * 60 * minute),
+}
+
+const claudeEarlier: CapabilityReport = {
+  schema_version: 1,
+  agent: { name: "Claude", platform: "Claude" },
+  connections: [
+    { name: "Gmail", provider: "google", status: "connected" },
+    { name: "GitHub", provider: "github", status: "connected" },
+  ],
+  skills: [
+    { name: "Draft in the house voice", description: "Sample skill. Writes in the Northwind voice.", source: "user" },
+    { name: "Read a thread", description: "Sample skill. Summarises a mail or chat thread.", source: "built-in" },
+  ],
+  reported_at: ago(9 * 24 * 60 * minute),
+}
+
+export const demoCapabilitySnapshots = [
+  { id: "cap-claude-new", agent_id: "agent-claude", payload: claudeNow, created_at: ago(2 * 60 * minute) },
+  { id: "cap-claude-old", agent_id: "agent-claude", payload: claudeEarlier, created_at: ago(9 * 24 * 60 * minute) },
+]
+
+export const demoSystemTasks = [
+  { id: "sys-grok", assignee_agent_id: "agent-grok", system_kind: "system_capability_sync" as const, status: "queued", title: "Sync capabilities" },
 ]
 
 export const demoBoardFiles = [

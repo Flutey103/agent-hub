@@ -75,6 +75,7 @@ export interface Task {
   input_artifact_ids: string[];
   output_artifact_ids: string[];
   result_summary: string | null;
+  system_kind?: "system_capability_sync" | "system_health_check" | null;
   created_by_agent: string | null;
   created_by: string | null;
   created_at: string;

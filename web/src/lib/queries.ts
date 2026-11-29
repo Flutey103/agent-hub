@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect } from "react"
-import { demoActivity, demoAgents, demoApprovals, demoArtifacts, demoBoardEvents, demoBoardTasks, demoFacts, demoLoopSteps, demoLoops, demoMembers, demoNotes, demoRuns, demoServiceEvents, demoServiceNotices, demoTasks, demoToolCalls } from "./demo-data"
+import { demoActivity, demoAgents, demoApprovals, demoArtifacts, demoBoardEvents, demoBoardTasks, demoCapabilitySnapshots, demoFacts, demoLoopSteps, demoLoops, demoMembers, demoNotes, demoRuns, demoServiceEvents, demoServiceNotices, demoSystemTasks, demoTasks, demoToolCalls } from "./demo-data"
 import { serverSend } from "./api"
 import { supabase } from "./supabase"
 import type { ServiceEvent } from "../../../shared/service-flag"
@@ -159,6 +159,32 @@ export function useOpenApprovals() {
       if (demo) return inDemoWorkspace(workspaceId) ? demoApprovals : []
       const result = await serverSend<{ approvals: typeof demoApprovals }>("GET", `/workspaces/${workspaceId}/loop-approvals`)
       return result.approvals
+    },
+  })
+}
+
+export function useCapabilitySnapshots() {
+  const { workspaceId, demo } = useWorkspace()
+  return useQuery({
+    queryKey: ["capability-snapshots", workspaceId, demo],
+    queryFn: async () => {
+      if (demo) return inDemoWorkspace(workspaceId) ? demoCapabilitySnapshots : []
+      const { data, error } = await supabase.from("agent_capability_snapshots").select("id, agent_id, payload, created_at").eq("workspace_id", workspaceId).order("created_at", { ascending: false }).limit(100)
+      if (error) return []
+      return (data ?? []) as typeof demoCapabilitySnapshots
+    },
+  })
+}
+
+export function useSystemTasks() {
+  const { workspaceId, demo } = useWorkspace()
+  return useQuery({
+    queryKey: ["system-tasks", workspaceId, demo],
+    queryFn: async () => {
+      if (demo) return inDemoWorkspace(workspaceId) ? demoSystemTasks : []
+      const { data, error } = await supabase.from("tasks").select("id, assignee_agent_id, system_kind, status, title").eq("workspace_id", workspaceId).in("status", ["queued", "claimed"]).not("system_kind", "is", null)
+      if (error) return []
+      return (data ?? []) as typeof demoSystemTasks
     },
   })
 }

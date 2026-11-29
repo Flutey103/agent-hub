@@ -176,6 +176,7 @@ export default function CheckInSetupPage() {
             <p className="font-medium">Send a test check-in</p>
             <p className="mt-1">Paste the prompt into {current.name} once now, in addition to the schedule. This page notices the call to list_my_tasks and marks setup complete.</p>
             <p className="mt-2 text-xs text-muted-foreground">{complete ? `Check-in received. Setup is complete. ${summary.line}` : demo ? "Sample assistant. A live workspace turns this line green when the first check-in arrives." : "Waiting for the first check-in. Checking every few seconds."}</p>
+            <p className="mt-2 text-xs text-muted-foreground">After the first check-in, open this assistant's profile and send Sync capabilities. That asks for a JSON list of apps and skills so the hub can show what it can do.</p>
           </div>
         </section>
       </div>
