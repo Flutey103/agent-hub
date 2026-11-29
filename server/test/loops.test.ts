@@ -3,7 +3,7 @@ import { after, test } from "node:test";
 import { setDbForTests } from "../src/db.js";
 import { HubError } from "../src/db.js";
 import { setLoopStorageForTests } from "../src/loop-files.js";
-import { approveLoopApproval, createNamedLoop, respondToLoopApproval, saveLoopSteps, startLoop } from "../src/loops.js";
+import { approveLoopApproval, createNamedLoop, requestRework, respondToLoopApproval, saveLoopSteps, startLoop } from "../src/loops.js";
 import * as hub from "../src/hub.js";
 import { runTool } from "../src/tools.js";
 import type { Agent } from "../src/types.js";
@@ -126,6 +126,36 @@ test("a loop step is claimed in order, approved in the inbox, and can be sent ba
   const publish = memory.rows("tasks").find((row) => row.assignee_agent_id === GROK && row.status === "queued");
   assert.ok(publish);
   assert.match(String(publish?.brief), /Price added/);
+
+  const file = memory.rows("loop_files")[0];
+  assert.ok(file);
+  const comment = (await runTool(person(CLAUDE, "claude"), "add_file_comment", {
+    file_id: file.id,
+    body: "Sample note on the first line",
+    anchor: { type: "lines", start: 1, end: 1 },
+  })) as { id: string; open: boolean };
+  assert.equal(comment.open, true);
+  const reply = (await runTool(person(CLAUDE, "claude"), "reply_to_comment", { comment_id: comment.id, body: "I will fix that" })) as { parent_id: string };
+  assert.equal(reply.parent_id, comment.id);
+  await assert.rejects(
+    () => runTool(person(CLAUDE, "claude"), "add_file_comment", { file_id: file.id, body: "Nope", anchor: { type: "point", x: 0.2, y: 0.2 } }),
+    /line range|text document|point or region/,
+  );
+
+  const rework = await requestRework({ userId: USER, workspaceId: WS, loopRunId: String(started.run_id), stepPosition: 0, note: "Tighten the opening." });
+  assert.equal(rework.agent_id, CLAUDE);
+  assert.equal(rework.rework_count, 1);
+  assert.equal(memory.rows("tasks").find((row) => row.id === publish?.id)?.status, "cancelled");
+  const reclaimed = await hub.claimTask(person(CLAUDE, "claude"), { task_id: rework.task_id });
+  const context = reclaimed.task as { instructions?: string; rework_notes?: { note: string }[]; comments?: { open: boolean; body: string }[]; files?: { id: string }[] };
+  assert.match(context.instructions ?? "", /Collect the week/);
+  assert.equal(context.rework_notes?.[0]?.note, "Tighten the opening.");
+  assert.equal(context.comments?.some((item) => item.open && item.body.includes("first line")), true);
+  assert.equal(context.files?.some((item) => item.id === file.id), true);
+  const listedAgain = await hub.listMyTasks(person(CLAUDE, "claude"), { include_claimed: true });
+  const listedStep = listedAgain.find((task) => task.id === rework.task_id) as { rework_count?: number; open_comments?: number };
+  assert.equal(listedStep.rework_count, 1);
+  assert.equal(listedStep.open_comments, 1);
 });
 
 after(() => {

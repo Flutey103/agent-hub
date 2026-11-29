@@ -22,6 +22,7 @@ const ALLOWED_TYPES = new Set([
 type StorageDouble = {
   put(path: string, bytes: Uint8Array, contentType: string): Promise<void>;
   sign(path: string): Promise<string>;
+  get?(path: string): Promise<Uint8Array | null>;
 };
 
 let testStorage: StorageDouble | null = null;
@@ -53,6 +54,19 @@ export async function storeLoopObject(path: string, bytes: Uint8Array, contentTy
   }
   const { error } = await db.storage.from(LOOP_FILE_BUCKET).upload(path, bytes, { contentType, upsert: false });
   if (error) throw new HubError(error.message, 500);
+}
+
+export function textPreview(contentType: string, bytes: Uint8Array): string | null {
+  if (!(contentType.startsWith("text/") || contentType === "application/json")) return null;
+  return new TextDecoder().decode(bytes).slice(0, 200_000);
+}
+
+export async function readLoopObject(path: string): Promise<Uint8Array | null> {
+  if (testStorage?.get) return testStorage.get(path);
+  if (testStorage) return null;
+  const downloaded = await db.storage.from(LOOP_FILE_BUCKET).download(path);
+  if (downloaded.error || !downloaded.data) return null;
+  return new Uint8Array(await downloaded.data.arrayBuffer());
 }
 
 export async function signLoopObject(path: string): Promise<string> {

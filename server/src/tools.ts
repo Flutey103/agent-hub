@@ -5,7 +5,8 @@
 import { z, type ZodRawShape } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { addBoardTask } from "./board.js";
-import { attachLoopFile, submitLoopForApproval } from "./loops.js";
+import { agentAddFileComment, replyToComment, setCommentResolved, listFileComments } from "./file-comments.js";
+import { attachHeldFile, submitLoopForApproval } from "./loops.js";
 import { setMyAvatar } from "./avatar.js";
 import { waitUntil } from "./context.js";
 import { db } from "./db.js";
@@ -149,7 +150,7 @@ export const tools: ToolDef[] = [
   {
     name: "put_loop_file",
     description:
-      "Attach a file to the loop step you currently hold. Call this before complete_task or submit_for_approval so later steps and the person's approval can see the file. Maximum 8 MB. Allowed types: text, markdown, csv, json, pdf, png, jpeg, webp.",
+      "Attach a file to the loop step or personal board task you currently hold. Images, PDF, markdown, text, code, csv, and json can be viewed in the app. Maximum 8 MB. Call this before complete_task or submit_for_approval so later steps and approvals can see the file.",
     shape: {
       task_id: uuid,
       filename: z.string().min(1).max(120),
@@ -157,7 +158,7 @@ export const tools: ToolDef[] = [
       media_type: z.enum(["text/plain", "text/markdown", "text/csv", "application/json", "application/pdf", "image/png", "image/jpeg", "image/webp"]),
     },
     run: (agent, input) =>
-      attachLoopFile(agent, {
+      attachHeldFile(agent, {
         task_id: String(input.task_id),
         filename: String(input.filename),
         content_base64: String(input.content_base64),
@@ -176,6 +177,35 @@ export const tools: ToolDef[] = [
       await submitLoopForApproval(agent, { task_id: String(input.task_id), summary: String(input.summary) });
       return hub.completeTask(agent, { task_id: String(input.task_id), summary: String(input.summary), outcome: "done" });
     },
+  },
+  {
+    name: "list_file_comments",
+    description: "List comments on a file from a loop or a board task, including pins and whether each thread is still open. Use the file id from claim_task.",
+    shape: { file_id: uuid },
+    run: (agent, input) => listFileComments(agent.workspace_id, String(input.file_id)),
+  },
+  {
+    name: "add_file_comment",
+    description:
+      "Comment on a file in your workspace. Pin it with anchor: {type:point,x,y} or {type:region,x,y,width,height} on an image (0 to 1), {type:lines,start,end} on text or markdown, or {type:page,page} on a PDF. Omit anchor to comment on the whole file.",
+    shape: {
+      file_id: uuid,
+      body: z.string().min(1).max(4000),
+      anchor: z.record(z.unknown()).optional(),
+    },
+    run: (agent, input) => agentAddFileComment(agent, String(input.file_id), String(input.body), input.anchor),
+  },
+  {
+    name: "reply_to_comment",
+    description: "Reply in a file comment thread. Pass the root comment id or any reply in that thread.",
+    shape: { comment_id: uuid, body: z.string().min(1).max(4000) },
+    run: (agent, input) => replyToComment(agent, String(input.comment_id), String(input.body)),
+  },
+  {
+    name: "resolve_comment",
+    description: "Mark a file comment thread resolved, or pass resolved false to reopen it. Open comments are flagged when you claim a loop step.",
+    shape: { comment_id: uuid, resolved: z.boolean().optional() },
+    run: (agent, input) => setCommentResolved(agent.workspace_id, String(input.comment_id), input.resolved !== false, agent.id),
   },
   {
     name: "record_fact",

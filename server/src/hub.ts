@@ -63,18 +63,27 @@ export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolea
   if (error) throw new HubError(error.message, 500);
   const tasks = ((data ?? []) as Task[]).filter((task) => task.workspace_id === workspaceId);
   const filtered = opts.include_claimed === false ? tasks.filter((t) => t.status === "queued") : tasks;
-  const queue = filtered.map((t) => ({
-    id: t.id,
-    title: t.title,
-    status: t.status,
-    priority: t.priority,
-    capability: t.assignee_capability,
-    due_at: t.due_at,
-    lease_expires_at: t.lease_expires_at,
-    brief_preview: t.brief.slice(0, 240),
-    kind: t.loop_run_id ? ("loop_step" as const) : ("queue" as const),
-    step_index: t.stage_index,
-  }));
+  const queue = [];
+  for (const t of filtered) {
+    const item = {
+      id: t.id,
+      title: t.title,
+      status: t.status,
+      priority: t.priority,
+      capability: t.assignee_capability,
+      due_at: t.due_at,
+      lease_expires_at: t.lease_expires_at,
+      brief_preview: t.brief.slice(0, 240),
+      kind: t.loop_run_id ? ("loop_step" as const) : ("queue" as const),
+      step_index: t.stage_index,
+    };
+    if (!t.loop_run_id) {
+      queue.push(item);
+      continue;
+    }
+    const extra = await loopClaimExtras(t);
+    queue.push(extra ? { ...item, ...extra } : item);
+  }
   const board = await listAssignedBoardTasks(agent);
   const boardItems = opts.include_claimed === false ? board.filter((task) => task.status === "queued") : board;
   return [...queue, ...boardItems];
@@ -126,11 +135,23 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
   const loop = await loopClaimExtras(task);
   if (!loop) return built;
   return {
-    task: { ...built.task, kind: "loop_step" as const, step_index: loop.step_index, next_is_approval: loop.next_is_approval, earlier: loop.earlier, files: loop.files },
+    task: {
+      ...built.task,
+      kind: "loop_step" as const,
+      step_index: loop.step_index,
+      instructions: loop.instructions,
+      next_is_approval: loop.next_is_approval,
+      earlier: loop.earlier,
+      files: loop.files,
+      comments: loop.comments,
+      open_comments: loop.open_comments,
+      rework_notes: loop.rework_notes,
+      rework_count: loop.rework_count,
+    },
     inputs: built.inputs,
     instructions: loop.next_is_approval
-      ? "This is a loop step. Read earlier steps and files. Save files you create with put_loop_file. The next step is a person's approval: call submit_for_approval with a summary they can read."
-      : "This is a loop step. Read earlier steps and files. Save files you create with put_loop_file. Finish with complete_task. The summary is given to the next step.",
+      ? "This is a loop step. Read instructions, earlier steps, files, comments (open ones are flagged), and any rework note. Save files with put_loop_file. The next step is a person's approval: call submit_for_approval with a summary they can read."
+      : "This is a loop step. Read instructions, earlier steps, files, comments (open ones are flagged), and any rework note. Save files with put_loop_file. Finish with complete_task. The summary is given to the next step.",
   };
 }
 
