@@ -192,6 +192,7 @@ export function usePaths() {
     home: `${basePath}/home`,
     inbox: `${basePath}/inbox`,
     tasks: `${basePath}/tasks`,
+    board: `${basePath}/board`,
     newTask: `${basePath}/tasks/new`,
     task: (id: string) => `${basePath}/tasks/${id}`,
     workflows: `${basePath}/workflows`,

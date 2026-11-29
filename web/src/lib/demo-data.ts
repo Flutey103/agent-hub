@@ -1,4 +1,5 @@
-import type { ActivityRow, Agent, Artifact, Fact, HandoffNote, Loop, LoopRun, Member, Task, ToolCall } from "./types"
+import { startOfLocalWeek } from "../../../shared/board-metrics"
+import type { ActivityRow, Agent, Artifact, BoardTask, Fact, HandoffNote, Loop, LoopRun, Member, Task, ToolCall } from "./types"
 
 const minute = 60_000
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
@@ -452,6 +453,142 @@ function callsOn(dayOffset: number, count: number, agentId: string, tool: string
     created_at: new Date(start.getTime() - index * minute).toISOString(),
   }))
 }
+
+function weekStamp(weekOffset: number, dayOffset: number, hour: number) {
+  const date = startOfLocalWeek(new Date())
+  date.setDate(date.getDate() + weekOffset * 7 + dayOffset)
+  date.setHours(hour, 15, 0, 0)
+  return date.toISOString()
+}
+
+export const demoBoardTasks: BoardTask[] = [
+  {
+    id: "board-gas",
+    workspace_id: "ws-north",
+    owner_user_id: demoUserId,
+    title: "Pay the gas bill",
+    details: "The November bill landed in email. Account 42 is due Friday.",
+    due_at: weekStamp(0, 4, 17),
+    source: "email",
+    source_ref: "https://mail.example.com/inbox/gas-bill",
+    status: "inbox",
+    assignee_agent_id: null,
+    claimed_by: null,
+    result_note: null,
+    completed_by: null,
+    completed_at: null,
+    created_at: weekStamp(0, 0, 8),
+    updated_at: weekStamp(0, 0, 8),
+  },
+  {
+    id: "board-stacey",
+    workspace_id: "ws-north",
+    owner_user_id: demoUserId,
+    title: "Send Stacey the cyber sec questionnaire",
+    details: "Stacey asked in Teams for the completed security questionnaire before the vendor review.",
+    due_at: weekStamp(0, 3, 12),
+    source: "teams",
+    source_ref: "https://teams.example.com/l/message/stacey-questionnaire",
+    status: "assigned",
+    assignee_agent_id: "agent-claude",
+    claimed_by: null,
+    result_note: null,
+    completed_by: null,
+    completed_at: null,
+    created_at: weekStamp(0, 1, 9),
+    updated_at: weekStamp(0, 1, 11),
+  },
+  {
+    id: "board-dentist",
+    workspace_id: "ws-north",
+    owner_user_id: demoUserId,
+    title: "Book the dentist",
+    details: "The reminder in Slack says the checkup window closes this month.",
+    due_at: weekStamp(0, 5, 9),
+    source: "slack",
+    source_ref: "https://slack.example.com/archives/C01/p123",
+    status: "in_progress",
+    assignee_agent_id: "agent-grok",
+    claimed_by: "agent-grok",
+    result_note: null,
+    completed_by: null,
+    completed_at: null,
+    created_at: weekStamp(0, 1, 14),
+    updated_at: weekStamp(0, 2, 10),
+  },
+  {
+    id: "board-parking",
+    workspace_id: "ws-north",
+    owner_user_id: demoUserId,
+    title: "Renew the parking permit",
+    details: "The city email says the permit expires next week.",
+    due_at: weekStamp(1, 1, 9),
+    source: "email",
+    source_ref: "https://mail.example.com/inbox/parking",
+    status: "done",
+    assignee_agent_id: "agent-claude",
+    claimed_by: null,
+    result_note: "Renewed online. The confirmation number is PK-2048.",
+    completed_by: "agent",
+    completed_at: weekStamp(0, 2, 16),
+    created_at: weekStamp(0, 0, 11),
+    updated_at: weekStamp(0, 2, 16),
+  },
+  {
+    id: "board-tax",
+    workspace_id: "ws-north",
+    owner_user_id: demoUserId,
+    title: "File the tax receipt",
+    details: "Download the receipt from the accountant's email and drop it in the folder.",
+    due_at: null,
+    source: "email",
+    source_ref: "https://mail.example.com/inbox/tax-receipt",
+    status: "done",
+    assignee_agent_id: null,
+    claimed_by: null,
+    result_note: "Filed it myself.",
+    completed_by: "human",
+    completed_at: weekStamp(0, 2, 18),
+    created_at: weekStamp(0, 0, 15),
+    updated_at: weekStamp(0, 2, 18),
+  },
+  {
+    id: "board-news",
+    workspace_id: "ws-north",
+    owner_user_id: demoUserId,
+    title: "Ignore the vendor newsletter",
+    details: "A product update with nothing to do.",
+    due_at: null,
+    source: "other",
+    source_ref: null,
+    status: "dismissed",
+    assignee_agent_id: null,
+    claimed_by: null,
+    result_note: null,
+    completed_by: null,
+    completed_at: null,
+    created_at: weekStamp(0, 2, 8),
+    updated_at: weekStamp(0, 2, 8),
+  },
+]
+
+export const demoBoardEvents = [
+  { event: "created" as const, created_at: weekStamp(0, 0, 8) },
+  { event: "created" as const, created_at: weekStamp(0, 0, 11) },
+  { event: "created" as const, created_at: weekStamp(0, 0, 15) },
+  { event: "created" as const, created_at: weekStamp(0, 1, 9) },
+  { event: "created" as const, created_at: weekStamp(0, 1, 14) },
+  { event: "created" as const, created_at: weekStamp(0, 2, 8) },
+  { event: "assigned" as const, created_at: weekStamp(0, 1, 11) },
+  { event: "assigned" as const, created_at: weekStamp(0, 1, 15) },
+  { event: "assigned" as const, created_at: weekStamp(0, 2, 9) },
+  { event: "agent_completed" as const, created_at: weekStamp(0, 2, 16) },
+  { event: "human_completed" as const, created_at: weekStamp(0, 2, 18) },
+  { event: "created" as const, created_at: weekStamp(-1, 1, 10) },
+  { event: "created" as const, created_at: weekStamp(-1, 2, 10) },
+  { event: "assigned" as const, created_at: weekStamp(-1, 2, 11) },
+  { event: "human_completed" as const, created_at: weekStamp(-1, 3, 15) },
+]
 
 export const demoToolCalls: ToolCall[] = [
   ...callsOn(0, 4, "agent-claude", "put_artifact"),

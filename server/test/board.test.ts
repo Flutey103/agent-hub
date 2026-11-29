@@ -1,0 +1,283 @@
+import assert from "node:assert/strict";
+import { after, test } from "node:test";
+import { app } from "../src/app.js";
+import { expireBoardLeases } from "../src/board.js";
+import { setDbForTests } from "../src/db.js";
+import { HubError } from "../src/db.js";
+import * as hub from "../src/hub.js";
+import { runTool, toolByName } from "../src/tools.js";
+import type { Agent } from "../src/types.js";
+import { handedToAiTrend, summarizeBoardWeeks } from "../../shared/board-metrics.js";
+import { MemoryDb } from "./memory-db.js";
+
+const WS_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const WS_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const USER_A = "11111111-1111-4111-8111-111111111111";
+const USER_B = "22222222-2222-4222-8222-222222222222";
+const AGENT_A = "33333333-3333-4333-8333-333333333333";
+const AGENT_B = "44444444-4444-4444-8444-444444444444";
+const QUEUE = "55555555-5555-4555-8555-555555555555";
+
+function agent(id: string, workspaceId: string, createdBy: string | null, slug = "scanner"): Agent {
+  return {
+    id,
+    slug,
+    name: slug,
+    provider: "other",
+    model: null,
+    mode: "connected",
+    capabilities: ["editing"],
+    system_prompt: null,
+    is_active: true,
+    workspace_id: workspaceId,
+    created_by: createdBy,
+    oauth_client_id: null,
+    avatar_url: null,
+    avatar_source: null,
+    client_uri: null,
+    logo_uri: null,
+    website_url: null,
+    connection_key: null,
+  };
+}
+
+test("board weeks count created, handed to AI, and who finished the work", () => {
+  const now = new Date(2026, 10, 29, 15, 0, 0);
+  const monday = new Date(2026, 10, 23, 9, 0, 0);
+  const lastMonday = new Date(2026, 10, 16, 9, 0, 0);
+  const nextMonday = new Date(2026, 10, 30, 9, 0, 0);
+  const summary = summarizeBoardWeeks(
+    [
+      { event: "created", created_at: monday.toISOString() },
+      { event: "created", created_at: monday.toISOString() },
+      { event: "assigned", created_at: new Date(2026, 10, 24, 9).toISOString() },
+      { event: "agent_completed", created_at: new Date(2026, 10, 25, 9).toISOString() },
+      { event: "human_completed", created_at: new Date(2026, 10, 26, 9).toISOString() },
+      { event: "assigned", created_at: lastMonday.toISOString() },
+      { event: "created", created_at: nextMonday.toISOString() },
+    ],
+    now,
+  );
+  assert.deepEqual(summary.thisWeek, { created: 2, assigned: 1, agentCompleted: 1, humanCompleted: 1 });
+  assert.deepEqual(summary.lastWeek, { created: 0, assigned: 1, agentCompleted: 0, humanCompleted: 0 });
+  assert.equal(handedToAiTrend(3, 1), "+2 tasks vs last week");
+  assert.equal(handedToAiTrend(1, 1), "Same as last week");
+  assert.equal(handedToAiTrend(0, 1), "−1 task vs last week");
+});
+
+test("scanning agents file one person's board and assigned agents finish it", async () => {
+  const memory = new MemoryDb();
+  setDbForTests(memory.client() as never);
+  const mine = agent(AGENT_A, WS_A, USER_A, "mail");
+  const other = agent(AGENT_B, WS_A, USER_B, "other");
+  const foreign = agent("77777777-7777-4777-8777-777777777777", WS_B, USER_B, "foreign");
+  memory.rows("agents").push({ ...mine }, { ...other, is_active: true }, { ...foreign });
+  memory.rows("workspace_members").push(
+    { workspace_id: WS_A, user_id: USER_A, role: "owner" },
+    { workspace_id: WS_A, user_id: USER_B, role: "member" },
+    { workspace_id: WS_B, user_id: USER_B, role: "owner" },
+  );
+  memory.rows("tasks").push({
+    id: QUEUE,
+    workspace_id: WS_A,
+    title: "Shared",
+    brief: "queue work",
+    status: "queued",
+    claimed_by: null,
+    is_human: false,
+    assignee_capability: "editing",
+    assignee_agent_id: null,
+    input_artifact_ids: [],
+    output_artifact_ids: [],
+    priority: 1,
+  });
+
+  const tool = toolByName.get("add_board_task");
+  assert.ok(tool);
+  assert.match(tool.description, /unassigned/);
+  assert.match(toolByName.get("list_my_tasks")?.description ?? "", /kind "board"/);
+
+  const added = (await runTool(mine, "add_board_task", {
+    title: "Pay the gas bill",
+    details: "Account 42 is due Friday",
+    source: "email",
+    source_ref: "https://mail.example/gas",
+    due_at: "2026-12-04T15:00:00.000Z",
+  })) as { id: string; created: boolean; status: string; dedupe_key: string };
+  assert.equal(added.created, true);
+  assert.equal(added.status, "inbox");
+  assert.equal(added.dedupe_key, "email:https://mail.example/gas");
+  const again = (await runTool(mine, "add_board_task", {
+    title: "Pay the gas bill again",
+    source: "email",
+    source_ref: "https://mail.example/gas",
+  })) as { id: string; created: boolean; title: string };
+  assert.equal(again.created, false);
+  assert.equal(again.id, added.id);
+  assert.equal(again.title, "Pay the gas bill");
+  assert.equal(memory.rows("board_tasks").length, 1);
+  assert.equal(memory.rows("board_task_events").filter((row) => row.event === "created").length, 1);
+
+  const forBea = (await runTool(other, "add_board_task", { title: "Bea's own task", source: "slack", source_ref: "m1" })) as { id: string };
+  assert.equal(memory.rows("board_tasks").find((row) => row.id === forBea.id)?.owner_user_id, USER_B);
+  const departed = agent("66666666-6666-4666-8666-666666666666", WS_A, "99999999-9999-4999-8999-999999999999", "departed");
+  await assert.rejects(
+    () => runTool(departed, "add_board_task", { title: "For Ada", source: "slack", source_ref: "m2" }),
+    (error: unknown) => error instanceof HubError && error.status === 403,
+  );
+  const orphan = agent("88888888-8888-4888-8888-888888888888", WS_A, null, "orphan");
+  await assert.rejects(() => runTool(orphan, "add_board_task", { title: "Nobody", source: "other" }), (error: unknown) => error instanceof HubError && error.status === 403);
+  const intruder = (await runTool(foreign, "add_board_task", { title: "Bea's bill", source: "teams", dedupe_key: "teams:1" })) as { id: string };
+  assert.equal(memory.rows("board_tasks").find((row) => row.id === intruder.id)?.workspace_id, WS_B);
+  assert.equal(memory.rows("board_tasks").find((row) => row.id === intruder.id)?.owner_user_id, USER_B);
+
+  const hidden = await hub.listMyTasks(mine);
+  assert.deepEqual(hidden.map((task) => task.id), [QUEUE]);
+  assert.equal(hidden[0]?.kind, "queue");
+
+  memory.setUser({ id: USER_A, email: "ada@example.com" });
+  const created = await app.request(`http://localhost/api/workspaces/${WS_A}/board`, {
+    method: "POST",
+    headers: { authorization: "Bearer session", "content-type": "application/json" },
+    body: JSON.stringify({ title: "Send Stacey the questionnaire", details: "Cyber sec form", due_at: "2026-12-02" }),
+  });
+  assert.equal(created.status, 200);
+  const createdBody = (await created.json()) as { task: { id: string; status: string; source: string; due_at: string } };
+  assert.equal(createdBody.task.status, "inbox");
+  assert.equal(createdBody.task.source, "manual");
+  assert.equal(createdBody.task.due_at, "2026-12-02T00:00:00.000Z");
+
+  const missing = await app.request(`http://localhost/api/workspaces/${WS_B}/board`, {
+    method: "POST",
+    headers: { authorization: "Bearer session", "content-type": "application/json" },
+    body: JSON.stringify({ title: "Not my workspace" }),
+  });
+  assert.equal(missing.status, 404);
+
+  const unsigned = await app.request(`http://localhost/api/workspaces/${WS_A}/board`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title: "No session" }),
+  });
+  assert.equal(unsigned.status, 401);
+
+  const wrongAgent = await app.request(`http://localhost/api/workspaces/${WS_A}/board/${createdBody.task.id}/assign`, {
+    method: "POST",
+    headers: { authorization: "Bearer session", "content-type": "application/json" },
+    body: JSON.stringify({ agent_id: AGENT_B }),
+  });
+  assert.equal(wrongAgent.status, 403);
+
+  const assigned = await app.request(`http://localhost/api/workspaces/${WS_A}/board/${createdBody.task.id}/assign`, {
+    method: "POST",
+    headers: { authorization: "Bearer session", "content-type": "application/json" },
+    body: JSON.stringify({ agent_id: AGENT_A }),
+  });
+  assert.equal(assigned.status, 200);
+  const assignedAgain = await app.request(`http://localhost/api/workspaces/${WS_A}/board/${createdBody.task.id}/assign`, {
+    method: "POST",
+    headers: { authorization: "Bearer session", "content-type": "application/json" },
+    body: JSON.stringify({ agent_id: AGENT_A }),
+  });
+  assert.equal(assignedAgain.status, 200);
+  assert.equal(memory.rows("board_task_events").filter((row) => row.event === "assigned").length, 1);
+
+  const listed = await hub.listMyTasks(mine);
+  assert.deepEqual(
+    listed.map((task) => task.id),
+    [QUEUE, createdBody.task.id],
+  );
+  const boardItem = listed.find((task) => task.id === createdBody.task.id);
+  assert.equal(boardItem?.kind, "board");
+  assert.equal(boardItem?.status, "queued");
+  assert.equal(await hub.listMyTasks(other).then((tasks) => tasks.some((task) => task.id === createdBody.task.id)), false);
+  assert.equal(memory.rows("activity").some((row) => row.task_id === createdBody.task.id), false);
+
+  const claim = await hub.claimTask(mine, { task_id: createdBody.task.id, lease_minutes: 15 });
+  assert.equal(claim.task.kind, "board");
+  assert.match(claim.instructions, /personal board task/);
+  const held = await hub.listMyTasks(mine, { include_claimed: false });
+  assert.equal(held.some((task) => task.id === createdBody.task.id), false);
+  const open = await hub.listMyTasks(mine);
+  assert.equal(open.find((task) => task.id === createdBody.task.id)?.status, "claimed");
+
+  const queueClaim = await hub.claimTask(mine, { task_id: QUEUE });
+  assert.equal(queueClaim.task.kind, "queue");
+  assert.equal(memory.rows("tasks").find((row) => row.id === QUEUE)?.status, "claimed");
+
+  const done = (await runTool(mine, "complete_task", { task_id: createdBody.task.id, summary: "Sent the questionnaire to Stacey." })) as {
+    status: string;
+    kind: string;
+  };
+  assert.equal(done.status, "done");
+  assert.equal(done.kind, "board");
+  assert.equal(memory.rows("board_tasks").find((row) => row.id === createdBody.task.id)?.result_note, "Sent the questionnaire to Stacey.");
+  assert.equal(memory.rows("board_tasks").find((row) => row.id === createdBody.task.id)?.completed_by, "agent");
+  assert.equal(memory.rows("handoff_notes").some((row) => row.task_id === createdBody.task.id), false);
+  assert.equal(memory.rows("board_task_events").filter((row) => row.event === "agent_completed").length, 1);
+  assert.equal(memory.rows("tool_calls").every((row) => row.task_id !== createdBody.task.id), true);
+
+  const second = (await runTool(mine, "add_board_task", { title: "Book the dentist", source: "slack", dedupe_key: "slack:dentist" })) as { id: string };
+  await app.request(`http://localhost/api/workspaces/${WS_A}/board/${second.id}/assign`, {
+    method: "POST",
+    headers: { authorization: "Bearer session", "content-type": "application/json" },
+    body: JSON.stringify({ agent_id: AGENT_A }),
+  });
+  await hub.claimTask(mine, { task_id: second.id });
+  const released = await hub.releaseTask(mine, { task_id: second.id, reason: "Need the next run" });
+  assert.equal(released.status, "assigned");
+  await hub.claimTask(mine, { task_id: second.id });
+  const failed = (await runTool(mine, "complete_task", { task_id: second.id, summary: "The office was closed.", outcome: "failed" })) as { status: string };
+  assert.equal(failed.status, "inbox");
+  assert.equal(memory.rows("board_tasks").find((row) => row.id === second.id)?.assignee_agent_id, null);
+  assert.equal(memory.rows("board_task_events").filter((row) => row.event === "agent_completed" && row.board_task_id === second.id).length, 0);
+
+  const human = await app.request(`http://localhost/api/workspaces/${WS_A}/board/${added.id}/complete`, {
+    method: "POST",
+    headers: { authorization: "Bearer session", "content-type": "application/json" },
+    body: JSON.stringify({ result_note: "Paid it myself" }),
+  });
+  assert.equal(human.status, 200);
+  assert.equal(memory.rows("board_tasks").find((row) => row.id === added.id)?.completed_by, "human");
+  assert.equal(memory.rows("board_task_events").filter((row) => row.event === "human_completed").length, 1);
+
+  const third = (await runTool(mine, "add_board_task", { title: "Ignore the newsletter", source: "other", dedupe_key: "other:news" })) as { id: string };
+  const dismissed = await app.request(`http://localhost/api/workspaces/${WS_A}/board/${third.id}/dismiss`, {
+    method: "POST",
+    headers: { authorization: "Bearer session", "content-type": "application/json" },
+  });
+  assert.equal(dismissed.status, 200);
+  assert.equal(memory.rows("board_tasks").find((row) => row.id === third.id)?.status, "dismissed");
+  const removed = await app.request(`http://localhost/api/workspaces/${WS_A}/board/${third.id}`, { method: "DELETE", headers: { authorization: "Bearer session" } });
+  assert.equal(removed.status, 200);
+  assert.equal(memory.rows("board_tasks").some((row) => row.id === third.id), false);
+  assert.equal(memory.rows("board_task_events").some((row) => row.board_task_id === third.id), true);
+
+  memory.rows("board_tasks").push({
+    id: "99999999-9999-4999-8999-999999999999",
+    workspace_id: WS_A,
+    owner_user_id: USER_A,
+    title: "Stuck",
+    details: "",
+    status: "in_progress",
+    assignee_agent_id: AGENT_A,
+    claimed_by: AGENT_A,
+    lease_expires_at: new Date(Date.now() - 60_000).toISOString(),
+    claim_count: 1,
+    source: "email",
+  });
+  assert.equal(await expireBoardLeases(), 1);
+  assert.equal(memory.rows("board_tasks").find((row) => row.title === "Stuck")?.status, "assigned");
+  const stuck = memory.rows("board_tasks").find((row) => row.title === "Stuck");
+  if (stuck) {
+    stuck.status = "in_progress";
+    stuck.claimed_by = AGENT_A;
+    stuck.lease_expires_at = new Date(Date.now() - 60_000).toISOString();
+    stuck.claim_count = 2;
+  }
+  assert.equal(await expireBoardLeases(), 1);
+  assert.equal(memory.rows("board_tasks").find((row) => row.title === "Stuck")?.status, "inbox");
+  assert.equal(memory.rows("board_tasks").find((row) => row.title === "Stuck")?.assignee_agent_id, null);
+});
+
+after(() => setDbForTests(null));

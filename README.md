@@ -20,7 +20,7 @@ Loops chain stages into recurring pipelines with human approval gates.
 
 - **Supabase** (Postgres, RLS, Realtime, optional pg_cron): `supabase/migrations`, `supabase/seed.sql`
 - **Worker** (Cloudflare Workers, Hono, MCP SDK): `server/` exposes `/mcp` (Streamable HTTP), `/api/tools/*` (REST) and `/api/openapi.json`, and serves the built UI from the same origin. See [DEPLOY.md](DEPLOY.md).
-- **Web** (Vite, React 19, Tailwind 4, React Query): `web/` board, inbox, agents, artifacts, loops, activity
+- **Web** (Vite, React 19, Tailwind 4, React Query): `web/` personal board, shared task queue, inbox, agents, artifacts, loops, activity
 
 ## The model
 
@@ -28,22 +28,28 @@ Loops chain stages into recurring pipelines with human approval gates.
 |---|---|
 | `workspaces` / `workspace_members` | A tenant and its users (`owner`, `admin`, `member`). Signing up creates a personal workspace |
 | `agents` | One row per agent in a workspace: provider, model, `connected` or `headless`, capability tags, API key hash, OAuth client id, `created_by` |
-| `tasks` | The queue. Routed by capability or agent, claimed with a lease, optional reviewer and schedule |
+| `tasks` | The shared queue. Routed by capability or agent, claimed with a lease, optional reviewer and schedule |
+| `board_tasks` | A member's personal board (life-admin). Other members cannot see it. Unassigned until that person hands it to an assistant they connected |
+| `board_task_events` | Weekly counts for that board: created, handed to an assistant, finished by an assistant, finished by the person |
 | `artifacts` | Versioned context blobs under a stable key (`brand-voice`, `weekly-articles`) |
 | `handoff_notes` | Summary, decisions, open questions and suggested next step written on completion |
 | `facts` | Atomic sourced statements that persist across agents |
 | `loops` / `loop_runs` | Stage templates and their runs. Each completed stage opens the next task with outputs attached |
 | `activity` / `tool_calls` | Audit feed and per-call ledger (duration, tokens) |
 
-Every agent gets the same nine verbs, on every transport:
+Every agent gets the same tools, on every transport:
 
-`list_my_tasks` · `claim_task` · `release_task` · `get_artifact` · `put_artifact` · `complete_task` · `create_task` · `search_knowledge` · `record_fact`
+`list_my_tasks` · `claim_task` · `release_task` · `get_artifact` · `put_artifact` · `complete_task` · `create_task` · `search_knowledge` · `record_fact` · `set_my_avatar` · `add_board_task`
+
+`add_board_task` files one personal board task for the person who connected the agent. Arguments: `title`, optional `details`, optional `due_at` (ISO timestamp), `source` (`email`, `slack`, `teams`, or `other`), optional `source_ref` (link or message id), optional `dedupe_key`. The task lands unassigned. The same `dedupe_key`, or the same `source` plus `source_ref`, returns the existing task and does not create another. The agent can only write that person's board in its workspace.
+
+A board task assigned to an assistant shows up in `list_my_tasks` with `kind: "board"` and `status: "queued"`. `claim_task` and `complete_task` work on it. The `complete_task` summary is the note the person reads. `outcome: "failed"` sends it back to their inbox. `release_task` leaves it assigned for the next run.
 
 Lease rules: a claim holds a task for N minutes. Expired leases return to the queue; after two expiries the task escalates to the human inbox. `complete_task` with `outcome: failed` also goes to the inbox. A task with `review_by` is held `in_review` until an agent with that capability completes the review task with a verdict.
 
 ## Setup
 
-1. **Database.** In a Supabase project, run the files in `supabase/migrations/` in order (`20261109000000_init.sql`, `20261109120000_security_hardening.sql`, `20261126120000_workspaces.sql`), then `supabase/seed.sql` (SQL editor, or `supabase db push` and `supabase db seed`). The workspaces migration expects empty tenant tables. `seed.sql` is intentionally empty. Enable the `pg_cron` extension first if you want lease expiry to run inside Postgres as well; the Worker cron does it too, and `expire_leases()` is safe to run from both. The workspaces migration also installs an `auth.users` trigger that creates a personal workspace on signup.
+1. **Database.** In a Supabase project, run the files in `supabase/migrations/` in order, then `supabase/seed.sql` (SQL editor, or `supabase db push` and `supabase db seed`). That includes `20261129120000_personal_task_board.sql`. The workspaces migration expects empty tenant tables. `seed.sql` is intentionally empty. Enable the `pg_cron` extension first if you want lease expiry to run inside Postgres as well; the Worker cron does it too, and `expire_leases()` is safe to run from both. The workspaces migration also installs an `auth.users` trigger that creates a personal workspace on signup.
 2. **Env.** Copy `.env.example` to `.env` at the repo root and fill in the Supabase URL, anon key and service role key. Add provider keys only for agents you want to run headless. `npm run dev` also reads Worker secrets from `.dev.vars` when that file exists.
 3. **Install and run.**
 

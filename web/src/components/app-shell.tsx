@@ -1,4 +1,4 @@
-import { Activity, Bot, Home, Inbox, Library, ListTodo, LogOut, Menu, Moon, Plus, Repeat, Search, Settings, Sun } from "lucide-react"
+import { Activity, Bot, ClipboardList, Home, Inbox, Library, ListTodo, LogOut, Menu, Moon, Plus, Repeat, Search, Settings, Sun } from "lucide-react"
 import { useEffect, useState, type ReactNode } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { productName } from "../../../shared/brand"
@@ -18,6 +18,7 @@ const NAV = [
   { id: "home", label: "Home", icon: Home },
   { id: "inbox", label: "Inbox", icon: Inbox },
   { id: "tasks", label: "Tasks", icon: ListTodo },
+  { id: "board", label: "Board", icon: ClipboardList },
   { id: "workflows", label: "Workflows", icon: Repeat },
   { id: "knowledge", label: "Knowledge", icon: Library },
   { id: "agents", label: "Agents", icon: Bot },

@@ -8,6 +8,7 @@ import { useRealtime } from "@/lib/queries"
 import { supabaseConfigured } from "@/lib/supabase"
 import { WorkspaceProvider } from "@/lib/workspace"
 import ActivityPage from "@/pages/Activity"
+import BoardPage from "@/pages/Board"
 import AgentsPage from "@/pages/Agents"
 import ForgotPasswordPage from "@/pages/ForgotPassword"
 import HomePage from "@/pages/Home"
@@ -33,6 +34,7 @@ function appRoutes() {
       <Route path="tasks/new" element={<NewTaskPage />} />
       <Route path="tasks/:id" element={<TaskDetailPage />} />
       <Route path="tasks" element={<TasksPage />} />
+      <Route path="board" element={<BoardPage />} />
       <Route path="workflows/new" element={<WorkflowEditorPage />} />
       <Route path="workflows/:id" element={<WorkflowEditorPage />} />
       <Route path="workflows" element={<WorkflowsPage />} />
