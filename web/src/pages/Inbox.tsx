@@ -1,4 +1,5 @@
-import { useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { FileImage, FileText, FileType } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import { toast } from "sonner"
@@ -11,6 +12,8 @@ import { AgentAvatar, AgentIdentity, approvalAgent } from "@/components/agent-av
 import { lineDiff } from "../../../shared/knowledge"
 import { useAgents, useOpenApprovals, usePendingKnowledge, useServiceNotices, useTasks } from "@/lib/queries"
 import { serverPost } from "@/lib/api"
+import { demoRunAttachments, demoRuns } from "@/lib/demo-data"
+import { supabase } from "@/lib/supabase"
 import { approveTask, refreshWork, requestTaskChanges, usePreviewLock } from "@/lib/task-actions"
 import { PRIORITY_LABEL, timeAgo, type Task } from "@/lib/types"
 import { usePageTitle } from "@/lib/utils"
@@ -27,7 +30,9 @@ export default function InboxPage() {
   const pendingKnowledge = usePendingKnowledge()
   const notices = useServiceNotices()
   const agents = useAgents()
-  const items = (tasksQuery.data ?? []).filter((task) => task.status === "awaiting_human")
+  const waiting = (tasksQuery.data ?? []).filter((task) => task.status === "awaiting_human")
+  const deliveries = waiting.filter((task) => task.system_kind === "loop_delivery")
+  const items = waiting.filter((task) => task.system_kind !== "loop_delivery")
   const [selected, setSelected] = useState<string | null>(null)
   const [changesFor, setChangesFor] = useState<Task | null>(null)
   const [note, setNote] = useState("")
@@ -82,15 +87,34 @@ export default function InboxPage() {
     }
   }
 
+  async function dismissDelivery(task: Task) {
+    if (locked("Dismissing")) return
+    setBusy(true)
+    try {
+      await serverPost(`/workspaces/${workspaceId}/loop-deliveries/${task.id}/dismiss`)
+      await refreshWork(qc)
+      toast("Dismissed")
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function sendBack() {
     if (!changesFor) return
     if (locked("Sending changes")) return
     setBusy(true)
     try {
-      await requestTaskChanges(workspaceId, changesFor.id, note)
+      if (changesFor.system_kind === "loop_delivery") {
+        await serverPost(`/workspaces/${workspaceId}/loop-deliveries/${changesFor.id}/changes`, { note })
+        toast("Sent back to the last step")
+      } else {
+        await requestTaskChanges(workspaceId, changesFor.id, note)
+        toast("Sent back")
+      }
       await refreshWork(qc)
       setChangesFor(null)
-      toast("Sent back")
     } catch (error) {
       toast.error((error as Error).message)
     } finally {
@@ -104,6 +128,15 @@ export default function InboxPage() {
   return (
     <div>
       <PageHeader title="Inbox" description="Approvals and questions. On a keyboard, J and K move, A approves, R requests changes." />
+      {deliveries.length > 0 ? (
+        <section className="mb-6 space-y-3">
+          <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Finished loops</h2>
+          {deliveries.map((task) => {
+            const agent = (agents.data ?? []).find((item) => item.id === (task.completed_by_agent_id ?? task.assignee_agent_id))
+            return <LoopMail key={task.id} task={task} agentName={agent?.name ?? "Your assistant"} avatarUrl={agent?.avatar_url} busy={busy} onAccept={() => void approve(task)} onChanges={() => { setChangesFor(task); setNote("") }} onDismiss={() => void dismissDelivery(task)} />
+          })}
+        </section>
+      ) : null}
       {(notices.data ?? []).length > 0 ? (
         <section className="mb-6 space-y-3">
           <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Check-ins</h2>
@@ -156,7 +189,7 @@ export default function InboxPage() {
           })}
         </section>
       ) : null}
-      {items.length === 0 && (approvals.data ?? []).length === 0 && (pendingKnowledge.data ?? []).length === 0 ? (
+      {items.length === 0 && deliveries.length === 0 && (approvals.data ?? []).length === 0 && (pendingKnowledge.data ?? []).length === 0 ? (
         <EmptyState title="Nothing is waiting" body="When an assistant needs a decision, it lands here with approve and request-changes on the card." action={{ label: "Open the board", to: paths.board }} />
       ) : items.length > 0 ? (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
@@ -204,6 +237,112 @@ export default function InboxPage() {
         </Button>
       </ResponsiveDialog>
     </div>
+  )
+}
+
+function useRunBundle(runId: string | null) {
+  const { workspaceId, demo } = useWorkspace()
+  return useQuery({
+    queryKey: ["run-bundle", workspaceId, runId, demo],
+    enabled: Boolean(runId),
+    queryFn: async () => {
+      if (!runId) return { loopId: null as string | null, files: [] as { id: string; name: string; content_type: string; size_bytes: number; step_position: number | null }[] }
+      if (demo) {
+        const run = demoRuns.find((item) => item.id === runId)
+        return {
+          loopId: run?.loop_id ?? null,
+          files: demoRunAttachments.filter((file) => file.loop_run_id === runId).sort((left, right) => (right.step_position ?? 0) - (left.step_position ?? 0)),
+        }
+      }
+      const run = await supabase.from("loop_runs").select("id, loop_id").eq("id", runId).eq("workspace_id", workspaceId).maybeSingle()
+      const files = await supabase.from("loop_files").select("id, name, content_type, size_bytes, step_position").eq("workspace_id", workspaceId).eq("loop_run_id", runId)
+      return {
+        loopId: (run.data as { loop_id?: string } | null)?.loop_id ?? null,
+        files: ((files.data ?? []) as { id: string; name: string; content_type: string; size_bytes: number; step_position: number | null }[]).sort((left, right) => (right.step_position ?? 0) - (left.step_position ?? 0)),
+      }
+    },
+  })
+}
+
+function formatBytes(bytes: number): string {
+  if (!bytes) return ""
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function fileKind(contentType: string): { label: string; icon: "pdf" | "image" | "text" } {
+  if (contentType === "application/pdf") return { label: "PDF", icon: "pdf" }
+  if (contentType.includes("word") || contentType.includes("officedocument")) return { label: "Word", icon: "text" }
+  if (contentType.startsWith("image/")) return { label: "Image", icon: "image" }
+  if (contentType === "text/markdown") return { label: "Markdown", icon: "text" }
+  return { label: "Text", icon: "text" }
+}
+
+function LoopMail({
+  task,
+  agentName,
+  avatarUrl,
+  busy,
+  onAccept,
+  onChanges,
+  onDismiss,
+}: {
+  task: Task
+  agentName: string
+  avatarUrl?: string | null
+  busy: boolean
+  onAccept: () => void
+  onChanges: () => void
+  onDismiss: () => void
+}) {
+  const paths = usePaths()
+  const bundle = useRunBundle(task.loop_run_id)
+  const files = bundle.data?.files ?? []
+  const history = bundle.data?.loopId ? `${paths.loop(bundle.data.loopId)}?run=${task.loop_run_id}` : null
+  const stopped = task.title.endsWith(": stopped")
+  return (
+    <article className="rounded-lg border p-3">
+      <h3 className="text-sm font-medium">{task.title}</h3>
+      <p className="mt-2 inline-flex items-center gap-2 text-xs text-muted-foreground">
+        <AgentAvatar name={agentName} avatarUrl={avatarUrl} seed={task.completed_by_agent_id ?? agentName} size="sm" />
+        Done by {agentName}
+      </p>
+      <p className="mt-3 text-sm whitespace-pre-wrap">{task.brief}</p>
+      <section className="mt-3">
+        <h4 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">What was done</h4>
+        <p className="mt-1 text-sm whitespace-pre-wrap">{task.result_summary?.trim() || "The last step did not leave a written summary."}</p>
+      </section>
+      <section className="mt-3 border-t pt-3">
+        <h4 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Attachments</h4>
+        {files.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">No files were attached.</p> : (
+          <ul className="mt-2 space-y-2">
+            {files.map((file) => {
+              const kind = fileKind(file.content_type)
+              return (
+                <li key={file.id}>
+                  <Link to={paths.file(file.id)} className="flex min-h-11 items-center gap-3 rounded-md border px-3 py-2">
+                    <span className="inline-flex size-10 shrink-0 items-center justify-center rounded bg-muted text-muted-foreground">
+                      {kind.icon === "image" ? <FileImage className="size-5" /> : kind.icon === "pdf" ? <FileType className="size-5" /> : <FileText className="size-5" />}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-medium">{file.name}</span>
+                      <span className="block text-xs text-muted-foreground">{kind.label}{file.size_bytes ? ` · ${formatBytes(file.size_bytes)}` : ""}</span>
+                    </span>
+                  </Link>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </section>
+      {history ? <Link className="mt-3 inline-flex min-h-11 items-center text-sm underline" to={history}>Open this run in History</Link> : null}
+      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <Button disabled={busy} onClick={onAccept}>{stopped ? "Accept" : "Approve"}</Button>
+        <Button variant="outline" disabled={busy} onClick={onChanges}>Request changes</Button>
+        <Button variant="ghost" className="col-span-2 sm:col-span-1" disabled={busy} onClick={onDismiss}>Dismiss</Button>
+      </div>
+    </article>
   )
 }
 

@@ -69,6 +69,7 @@ export function RunHistory({
   taskPath,
   filePath,
   onRework,
+  initialOpenId,
 }: {
   runs: HistoryRun[]
   steps: HistoryStep[]
@@ -82,9 +83,10 @@ export function RunHistory({
   taskPath: (id: string) => string
   filePath: (loopId: string, fileId: string) => string
   onRework: (runId: string, stepPosition: number) => void
+  initialOpenId?: string | null
 }) {
   const desktop = useIsDesktop()
-  const [openId, setOpenId] = useState<string | null>(null)
+  const [openId, setOpenId] = useState<string | null>(initialOpenId ?? null)
   const [shown, setShown] = useState(PAGE)
   const ordered = useMemo(() => [...runs].sort((left, right) => right.started_at.localeCompare(left.started_at)), [runs])
   const visible = ordered.slice(0, shown)

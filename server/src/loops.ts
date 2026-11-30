@@ -438,6 +438,15 @@ export async function completeHumanTask(taskId: string, summary: string, user: {
   }
   if (!["awaiting_human", "in_review", "queued", "claimed"].includes(task.status)) throw new HubError(`Task is ${task.status}`, 409);
   const now = new Date().toISOString();
+  if (task.system_kind === "loop_delivery") {
+    await db
+      .from("tasks")
+      .update({ status: "done", completed_at: now, claimed_by: null, lease_expires_at: null, result_summary: task.result_summary || summary, completed_by_agent_id: task.completed_by_agent_id })
+      .eq("id", task.id)
+      .eq("workspace_id", task.workspace_id);
+    await logActivity(task.workspace_id, task.completed_by_agent_id ?? null, task.id, "delivery_accepted", { by: user.id });
+    return { ok: true };
+  }
   await db
     .from("tasks")
     .update({ status: "done", completed_at: now, claimed_by: null, lease_expires_at: null, result_summary: summary, completed_by_agent_id: null })
@@ -470,6 +479,119 @@ async function finishRun(loop: Loop, run: LoopRun, taskId: string | null, status
     await db.from("loops").update({ is_active: false }).eq("id", loop.id).eq("workspace_id", loop.workspace_id);
   }
   await logActivity(loop.workspace_id, null, taskId, "loop_completed", { loop: loop.slug, run_id: run.id, status });
+  if (status === "done" || status === "failed") await deliverFinishedRun(loop, { ...run, status }, taskId, status);
+}
+
+/** One inbox note per finished run. Step approvals stay separate. A cancelled run does not write one. */
+export async function deliverFinishedRun(loop: Loop, run: LoopRun, taskId: string | null, status: "done" | "failed") {
+  const steps = await stepsFor(loop.id, loop.workspace_id);
+  const last = steps.length ? steps[steps.length - 1] : null;
+  if (status === "done" && last?.kind === "approval") return { created: false as const };
+  const open = await db
+    .from("tasks")
+    .select("id")
+    .eq("workspace_id", loop.workspace_id)
+    .eq("loop_run_id", run.id)
+    .eq("system_kind", "loop_delivery")
+    .eq("status", "awaiting_human")
+    .limit(1);
+  if (open.error) throw new HubError(open.error.message, 500);
+  if ((open.data ?? []).length) return { created: false as const };
+  const finished = taskId
+    ? ((await db.from("tasks").select("*").eq("id", taskId).eq("workspace_id", loop.workspace_id).maybeSingle()).data as Task | null)
+    : null;
+  const agentId = finished?.assignee_agent_id ?? finished?.claimed_by ?? last?.agent_id ?? null;
+  const agent = agentId
+    ? ((await db.from("agents").select("name").eq("id", agentId).eq("workspace_id", loop.workspace_id).maybeSingle()).data as { name?: string } | null)
+    : null;
+  const agentName = agent?.name?.trim() || "Your assistant";
+  const summary = finished?.result_summary?.trim() || "";
+  const outcome = summary || "The last step did not leave a written summary. The files are attached.";
+  const title = status === "done" ? `${loop.name}: finished` : `${loop.name}: stopped`;
+  const opening = status === "done"
+    ? `I finished ${loop.name}. Here is what came out of it.`
+    : `I had to stop ${loop.name} before it was finished.`;
+  const brief = `From ${agentName} · ${loop.name}\n\n${opening}\n\n${outcome}`;
+  const now = new Date().toISOString();
+  const inserted = await db
+    .from("tasks")
+    .insert({
+      workspace_id: loop.workspace_id,
+      title,
+      brief,
+      status: "awaiting_human",
+      priority: 2,
+      assignee_agent_id: agentId,
+      is_human: true,
+      system_kind: "loop_delivery",
+      loop_run_id: run.id,
+      stage_index: finished?.stage_index ?? last?.position ?? run.current_stage,
+      result_summary: summary,
+      completed_by_agent_id: agentId,
+      input_artifact_ids: [],
+      output_artifact_ids: [],
+      created_at: now,
+      updated_at: now,
+    })
+    .select("id")
+    .single();
+  if (inserted.error || !inserted.data) throw new HubError(inserted.error?.message ?? "Could not leave the inbox note", 500);
+  await logActivity(loop.workspace_id, agentId, (inserted.data as { id: string }).id, "loop_delivered", { run_id: run.id, status });
+  return { created: true as const, id: (inserted.data as { id: string }).id };
+}
+
+/** The last step of a loop failed. Close the run and leave one inbox note. Earlier steps keep the old failure path. */
+export async function failLastLoopStep(task: Task, summary: string): Promise<boolean> {
+  if (!task.loop_run_id || task.stage_index == null || !task.workspace_id) return false;
+  const run = (await db.from("loop_runs").select("*").eq("id", task.loop_run_id).eq("workspace_id", task.workspace_id).maybeSingle()).data as LoopRun | null;
+  if (!run || run.status !== "running") return false;
+  const loop = (await db.from("loops").select("*").eq("id", run.loop_id).eq("workspace_id", task.workspace_id).maybeSingle()).data as Loop | null;
+  if (!loop) return false;
+  const steps = await stepsFor(loop.id, task.workspace_id);
+  if (steps.some((step) => step.position === (task.stage_index ?? 0) + 1)) return false;
+  const now = new Date().toISOString();
+  await db
+    .from("tasks")
+    .update({ status: "failed", claimed_by: null, lease_expires_at: null, result_summary: summary, updated_at: now })
+    .eq("id", task.id)
+    .eq("workspace_id", task.workspace_id);
+  await logActivity(task.workspace_id, task.assignee_agent_id, task.id, "failed", { summary });
+  await finishRun(loop, run, task.id, "failed");
+  return true;
+}
+
+export async function dismissLoopDelivery(input: { userId: string; workspaceId: string; taskId: string }) {
+  const task = await loadDelivery(input.userId, input.workspaceId, input.taskId);
+  const updated = await db.from("tasks").update({ status: "cancelled", updated_at: new Date().toISOString() }).eq("id", task.id).eq("workspace_id", input.workspaceId).eq("status", "awaiting_human");
+  if (updated.error) throw new HubError(updated.error.message, 500);
+  await logActivity(input.workspaceId, null, task.id, "delivery_dismissed", { by: input.userId });
+  return { id: task.id, status: "cancelled" as const };
+}
+
+export async function requestLoopDeliveryChanges(input: { userId: string; workspaceId: string; taskId: string; note: string }) {
+  const task = await loadDelivery(input.userId, input.workspaceId, input.taskId);
+  if (!task.loop_run_id) throw new HubError("This note is not attached to a run", 409);
+  const run = (await db.from("loop_runs").select("*").eq("id", task.loop_run_id).eq("workspace_id", input.workspaceId).maybeSingle()).data as LoopRun | null;
+  const loop = run ? ((await db.from("loops").select("*").eq("id", run.loop_id).eq("workspace_id", input.workspaceId).maybeSingle()).data as Loop | null) : null;
+  if (!run || !loop) throw new HubError("Not found", 404);
+  const steps = await stepsFor(loop.id, input.workspaceId);
+  const position = task.stage_index ?? run.current_stage;
+  const step = [...steps].reverse().find((item) => item.kind === "agent" && item.position <= position) ?? steps.find((item) => item.kind === "agent");
+  if (!step) throw new HubError("There is no assistant step to send this back to", 409);
+  await db.from("loop_runs").update({ status: "running", completed_at: null }).eq("id", run.id).eq("workspace_id", input.workspaceId);
+  await db.from("loops").update({ is_active: true }).eq("id", loop.id).eq("workspace_id", input.workspaceId);
+  const rework = await requestRework({ userId: input.userId, workspaceId: input.workspaceId, loopRunId: run.id, stepPosition: step.position, note: input.note });
+  await db.from("tasks").update({ status: "cancelled", updated_at: new Date().toISOString() }).eq("id", task.id).eq("workspace_id", input.workspaceId);
+  return rework;
+}
+
+async function loadDelivery(userId: string, workspaceId: string, taskId: string): Promise<Task> {
+  await requireMembership(userId, workspaceId);
+  const found = await db.from("tasks").select("*").eq("id", taskId).eq("workspace_id", workspaceId).maybeSingle();
+  if (found.error) throw new HubError(found.error.message, 500);
+  const task = found.data as Task | null;
+  if (!task || task.system_kind !== "loop_delivery" || task.status !== "awaiting_human") throw new HubError("Not found", 404);
+  return task;
 }
 
 async function openStep(loop: Loop, run: LoopRun, steps: LoopStepRow[], step: LoopStepRow, from: Task | null, feedback?: string) {
@@ -674,7 +796,7 @@ export async function requestRework(input: { userId: string; workspaceId: string
     .eq("workspace_id", input.workspaceId)
     .eq("loop_run_id", run.id)
     .eq("stage_index", input.stepPosition)
-    .eq("status", "done")
+    .in("status", ["done", "failed"])
     .order("completed_at", { ascending: false })
     .limit(1);
   if (done.error) throw new HubError(done.error.message, 500);
