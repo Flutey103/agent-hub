@@ -42,7 +42,6 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     ["General", paths.general],
     ["Agents", paths.agents],
     ["Analytics", paths.analytics],
-    ["Activity", paths.activity],
     ["Settings", paths.settings],
   ] as const
 
