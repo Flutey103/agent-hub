@@ -131,6 +131,7 @@ export default function TaskDetailPage() {
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
             <StatusLabel status={task.status} />
+            {task.status === "done" ? <span>Done by {named(task.completed_by_agent_id ?? null)?.name ?? "you"}</span> : null}
             <span>{PRIORITY_LABEL[task.priority]}</span>
             <span className="inline-flex items-center gap-1.5">
               Assignee {assignee ? <AgentIdentity agent={assignee} /> : task.is_human ? "You" : (task.assignee_capability ?? "Anyone")}

@@ -60,6 +60,8 @@ test("a design system is saved, shared once, and stored again by the agent", asy
   const stored = await upsertDesignSystem(person(), { taskId: first.task.id, id: saved.id, name: "Northwind", payload: starterTokens() });
   assert.equal(stored.status, "done");
   assert.equal(memory.rows("tasks")[0].status, "done");
+  assert.equal(memory.rows("tasks")[0].completed_by_agent_id, CLAUDE);
+  assert.equal(memory.rows("activity").find((row) => row.event === "completed")?.agent_id, CLAUDE);
   assert.equal(memory.rows("design_system_versions").length, 3);
 });
 

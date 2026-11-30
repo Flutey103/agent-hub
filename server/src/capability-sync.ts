@@ -10,6 +10,7 @@ import {
   type CapabilityReport,
   type SelfTaskId,
 } from "../../shared/capability-report.js";
+import { recordAgentCompletion } from "./completion.js";
 import { db, HubError } from "./db.js";
 import { requireMembership } from "./tenant.js";
 import type { Agent, Task } from "./types.js";
@@ -135,5 +136,6 @@ export async function storeCapabilityReport(agent: Agent, taskId: string, raw: u
     .update({ status: "done", completed_at: now, claimed_by: null, lease_expires_at: null, result_summary: `${report.connections.length} apps, ${report.skills.length} skills` })
     .eq("id", task.id)
     .eq("workspace_id", agent.workspace_id);
+  await recordAgentCompletion({ workspaceId: agent.workspace_id, agentId: agent.id, taskId: task.id, detail: { source: "report_capabilities" } });
   return { ok: true, snapshot_id: (saved.data as { id: string }).id, status: "done" as const };
 }

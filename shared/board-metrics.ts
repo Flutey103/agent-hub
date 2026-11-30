@@ -50,6 +50,13 @@ export function summarizeBoardWeeks(events: BoardMetricEvent[], now = new Date()
   return { thisWeek, lastWeek };
 }
 
+/** Hub completions live on activity, not the personal-board event log. */
+export function completionEventsFromActivity(rows: { event: string; agent_id: string | null; created_at: string }[]): BoardMetricEvent[] {
+  return rows
+    .filter((row) => row.event === "completed")
+    .map((row) => ({ event: row.agent_id ? "agent_completed" : "human_completed", created_at: row.created_at }));
+}
+
 export function handedToAiTrend(current: number, previous: number): string {
   const delta = current - previous;
   if (delta === 0) return "Same as last week";

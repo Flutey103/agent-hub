@@ -479,6 +479,7 @@ async function finishOpenAvatarTasks(agent: Agent): Promise<string[]> {
         claimed_by: null,
         lease_expires_at: null,
         result_summary: "Avatar uploaded with set_my_avatar.",
+        completed_by_agent_id: agent.id,
       })
       .eq("id", task.id)
       .eq("workspace_id", agent.workspace_id);

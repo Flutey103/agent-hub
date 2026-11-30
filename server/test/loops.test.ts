@@ -231,6 +231,8 @@ test("a loop step is claimed in order, approved in the inbox, and can be sent ba
   );
   manualRow.is_active = true;
   await hub.completeTask(person(CLAUDE, "claude"), { task_id: String(waiting.id), summary: "Done once." });
+  assert.equal(memory.rows("tasks").find((row) => row.id === waiting.id)?.completed_by_agent_id, CLAUDE);
+  assert.equal(memory.rows("activity").find((row) => row.task_id === waiting.id && row.event === "completed")?.agent_id, CLAUDE);
   assert.equal(manualRow.is_active, false);
   assert.equal(memory.rows("loop_runs").filter((row) => row.loop_id === manual.id && row.status === "running").length, 0);
 

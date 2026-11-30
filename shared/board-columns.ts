@@ -31,6 +31,16 @@ export interface WorkCard {
   rawStatus: string
   loopRunId: string | null
   stepPosition: number | null
+  /** Set when an assistant finished a shared task. */
+  completedByAgentId: string | null
+}
+
+/** Short label for a finished card. Failed work is not "done by" anyone. */
+export function doneByLabel(input: { rawStatus: string; completedBy: "human" | "agent" | null; agentName: string | null }): string | null {
+  if (input.rawStatus !== "done") return null
+  if (input.completedBy === "human") return "you"
+  if (input.completedBy === "agent" || input.agentName) return input.agentName ?? "an assistant"
+  return "you"
 }
 
 export interface BoardFilters {

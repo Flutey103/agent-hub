@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { columnForBoard, columnForHub, hubKind, matchesFilters, statusChoices, type WorkCard } from "../../shared/board-columns.js"
+import { columnForBoard, columnForHub, doneByLabel, hubKind, matchesFilters, statusChoices, type WorkCard } from "../../shared/board-columns.js"
 
 test("board and hub work land in columns from their real state", () => {
   assert.equal(columnForBoard({ status: "inbox" }).column, "todo")
@@ -42,6 +42,7 @@ test("filters combine and a loop card is not treated as movable", () => {
     rawStatus: "claimed",
     loopRunId: "run-1",
     stepPosition: 0,
+    completedByAgentId: null,
   }
   assert.equal(card.movable, false)
   assert.equal(matchesFilters(card, { assignee: "claude", kind: "loop", loop: "loop-1", status: "progress", priority: "2", due: "none", q: "digest" }), true)
@@ -55,4 +56,7 @@ test("filters combine and a loop card is not treated as movable", () => {
   const approval = statusChoices({ kind: "approval", column: "review", rawStatus: "open" })
   assert.equal(approval[0]?.id, "approve")
   assert.equal(approval.find((choice) => choice.id === "rework")?.needsNote, true)
+  assert.equal(doneByLabel({ rawStatus: "done", completedBy: "agent", agentName: "Claude" }), "Claude")
+  assert.equal(doneByLabel({ rawStatus: "done", completedBy: "human", agentName: null }), "you")
+  assert.equal(doneByLabel({ rawStatus: "failed", completedBy: "agent", agentName: "Claude" }), null)
 })

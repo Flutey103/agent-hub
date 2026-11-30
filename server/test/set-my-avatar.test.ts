@@ -120,6 +120,8 @@ test("set_my_avatar stores only the calling agent's image and completes its open
   assert.equal(store.values.get(avatarCacheKey(AGENT))?.source, "upload");
   assert.equal(store.values.has(avatarCacheKey(OTHER_AGENT)), false);
   assert.equal(memory.rows("tasks").find((row) => row.id === created.id)?.status, "done");
+  assert.equal(memory.rows("tasks").find((row) => row.id === created.id)?.completed_by_agent_id, AGENT);
+  assert.equal(memory.rows("activity").find((row) => row.task_id === created.id && row.event === "completed")?.agent_id, AGENT);
   assert.match(String(memory.rows("tasks").find((row) => row.id === created.id)?.result_summary), /set_my_avatar/);
 
   memory.rows("tasks").push({
