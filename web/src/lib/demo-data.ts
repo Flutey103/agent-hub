@@ -475,6 +475,20 @@ export const demoLoops: Loop[] = [
     stages: [{ name: "Digest", brief: "Summarise overnight mail.", capability: "web-research" }],
   },
   {
+    id: "loop-sweep",
+    slug: "inbox-sweep",
+    name: "Inbox sweep (sample)",
+    description: "Sample loop. Hourly, and runs are allowed to stack. Claude only checks in once a day.",
+    overlap_policy: "stack",
+    max_queued: 5,
+    cron: "0 * * * *",
+    next_run_at: ago(20 * minute),
+    is_active: true,
+    schedule_kind: "hourly",
+    schedule_timezone: "Europe/London",
+    stages: [{ name: "Sweep", brief: "Clear the overnight queue.", capability: "editing" }],
+  },
+  {
     id: "loop-paused",
     slug: "catalog-retry",
     name: "Catalog retry (sample)",
@@ -518,6 +532,15 @@ export const demoLoopSteps = [
     kind: "agent" as const,
     title: "Summarise overnight mail (sample)",
     instructions: "Sample step. One short note from overnight mail.",
+    agent_id: "agent-claude",
+  },
+  {
+    id: "step-sweep",
+    loop_id: "loop-sweep",
+    position: 0,
+    kind: "agent" as const,
+    title: "Sweep the queue (sample)",
+    instructions: "Sample step. Clear anything still waiting.",
     agent_id: "agent-claude",
   },
   {
@@ -610,14 +633,23 @@ export const demoServiceEvents = [
   { id: "svc-2", agent_id: "agent-grok", loop_id: "loop-weekly", kind: "skipped" as const, slot_at: ago(4 * 60 * minute), created_at: ago(4 * 60 * minute) },
   { id: "svc-3", agent_id: "agent-grok", loop_id: "loop-weekly", kind: "late" as const, slot_at: ago(3 * 60 * minute), created_at: ago(3 * 60 * minute) },
   { id: "svc-4", agent_id: "agent-grok", loop_id: "loop-weekly", kind: "offered" as const, slot_at: ago(2 * 60 * minute), created_at: ago(2 * 60 * minute) },
+  { id: "svc-5", agent_id: "agent-claude", loop_id: "loop-digest", kind: "picked_up" as const, slot_at: ago(60 * minute), created_at: ago(60 * minute) },
 ]
 
 export const demoServiceNotices = [
   {
     id: "notice-grok",
     agent_id: "agent-grok",
+    kind: "missing_runs" as const,
     headline: "Missing loop runs",
     body: "Grok's check-ins should be often enough, but they are not arriving. Check that the scheduled task is actually running.",
+  },
+  {
+    id: "notice-claude",
+    agent_id: "agent-claude",
+    kind: "load" as const,
+    headline: "Check-ins are too far apart",
+    body: "Add more scheduled check-ins in Claude, e.g. every 1 hour to match your loops.",
   },
 ]
 
@@ -701,6 +733,9 @@ export const demoRuns: LoopRun[] = [
     loop_id: "loop-digest",
     status: "running",
     current_stage: 0,
+    exclusive: false,
+    available_at: ago(3 * 60 * minute),
+    picked_up_at: null,
     started_at: ago(3 * 60 * minute),
     completed_at: null,
   },
@@ -709,6 +744,8 @@ export const demoRuns: LoopRun[] = [
     loop_id: "loop-digest",
     status: "running",
     current_stage: 0,
+    exclusive: false,
+    available_at: ago(2 * 60 * minute),
     started_at: ago(2 * 60 * minute),
     completed_at: null,
   },
@@ -717,6 +754,8 @@ export const demoRuns: LoopRun[] = [
     loop_id: "loop-digest",
     status: "running",
     current_stage: 0,
+    exclusive: false,
+    available_at: ago(60 * minute),
     started_at: ago(60 * minute),
     completed_at: null,
   },
@@ -900,3 +939,61 @@ export const demoToolCalls: ToolCall[] = [
   ...callsOn(6, 4, "agent-claude", "complete_task"),
   ...callsOn(12, 3, "agent-grok", "list_my_tasks"),
 ]
+
+for (let day = 0; day < 21; day += 1) {
+  const at = ago(day * 24 * 60 * minute)
+  demoActivity.push(
+    { id: 100 + day, agent_id: "agent-claude", task_id: `sample-claude-${day}`, event: "completed", detail: {}, created_at: at },
+    { id: 200 + day, agent_id: "agent-grok", task_id: `sample-grok-${day}`, event: day % 5 === 0 ? "released" : "completed", detail: {}, created_at: at },
+  )
+  if (day % 4 === 0) demoActivity.push({ id: 300 + day, agent_id: "agent-claude", task_id: `sample-fail-${day}`, event: "failed", detail: {}, created_at: at })
+  demoToolCalls.push({ id: 400 + day, agent_id: "agent-claude", task_id: null, tool: "list_my_tasks", ok: true, duration_ms: 40, input_tokens: null, output_tokens: null, created_at: at })
+  for (let hour = 0; hour < 4; hour += 1) {
+    demoToolCalls.push({ id: 500 + day * 10 + hour, agent_id: "agent-grok", task_id: null, tool: "list_my_tasks", ok: true, duration_ms: 30, input_tokens: null, output_tokens: null, created_at: ago((day * 24 + hour) * 60 * minute) })
+  }
+  demoServiceEvents.push({
+    id: `svc-sample-${day}`,
+    agent_id: day % 3 === 0 ? "agent-grok" : "agent-claude",
+    loop_id: day % 3 === 0 ? "loop-weekly" : "loop-sweep",
+    kind: day % 6 === 0 ? "late" as const : day % 5 === 0 ? "skipped" as const : "picked_up" as const,
+    slot_at: at,
+    created_at: at,
+  })
+  demoTasks.push({
+    id: `sample-claude-${day}`,
+    title: "Sample finished task",
+    brief: "Sample.",
+    acceptance_criteria: null,
+    status: "done",
+    priority: 3,
+    assignee_capability: null,
+    assignee_agent_id: "agent-claude",
+    is_human: false,
+    claimed_by: null,
+    lease_expires_at: null,
+    claim_count: 1,
+    scheduled_for: null,
+    due_at: null,
+    parent_task_id: null,
+    loop_run_id: null,
+    stage_index: null,
+    review_by_capability: null,
+    input_artifact_ids: [],
+    output_artifact_ids: [],
+    result_summary: "Sample.",
+    completed_at: at,
+    created_at: ago(day * 24 * 60 * minute + 2 * 60 * minute),
+    updated_at: at,
+  })
+  demoRuns.push({
+    id: `run-sample-${day}`,
+    loop_id: "loop-sweep",
+    status: "done",
+    current_stage: 0,
+    exclusive: false,
+    available_at: ago(day * 24 * 60 * minute + 45 * minute),
+    picked_up_at: at,
+    started_at: ago(day * 24 * 60 * minute + 45 * minute),
+    completed_at: at,
+  })
+}

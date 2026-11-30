@@ -17,9 +17,10 @@ import { Select } from "@/components/ui/menu"
 import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverPost, serverSend } from "@/lib/api"
 import type { SelfTaskId } from "../../../shared/capability-report"
-import { useActivity, useAgents, useCapabilitySnapshots, useLoops, useServiceEvents, useSystemTasks, useToolCalls } from "@/lib/queries"
+import { useActivity, useAgents, useCapabilitySnapshots, useLoopSteps, useLoops, useServiceEvents, useSystemTasks, useToolCalls } from "@/lib/queries"
 import { SERVER_URL, supabase } from "@/lib/supabase"
 import { usePreviewLock } from "@/lib/task-actions"
+import { loadMismatch } from "../../../shared/analytics"
 import { cadenceHours, serviceSuggestion, serviceWindow } from "../../../shared/service-flag"
 import { checkInSummary } from "@/lib/check-in"
 import { timeAgo, type Agent, type ToolCall } from "@/lib/types"
@@ -304,6 +305,7 @@ function AgentProfile({
   const qc = useQueryClient()
   const service = useServiceEvents()
   const loopList = useLoops()
+  const stepList = useLoopSteps()
   const [website, setWebsite] = useState(agent.website_url ?? "")
   const [imageUrl, setImageUrl] = useState(agent.oauth_client_id ? "" : (agent.logo_uri ?? ""))
   const [rename, setRename] = useState(agent.name)
@@ -326,6 +328,11 @@ function AgentProfile({
         overdue: pickup.overdue,
       }).body
     : null
+  const advice = loadMismatch({
+    agent,
+    loops: loopList.data ?? [],
+    steps: (stepList.data ?? []).map((step) => ({ loop_id: step.loop_id, position: step.position, kind: step.kind, agent_id: step.agent_id })),
+  })
 
   async function saveName(event: FormEvent) {
     event.preventDefault()
@@ -397,9 +404,20 @@ function AgentProfile({
           {suggestion}
         </p>
       ) : null}
-      <Button variant="outline" className="w-full" asChild>
-        <Link to={paths.checkIns(agent.id)}>Set up check-ins</Link>
-      </Button>
+      {advice ? (
+        <p className="text-sm text-amber-800 dark:text-amber-200">
+          <span className="mr-2 rounded-full bg-amber-200 px-2 py-0.5 text-xs font-medium text-amber-950">{advice.headline}</span>
+          {advice.body}
+        </p>
+      ) : null}
+      <div className="grid gap-2 sm:grid-cols-2">
+        <Button variant="outline" asChild>
+          <Link to={paths.checkIns(agent.id)}>Set up check-ins</Link>
+        </Button>
+        <Button variant="outline" asChild>
+          <Link to={paths.agentAnalytics(agent.id)}>Analytics</Link>
+        </Button>
+      </div>
       <section className="space-y-2">
         <h3 className="text-sm font-medium">{setup ? `Reconnect ${setup.name}` : "Setup"}</h3>
         <ol className="list-decimal space-y-1 pl-4 text-sm text-muted-foreground">

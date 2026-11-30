@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect } from "react"
-import { demoActivity, demoAgents, demoApprovals, demoArtifacts, demoBoardEvents, demoBoardTasks, demoCapabilitySnapshots, demoFacts, demoLoopSteps, demoLoops, demoMembers, demoNotes, demoRuns, demoServiceEvents, demoServiceNotices, demoSystemTasks, demoTasks, demoToolCalls } from "./demo-data"
+import { demoActivity, demoAgents, demoApprovals, demoArtifacts, demoBoardEvents, demoBoardTasks, demoCapabilitySnapshots, demoFacts, demoLoopSteps, demoLoops, demoMembers, demoNotes, demoReworks, demoRuns, demoServiceEvents, demoServiceNotices, demoSystemTasks, demoTasks, demoToolCalls } from "./demo-data"
 import { serverSend } from "./api"
 import { supabase } from "./supabase"
 import type { ServiceEvent } from "../../../shared/service-flag"
@@ -208,9 +208,9 @@ export function useServiceNotices() {
     queryKey: ["service-notices", workspaceId, demo],
     queryFn: async () => {
       if (demo) return inDemoWorkspace(workspaceId) ? demoServiceNotices : []
-      const { data, error } = await supabase.from("agent_service_notices").select("id, agent_id, headline, body").eq("workspace_id", workspaceId).order("created_at", { ascending: false })
+      const { data, error } = await supabase.from("agent_service_notices").select("id, agent_id, kind, headline, body").eq("workspace_id", workspaceId).order("created_at", { ascending: false })
       if (error) return []
-      return (data ?? []) as { id: string; agent_id: string; headline: string; body: string }[]
+      return (data ?? []) as { id: string; agent_id: string; kind?: string; headline: string; body: string }[]
     },
   })
 }
@@ -281,6 +281,36 @@ export function useMembers() {
       const { data, error } = await supabase.from("workspace_members").select("user_id, role").eq("workspace_id", workspaceId)
       if (error) throw new Error(error.message)
       return (data ?? []) as Member[]
+    },
+  })
+}
+
+export function useApprovalHistory() {
+  const { workspaceId, demo } = useWorkspace()
+  return useQuery({
+    queryKey: ["approval-history", workspaceId, demo],
+    queryFn: async () => {
+      if (demo) return inDemoWorkspace(workspaceId) ? demoApprovals.map((row) => ({ id: row.id, agent_id: "agent-claude", status: row.status, created_at: agoSafe(row), resolved_at: row.status === "open" ? null : agoSafe(row) })) : []
+      const { data, error } = await supabase.from("loop_approvals").select("id, agent_id, status, created_at, resolved_at").eq("workspace_id", workspaceId).order("created_at", { ascending: false }).limit(500)
+      if (error) return []
+      return (data ?? []) as { id: string; agent_id: string | null; status: string; created_at: string; resolved_at: string | null }[]
+    },
+  })
+}
+
+function agoSafe(row: { created_at?: string }): string {
+  return row.created_at ?? new Date().toISOString()
+}
+
+export function useReworkHistory() {
+  const { workspaceId, demo } = useWorkspace()
+  return useQuery({
+    queryKey: ["rework-history", workspaceId, demo],
+    queryFn: async () => {
+      if (demo) return inDemoWorkspace(workspaceId) ? demoReworks.map((row) => ({ id: row.id, agent_id: "agent-claude" as string | null, created_at: row.created_at })) : []
+      const { data, error } = await supabase.from("loop_reworks").select("id, agent_id, created_at").eq("workspace_id", workspaceId).order("created_at", { ascending: false }).limit(500)
+      if (error) return []
+      return (data ?? []) as { id: string; agent_id: string | null; created_at: string }[]
     },
   })
 }

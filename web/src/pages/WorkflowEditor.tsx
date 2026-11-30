@@ -13,10 +13,11 @@ import { Field, Input, Textarea } from "@/components/ui/input"
 import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverPost, serverSend } from "@/lib/api"
 import { demoApprovals, demoLoopSteps, demoRuns, sampleSketch } from "@/lib/demo-data"
-import { useAgents } from "@/lib/queries"
+import { useAgents, useLoopSteps, useLoops } from "@/lib/queries"
 import { usePreviewLock } from "@/lib/task-actions"
 import { timeAgo } from "@/lib/types"
 import { cn, usePageTitle } from "@/lib/utils"
+import { loadMismatch } from "../../../shared/analytics"
 import { checkInSummary } from "@/lib/check-in"
 import { usePaths, useWorkspace } from "@/lib/workspace"
 
@@ -67,6 +68,8 @@ export default function WorkflowEditorPage() {
   const { workspaceId, demo } = useWorkspace()
   const locked = usePreviewLock()
   const agentsQuery = useAgents()
+  const loopList = useLoops()
+  const stepList = useLoopSteps()
   const [name, setName] = useState("")
   const [steps, setSteps] = useState<DraftStep[]>([])
   const [loaded, setLoaded] = useState(false)
@@ -271,6 +274,25 @@ export default function WorkflowEditorPage() {
       })()}
       {error ? <ErrorText message={error} /> : null}
       <LoopScheduleForm value={schedule} onChange={setSchedule} overlap={overlap} maxQueued={maxQueued} onOverlap={(next, cap) => { setOverlap(next); setMaxQueued(cap) }} />
+      {overlap === "stack" && schedule.kind !== "manual" && id ? (
+        <div className="mt-3 space-y-2">
+          {agents.map((agent) => {
+            const advice = loadMismatch({
+              agent,
+              loops: [
+                ...(loopList.data ?? []).filter((loop) => loop.id !== id && loop.is_active),
+                { id, name: name || "This loop", is_active: true, schedule_kind: schedule.kind, schedule_interval: schedule.interval ?? null, overlap_policy: overlap, max_queued: maxQueued },
+              ],
+              steps: [
+                ...(stepList.data ?? []).filter((step) => step.loop_id !== id).map((step) => ({ loop_id: step.loop_id, position: step.position, kind: step.kind, agent_id: step.agent_id })),
+                ...steps.map((step, index) => ({ loop_id: id, position: index, kind: step.kind, agent_id: step.agent_id || null })),
+              ],
+            })
+            if (!advice) return null
+            return <p key={agent.id} className="text-sm text-amber-800 dark:text-amber-200">{agent.name}: {advice.body}</p>
+          })}
+        </div>
+      ) : null}
       <Button
         className="mt-3 w-full sm:w-auto"
         disabled={busy}
