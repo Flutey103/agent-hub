@@ -1,10 +1,12 @@
 /**
  * Which setup card an agent belongs on.
- * A host from the connection key wins. Otherwise the provider does.
- * claude.ai / anthropic, chatgpt.com / openai, grok.com / x.ai.
+ * A grok.com or x.ai host is Grok. Grok Bot is separate: its connector is the
+ * Cursor one (cursor.com, client name Cursor) or a name that says Grok Bot.
+ * Otherwise a known host wins, then the provider.
+ * claude.ai / anthropic, chatgpt.com / openai, grok.com / x.ai, Grok Bot.
  */
 
-export type ConnectorId = "claude" | "chatgpt" | "grok"
+export type ConnectorId = "claude" | "chatgpt" | "grok" | "grok-bot"
 
 export interface ConnectorMatch {
   id: string
@@ -16,12 +18,38 @@ export interface ConnectorMatch {
   is_active?: boolean
   last_seen_at?: string | null
   name?: string
+  /** Platform from the latest capability snapshot, when the page has one. */
+  platform?: string | null
 }
 
 const CONNECTORS: { id: ConnectorId; providers: string[]; hosts: string[] }[] = [
   { id: "claude", providers: ["anthropic"], hosts: ["claude.ai"] },
   { id: "chatgpt", providers: ["openai"], hosts: ["chatgpt.com"] },
   { id: "grok", providers: ["xai", "x.ai"], hosts: ["grok.com", "x.ai"] },
+  { id: "grok-bot", providers: [], hosts: [] },
+]
+
+export const CONNECTOR_CARDS: { id: ConnectorId; name: string; steps: string[] }[] = [
+  {
+    id: "claude",
+    name: "Claude",
+    steps: ["Open Settings, then Connectors.", "Add a custom connector.", "Paste the MCP URL.", "Sign in when asked and approve the assistant."],
+  },
+  {
+    id: "chatgpt",
+    name: "ChatGPT",
+    steps: ["Open Settings, then Apps or Connectors.", "Create a new app.", "Paste the same MCP URL.", "Approve it on the consent screen."],
+  },
+  {
+    id: "grok",
+    name: "Grok",
+    steps: ["On grok.com, add the MCP URL as a custom connector.", "Or call the REST tools with an API key as Authorization: Bearer ah_….", "Approve the connector if the browser asks."],
+  },
+  {
+    id: "grok-bot",
+    name: "Grok Bot",
+    steps: ["In the Grok Bot app, add the MCP URL as a custom connector.", "Or call the REST tools with an API key as Authorization: Bearer ah_….", "Approve the assistant when the hub asks."],
+  },
 ]
 
 export function publicHost(value: string | null | undefined): string | null {
@@ -56,7 +84,31 @@ function hostsOf(agent: ConnectorMatch): string[] {
     .filter((host): host is string => Boolean(host))
 }
 
+function localPart(connectionKey: string | null | undefined): string {
+  if (!connectionKey) return ""
+  const at = connectionKey.lastIndexOf("@")
+  return (at < 0 ? connectionKey : connectionKey.slice(0, at)).toLowerCase()
+}
+
+function onHost(hosts: string[], target: string): boolean {
+  return hosts.some((host) => hostMatches(host, target))
+}
+
+/** Name, connection key, or reported platform that means the Grok Bot app. */
+export function isGrokBot(agent: ConnectorMatch): boolean {
+  const hosts = hostsOf(agent)
+  if (onHost(hosts, "grok.com") || onHost(hosts, "x.ai")) return false
+  const label = `${localPart(agent.connection_key)} ${agent.name ?? ""} ${agent.platform ?? ""}`
+  if (/grok[\s-]*bot|grokbot|cursor[\s-]*grok/i.test(label)) return true
+  const platform = (agent.platform ?? "").trim().toLowerCase()
+  const onCursor = onHost(hosts, "cursor.com")
+  if (onCursor && (platform === "grok" || /^grok\b/i.test(agent.name ?? ""))) return true
+  const provider = (agent.provider ?? "").trim().toLowerCase()
+  return platform === "grok" && (provider === "other" || provider === "")
+}
+
 export function connectorFor(agent: ConnectorMatch): ConnectorId | null {
+  if (isGrokBot(agent)) return "grok-bot"
   const hosts = hostsOf(agent)
   const byHost = CONNECTORS.find((connector) => hosts.some((host) => connector.hosts.some((target) => hostMatches(host, target))))
   if (byHost) return byHost.id
@@ -66,7 +118,7 @@ export function connectorFor(agent: ConnectorMatch): ConnectorId | null {
 }
 
 export function groupConnectors<T extends ConnectorMatch>(agents: T[]): Record<ConnectorId | "other", T[]> {
-  const groups: Record<ConnectorId | "other", T[]> = { claude: [], chatgpt: [], grok: [], other: [] }
+  const groups: Record<ConnectorId | "other", T[]> = { claude: [], chatgpt: [], grok: [], "grok-bot": [], other: [] }
   for (const agent of agents) {
     const id = connectorFor(agent)
     groups[id ?? "other"].push(agent)

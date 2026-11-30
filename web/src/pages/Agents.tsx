@@ -8,12 +8,13 @@ import { DeleteIconButton } from "@/components/delete-icon-button"
 import { AvatarUpload } from "@/components/avatar-upload"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
+import { CONNECTOR_CARDS, connectorFor } from "../../../shared/connectors"
 import { CAPABILITY_PRESETS } from "@/lib/capabilities"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { Button } from "@/components/ui/button"
 import { Field, Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/menu"
-import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
+import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverPost, serverSend } from "@/lib/api"
 import type { SelfTaskId } from "../../../shared/capability-report"
 import { useActivity, useAgents, useCapabilitySnapshots, useLoops, useServiceEvents, useSystemTasks, useToolCalls } from "@/lib/queries"
@@ -54,8 +55,6 @@ export default function AgentsPage() {
   const qc = useQueryClient()
   const locked = usePreviewLock()
   const agents = useAgents()
-  const service = useServiceEvents()
-  const loopList = useLoops()
   const catalogues = useCapabilitySnapshots()
   const systemTasks = useSystemTasks()
   const calls = useToolCalls()
@@ -199,7 +198,7 @@ export default function AgentsPage() {
             {copied ? "Copied" : "Copy"}
           </Button>
         </div>
-        <ConnectorCards agents={rows} />
+        <ConnectorCards agents={rows} onOpen={setProfile} />
       </section>
 
       <section className="space-y-3 rounded-lg border p-4">
@@ -239,78 +238,6 @@ export default function AgentsPage() {
           </div>
         ) : null}
       </section>
-
-      {rows.length === 0 ? (
-        <EmptyState title="No assistants yet" body="Connect one with the URL above. The card turns live after the first tool call." />
-      ) : (
-        <div className="grid gap-3 md:grid-cols-2">
-          {rows.map((agent) => (
-            <article key={agent.id} className="rounded-lg border p-4">
-              <div className="flex items-start gap-1">
-                <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setProfile(agent)}>
-                  <div className="flex items-center gap-3">
-                    <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="md" />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate font-medium">{agent.name}</span>
-                        <span className={`size-2 shrink-0 rounded-full ${agent.last_seen_at ? "bg-emerald-500" : "bg-amber-500"}`} />
-                      </div>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {agent.provider} · {agent.mode} · {agent.last_seen_at ? `seen ${timeAgo(agent.last_seen_at)}` : "waiting for the first call"}
-                        {!agent.is_active ? " · inactive" : ""}
-                      </p>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {checkInSummary(agent).next ? `Next check-in ${checkInSummary(agent).next}` : checkInSummary(agent).line}
-                        {checkInSummary(agent).overdue ? <span className="ml-2 rounded-full bg-amber-200 px-2 py-0.5 font-medium text-amber-950">Overdue</span> : null}
-                      </p>
-                      {serviceWindow(service.data ?? [], agent.id).flagged ? (
-                        <p className="mt-2 text-sm text-amber-800 dark:text-amber-200">
-                          <span className="mr-2 rounded-full bg-amber-200 px-2 py-0.5 text-xs font-medium text-amber-950">Missing loop runs</span>
-                          {(() => {
-                            const miss = (service.data ?? []).find((event) => event.agent_id === agent.id && (event.kind === "skipped" || event.kind === "late"))
-                            const loop = (loopList.data ?? []).find((item) => item.id === miss?.loop_id)
-                            return serviceSuggestion({
-                              agentName: agent.name,
-                              agentHours: cadenceHours(agent.check_in_kind),
-                              loopName: loop?.name ?? null,
-                              loopHours: cadenceHours(loop?.schedule_kind, loop?.schedule_interval),
-                              overdue: checkInSummary(agent).overdue,
-                            }).body
-                          })()}{" "}
-                          <Link className="underline" to={paths.checkIns(agent.id)}>Set up check-ins</Link>
-                        </p>
-                      ) : null}
-                    </div>
-                  </div>
-                  <div className="mt-2 flex flex-wrap gap-1">
-                    {agent.capabilities.slice(0, 4).map((capability) => (
-                      <span key={capability} className="rounded-full border px-2 py-0.5 text-xs">
-                        {capability}
-                      </span>
-                    ))}
-                        {(() => {
-                          const latest = (catalogues.data ?? []).find((item) => item.agent_id === agent.id)
-                          if (!latest) return null
-                          return <span className="rounded-full border px-2 py-0.5 text-xs">{latest.payload.connections.length} apps, {latest.payload.skills.length} skills</span>
-                        })()}
-                        {agent.oauth_client_id ? <span className="rounded-full border px-2 py-0.5 text-xs">OAuth</span> : null}
-                    {agent.has_api_key ? <span className="rounded-full border px-2 py-0.5 text-xs">API key</span> : null}
-                  </div>
-                </button>
-                {!agent.is_active && canAdmin ? <DeleteIconButton label="Delete agent" onClick={() => setRemoveAgent(agent)} /> : null}
-              </div>
-              <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                <Button variant="outline" asChild>
-                  <Link to={paths.checkIns(agent.id)}>Set up check-ins</Link>
-                </Button>
-                <Button variant="outline" onClick={() => void askForAvatar(agent)}>
-                  Ask for an avatar
-                </Button>
-              </div>
-            </article>
-          ))}
-        </div>
-      )}
 
       <ResponsiveDialog open={Boolean(liveProfile)} onOpenChange={(open) => !open && setProfile(null)} title={liveProfile?.name ?? "Assistant"} description="Status, capabilities and recent actions.">
         {liveProfile ? (
@@ -375,12 +302,47 @@ function AgentProfile({
   const paths = usePaths()
   const locked = usePreviewLock()
   const qc = useQueryClient()
+  const service = useServiceEvents()
+  const loopList = useLoops()
   const [website, setWebsite] = useState(agent.website_url ?? "")
   const [imageUrl, setImageUrl] = useState(agent.oauth_client_id ? "" : (agent.logo_uri ?? ""))
+  const [rename, setRename] = useState(agent.name)
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const bars = useMemo(() => spark(calls, agent.id), [calls, agent.id])
   const recent = activity.filter((row) => row.agent_id === agent.id).slice(0, 6)
+  const pickup = checkInSummary(agent)
+  const client = connectorFor({ ...agent, platform: snapshots.find((item) => item.agent_id === agent.id)?.payload.agent.platform })
+  const setup = CONNECTOR_CARDS.find((card) => card.id === client)
+  const flagged = serviceWindow(service.data ?? [], agent.id).flagged
+  const miss = (service.data ?? []).find((event) => event.agent_id === agent.id && (event.kind === "skipped" || event.kind === "late"))
+  const loop = (loopList.data ?? []).find((item) => item.id === miss?.loop_id)
+  const suggestion = flagged
+    ? serviceSuggestion({
+        agentName: agent.name,
+        agentHours: cadenceHours(agent.check_in_kind),
+        loopName: loop?.name ?? null,
+        loopHours: cadenceHours(loop?.schedule_kind, loop?.schedule_interval),
+        overdue: pickup.overdue,
+      }).body
+    : null
+
+  async function saveName(event: FormEvent) {
+    event.preventDefault()
+    if (locked("Renaming")) return
+    const next = rename.trim()
+    if (!next || next === agent.name) return
+    setBusy(true)
+    setFormError(null)
+    const { error: updateError } = await supabase.from("agents").update({ name: next }).eq("id", agent.id).eq("workspace_id", workspaceId)
+    setBusy(false)
+    if (updateError) {
+      setFormError(updateError.message)
+      return
+    }
+    await qc.invalidateQueries({ queryKey: ["agents"] })
+    toast("Name saved")
+  }
 
   async function saveIcon(refresh: boolean) {
     if (locked(refresh ? "Refreshing the icon" : "Saving the icon")) return
@@ -405,19 +367,47 @@ function AgentProfile({
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center gap-3">
+      <div className="flex items-start gap-3">
         <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="lg" />
         <div className="min-w-0 flex-1 text-sm text-muted-foreground">
-          <p>
-            {checkInSummary(agent).line}
-            {checkInSummary(agent).overdue ? " Overdue." : ""} · {agent.mode}
-          </p>
-          <Link className="mt-1 inline-flex min-h-11 items-center text-sm underline-offset-4 hover:underline" to={paths.checkIns(agent.id)}>
-            Set up check-ins
-          </Link>
+          <p>{pickup.line}</p>
+          <div className="mt-2 flex flex-wrap gap-1">
+            <span className="rounded-full border px-2 py-0.5 text-xs">{agent.is_active ? "Connected" : "Deactivated"}</span>
+            {agent.mode === "headless" ? <span className="rounded-full border px-2 py-0.5 text-xs">Headless</span> : null}
+            {pickup.overdue ? <span className="rounded-full bg-amber-200 px-2 py-0.5 text-xs font-medium text-amber-950">Overdue</span> : null}
+            {agent.oauth_client_id ? <span className="rounded-full border px-2 py-0.5 text-xs">OAuth</span> : null}
+            {agent.has_api_key ? <span className="rounded-full border px-2 py-0.5 text-xs">API key</span> : null}
+          </div>
         </div>
         {canDelete ? <DeleteIconButton label="Delete agent" onClick={onDelete} /> : null}
       </div>
+      <form className="flex flex-col gap-2 sm:flex-row sm:items-end" onSubmit={(event) => void saveName(event)}>
+        <div className="min-w-0 flex-1">
+          <Field label="Name">
+            <Input value={rename} onChange={(event) => setRename(event.target.value)} maxLength={80} required />
+          </Field>
+        </div>
+        <Button type="submit" variant="outline" className="w-full sm:w-auto" disabled={busy || rename.trim() === agent.name}>
+          Rename
+        </Button>
+      </form>
+      {flagged ? (
+        <p className="text-sm text-amber-800 dark:text-amber-200">
+          <span className="mr-2 rounded-full bg-amber-200 px-2 py-0.5 text-xs font-medium text-amber-950">Missing loop runs</span>
+          {suggestion}
+        </p>
+      ) : null}
+      <Button variant="outline" className="w-full" asChild>
+        <Link to={paths.checkIns(agent.id)}>Set up check-ins</Link>
+      </Button>
+      <section className="space-y-2">
+        <h3 className="text-sm font-medium">{setup ? `Reconnect ${setup.name}` : "Setup"}</h3>
+        <ol className="list-decimal space-y-1 pl-4 text-sm text-muted-foreground">
+          {(setup?.steps ?? ["Paste the MCP URL from this page into the client.", "Approve the assistant when the hub asks.", "It will show here after the first tool call."]).map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ol>
+      </section>
       <AgentCapabilities
         agent={agent}
         snapshots={snapshots}

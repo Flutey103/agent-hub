@@ -31,7 +31,7 @@ export function Onboarding() {
   const handedOff = (tasks.data ?? []).some((task) => task.status === "done" && Boolean(task.result_summary))
   const steps = [
     { done: named, title: "Name the workspace after a business", detail: "Each business gets its own desk.", action: "Rename", to: paths.settings },
-    { done: connected, title: "Connect your first assistant", detail: "Paste the MCP URL into Claude, ChatGPT or Grok.", action: "Connect", to: paths.agents },
+    { done: connected, title: "Connect your first assistant", detail: "Paste the MCP URL into Claude, ChatGPT, Grok, or Grok Bot.", action: "Connect", to: paths.agents },
     {
       done: (agents.data ?? []).some((agent) => agent.check_in_kind),
       title: "Schedule your agent's check-ins",

@@ -19,6 +19,15 @@ test("a connector matches its host first, then its provider", () => {
   assert.equal(connectorFor({ id: "5", provider: "other", website_url: "https://notes.example" }), null)
 })
 
+test("Grok Bot stays off the grok.com card", () => {
+  assert.equal(connectorFor({ id: "live", name: "Grok", provider: "other", website_url: "https://cursor.com" }), "grok-bot")
+  assert.equal(connectorFor({ id: "named", name: "Grok Bot", provider: "xai" }), "grok-bot")
+  assert.equal(connectorFor({ id: "key", provider: "other", connection_key: "cursorgrokbot@cursor.com" }), "grok-bot")
+  assert.equal(connectorFor({ id: "snap", name: "Travel", provider: "other", website_url: "https://cursor.com", platform: "Grok" }), "grok-bot")
+  assert.equal(connectorFor({ id: "site", name: "Grok Bot", provider: "other", website_url: "https://grok.com" }), "grok")
+  assert.equal(connectorFor({ id: "cursor", name: "Cursor", provider: "other", website_url: "https://cursor.com" }), null)
+})
+
 test("groups keep every match, including a deactivated one, and leave the rest aside", () => {
   const groups = groupConnectors([
     { id: "a", name: "Claude", provider: "anthropic", is_active: true, last_seen_at: "2026-11-28T12:00:00.000Z" },
