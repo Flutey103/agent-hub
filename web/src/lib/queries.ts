@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect } from "react"
-import { demoActivity, demoAgents, demoApprovals, demoArtifacts, demoBoardEvents, demoBoardTasks, demoCapabilitySnapshots, demoFacts, demoLoopSteps, demoLoops, demoMembers, demoNotes, demoReworks, demoRuns, demoServiceEvents, demoServiceNotices, demoSystemTasks, demoTasks, demoToolCalls } from "./demo-data"
+import { demoActivity, demoAgents, demoApprovals, demoArtifacts, demoBoardEvents, demoBoardTasks, demoCapabilitySnapshots, demoDesignSystems, demoFacts, demoLoopSteps, demoLoops, demoMembers, demoNotes, demoReworks, demoRuns, demoServiceEvents, demoServiceNotices, demoSystemTasks, demoTasks, demoToolCalls } from "./demo-data"
 import { serverSend } from "./api"
 import { supabase } from "./supabase"
 import type { ServiceEvent } from "../../../shared/service-flag"
@@ -100,6 +100,18 @@ export function useHandoffNotes(taskId: string | undefined) {
           ? demoNotes.filter((note) => note.task_id === taskId)
           : []
         : rows<HandoffNote>(supabase.from("handoff_notes").select("*").eq("workspace_id", workspaceId).eq("task_id", taskId!).order("created_at")),
+  })
+}
+
+export function useDesignSystems() {
+  const { workspaceId, demo } = useWorkspace()
+  return useQuery({
+    queryKey: ["design-systems", workspaceId, demo],
+    queryFn: async () => {
+      if (demo) return inDemoWorkspace(workspaceId) ? demoDesignSystems : []
+      const result = await serverSend<{ systems: typeof demoDesignSystems }>("GET", `/workspaces/${workspaceId}/design-systems`)
+      return result.systems
+    },
   })
 }
 

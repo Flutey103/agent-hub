@@ -49,6 +49,7 @@ async function database(): Promise<PGlite> {
     "supabase/migrations/20261129230000_loop_overlap.sql",
     "supabase/migrations/20261129250000_agent_capabilities.sql",
     "supabase/migrations/20261129300000_service_notice_kind.sql",
+    "supabase/migrations/20261129310000_design_systems.sql",
   ]) {
     await db.exec(readFileSync(resolve(root, file), "utf8"));
   }

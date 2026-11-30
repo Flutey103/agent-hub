@@ -1,5 +1,6 @@
 import { startOfLocalWeek } from "../../../shared/board-metrics"
 import type { CapabilityReport } from "../../../shared/capability-report"
+import { starterTokens, tokenDiff, type DesignTokens } from "../../../shared/design-tokens"
 import type { ActivityRow, Agent, Artifact, BoardTask, Fact, HandoffNote, Loop, LoopRun, Member, Task, ToolCall } from "./types"
 
 const minute = 60_000
@@ -342,6 +343,28 @@ export const demoTasks: Task[] = [
     created_at: ago(2 * 24 * 60 * minute),
     updated_at: ago(6 * 60 * minute),
     completed_at: null,
+  },
+]
+
+const sampleTokens = starterTokens()
+const earlierTokens: DesignTokens = {
+  ...sampleTokens,
+  colors: { ...sampleTokens.colors, brand: sampleTokens.colors.brand.filter((token) => token.name !== "accent") },
+  components: [],
+}
+const sampleLogo = "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="12" fill="#1c1917"/><text x="32" y="40" text-anchor="middle" font-family="sans-serif" font-size="22" fill="#fafaf9">N</text></svg>`)
+
+export const demoDesignSystems = [
+  {
+    id: "ds-north",
+    name: "Northwind (sample)",
+    slug: "northwind",
+    is_default: true,
+    updated_at: ago(2 * 60 * minute),
+    latest: { id: "dsv-2", version: 2, schema_version: 1, payload: sampleTokens, source: "agent" as const, agent_id: "agent-claude", created_at: ago(2 * 60 * minute) },
+    previous: { version: 1, payload: earlierTokens },
+    diff: tokenDiff(earlierTokens, sampleTokens),
+    assets: [{ id: "asset-logo", name: "Mark (sample)", kind: "logo", content_type: "image/svg+xml", url: sampleLogo }],
   },
 ]
 

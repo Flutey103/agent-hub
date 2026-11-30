@@ -204,6 +204,7 @@ export function usePaths() {
     newWorkflow: `${basePath}/loops/new`,
     workflow: (id: string) => `${basePath}/loops/${id}`,
     knowledge: `${basePath}/knowledge`,
+    documents: `${basePath}/knowledge/documents`,
     facts: `${basePath}/knowledge/facts`,
     agents: `${basePath}/agents`,
     analytics: `${basePath}/analytics`,
