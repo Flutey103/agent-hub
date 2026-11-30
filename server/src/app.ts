@@ -13,7 +13,7 @@ import { authenticateAgent, authenticateUser, bearerFrom } from "./auth.js";
 import { db, HubError } from "./db.js";
 import { ConfigError } from "./env.js";
 import { addFileComment, listFileComments, setCommentResolved } from "./file-comments.js";
-import { approveLoopApproval, completeHumanTask, createNamedLoop, listLoopDetail, listOpenApprovals, requestRework, respondToLoopApproval, saveLoopSchedule, saveLoopSteps, setLoopPaused, startLoop } from "./loops.js";
+import { approveLoopApproval, completeHumanTask, createNamedLoop, dismissLoopDelivery, listLoopDetail, listOpenApprovals, requestLoopDeliveryChanges, requestRework, respondToLoopApproval, saveLoopSchedule, saveLoopSteps, setLoopPaused, startLoop } from "./loops.js";
 import type { ScheduleKind } from "../../shared/loop-schedule.js";
 import { handleMcp } from "./mcp.js";
 import { handleAuthorize } from "./oauth.js";
@@ -232,6 +232,33 @@ api.post("/workspaces/:workspaceId/loop-approvals/:approvalId/approve", async (c
   if (user instanceof Response) return user;
   try {
     return c.json(await approveLoopApproval({ userId: user.id, workspaceId: c.req.param("workspaceId"), approvalId: c.req.param("approvalId") }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/loop-deliveries/:taskId/dismiss", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await dismissLoopDelivery({ userId: user.id, workspaceId: c.req.param("workspaceId"), taskId: c.req.param("taskId") }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/loop-deliveries/:taskId/changes", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    return c.json(await requestLoopDeliveryChanges({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      taskId: c.req.param("taskId"),
+      note: typeof body.note === "string" ? body.note : "",
+    }));
   } catch (error) {
     return toolError(c, error);
   }

@@ -12,7 +12,7 @@ import { recordAgentCompletion } from "./completion.js";
 import { appendRecordedFact, knowledgeForClaim } from "./knowledge.js";
 import { upsertDesignSystem } from "./design-systems.js";
 import { noteLoopPickup } from "./loop-service.js";
-import { advanceLoop, assertLoopTaskClaimable, loopClaimExtras, startDueLoops } from "./loops.js";
+import { advanceLoop, assertLoopTaskClaimable, failLastLoopStep, loopClaimExtras, startDueLoops } from "./loops.js";
 import type { Agent, Artifact, Task } from "./types.js";
 
 function workspaceOf(agent: Agent): string {
@@ -346,6 +346,9 @@ export async function completeTask(
   const now = new Date().toISOString();
 
   if (outcome === "failed") {
+    if (task.loop_run_id && (await failLastLoopStep(task, input.summary))) {
+      return { ok: true, task_id: task.id, status: "failed" };
+    }
     await db
       .from("tasks")
       .update({ status: "awaiting_human", claimed_by: null, lease_expires_at: null, result_summary: input.summary })

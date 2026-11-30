@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
-import { Link, useNavigate, useParams } from "react-router-dom"
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
 import { scheduleOf, type LoopSchedule } from "../../../shared/loop-schedule"
@@ -73,6 +73,7 @@ export default function WorkflowEditorPage() {
   const stepList = useLoopSteps()
   const [name, setName] = useState("")
   const [steps, setSteps] = useState<DraftStep[]>([])
+  const [searchParams] = useSearchParams()
   const [tab, setTab] = useState<"steps" | "knowledge">("steps")
   const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -430,6 +431,7 @@ export default function WorkflowEditorPage() {
           loopId={id ?? ""}
           taskPath={paths.task}
           filePath={paths.loopFile}
+          initialOpenId={searchParams.get("run")}
           onRework={(runId, stepPosition) => {
             if (sample) {
               toast("Sample rework", { description: "This reopens the step for the assistant who just finished it." })
