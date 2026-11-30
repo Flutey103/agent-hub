@@ -29,6 +29,11 @@ import FileViewPage from "@/pages/FileView"
 import WorkflowEditorPage from "@/pages/WorkflowEditor"
 import WorkflowsPage from "@/pages/Workflows"
 
+function FactsRedirect() {
+  const paths = usePaths()
+  return <Navigate to={paths.general} replace />
+}
+
 function TasksRedirect() {
   const paths = usePaths()
   const { search } = useLocation()
@@ -52,7 +57,8 @@ function appRoutes() {
       <Route path="workflows/new" element={<WorkflowEditorPage />} />
       <Route path="workflows/:id" element={<WorkflowEditorPage />} />
       <Route path="workflows" element={<WorkflowsPage />} />
-      <Route path="knowledge/facts" element={<KnowledgePage view="facts" />} />
+      <Route path="knowledge/facts" element={<FactsRedirect />} />
+      <Route path="knowledge/general" element={<KnowledgePage view="general" />} />
       <Route path="knowledge/documents/:documentId" element={<KnowledgeDocumentPage />} />
       <Route path="knowledge/documents" element={<KnowledgePage view="documents" />} />
       <Route path="knowledge" element={<KnowledgePage view="design" />} />

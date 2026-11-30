@@ -34,8 +34,13 @@ import { issueDesignShare, listDesignSystems, saveDesignSystem } from "./design-
 import {
   addKnowledgeVersion,
   approveKnowledgeVersion,
+  createGeneralSection,
   createKnowledge,
+  deleteGeneralSection,
+  importFactsToGeneral,
   knowledgeLibrary,
+  reorderGeneralSections,
+  updateGeneralSection,
   listKnowledge,
   listPendingKnowledge,
   promoteFileToKnowledge,
@@ -343,6 +348,75 @@ api.get("/workspaces/:workspaceId/knowledge", async (c) => {
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
     return c.json(await knowledgeLibrary(c.req.param("workspaceId"), c.req.query("q") ?? ""));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/knowledge/general", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    return c.json(await createGeneralSection({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      title: typeof body.title === "string" ? body.title : "",
+      markdown: typeof body.markdown === "string" ? body.markdown : "",
+    }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/knowledge/general/reorder", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    const ids = Array.isArray(body.ids) ? body.ids.filter((id): id is string => typeof id === "string") : [];
+    return c.json(await reorderGeneralSections(user.id, c.req.param("workspaceId"), ids));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/knowledge/general/import-facts", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await importFactsToGeneral(user.id, c.req.param("workspaceId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/knowledge/general/:documentId", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    return c.json(await updateGeneralSection({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      documentId: c.req.param("documentId"),
+      title: typeof body.title === "string" ? body.title : "",
+      markdown: typeof body.markdown === "string" ? body.markdown : "",
+    }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.delete("/workspaces/:workspaceId/knowledge/general/:documentId", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await deleteGeneralSection(user.id, c.req.param("workspaceId"), c.req.param("documentId")));
   } catch (error) {
     return toolError(c, error);
   }

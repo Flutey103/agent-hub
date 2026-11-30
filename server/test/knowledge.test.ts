@@ -4,7 +4,7 @@ import { after, test } from "node:test";
 import { estimateTokens, resolveKnowledge, type KnowledgeAssociationInput, type KnowledgeVersionInput } from "../../shared/knowledge.js";
 import { setDbForTests, HubError } from "../src/db.js";
 import { extractMarkdown } from "../src/ingest.js";
-import { approveKnowledgeVersion, createKnowledgeForAgent, knowledgeForClaim, promoteFileToKnowledge, updateKnowledgeForAgent } from "../src/knowledge.js";
+import { approveKnowledgeVersion, createKnowledgeForAgent, importFactsToGeneral, knowledgeForClaim, promoteFileToKnowledge, updateKnowledgeForAgent } from "../src/knowledge.js";
 import * as hub from "../src/hub.js";
 import type { Agent } from "../src/types.js";
 import { MemoryDb } from "./memory-db.js";
@@ -200,6 +200,50 @@ test("the knowledge page offers add document on the library, not only in older n
   assert.match(library, /\/knowledge\/upload/);
   assert.match(library, /\/knowledge`/);
   assert.equal(library.includes("from(\"artifacts\")"), false);
+  assert.equal(library.includes('label: "Facts"'), false);
+  assert.match(library, /General/);
+  const general = readFileSync(new URL("../../web/src/components/general-sections.tsx", import.meta.url), "utf8");
+  const templates = readFileSync(new URL("../../shared/knowledge.ts", import.meta.url), "utf8");
+  assert.match(general, /GENERAL_TEMPLATES/);
+  assert.match(templates, /Company information/);
+  assert.match(templates, /Instructions for agents/);
+  assert.match(general, /Move recorded facts into General/);
+  assert.match(general, /Delete this section/);
+});
+
+test("facts are copied into General and record_fact still stores a fact", async () => {
+  const memory = new MemoryDb();
+  setDbForTests(memory.client() as never);
+  memory.rows("workspace_members").push({ workspace_id: WS, user_id: USER, role: "owner" });
+  memory.rows("agents").push({ ...person() });
+  memory.rows("facts").push({ id: "fact-1", workspace_id: WS, statement: "Northwind publishes on Monday", source_url: null, created_at: "2026-11-01T00:00:00.000Z" });
+  const copied = await importFactsToGeneral(USER, WS);
+  assert.equal(copied.created, true);
+  assert.equal(memory.rows("facts").length, 1);
+  assert.match(String(memory.rows("knowledge_versions").find((row) => String(row.markdown).includes("Monday"))?.markdown), /Monday/);
+  const again = await importFactsToGeneral(USER, WS);
+  assert.equal(again.created, false);
+  await assert.rejects(() => importFactsToGeneral(STRANGER, WS), (error: unknown) => error instanceof HubError && error.status === 404);
+
+  const recorded = await hub.recordFact(person(), { statement: "Ship on Mondays" });
+  assert.equal(typeof recorded.id, "string");
+  assert.match(String(memory.rows("knowledge_versions").at(-1)?.markdown), /Ship on Mondays/);
+  memory.rows("tasks").push({
+    id: "task-general",
+    workspace_id: WS,
+    title: "Write",
+    brief: "Use general.",
+    status: "queued",
+    is_human: false,
+    assignee_capability: "editing",
+    input_artifact_ids: [],
+    output_artifact_ids: [],
+    priority: 2,
+    loop_run_id: null,
+    stage_index: null,
+  });
+  const claim = (await hub.claimTask(person(), { task_id: "task-general" })) as { knowledge: { required: { title: string; content: string }[] } };
+  assert.equal(claim.knowledge.required.some((item) => item.title === "Recorded facts" && item.content.includes("Ship on Mondays")), true);
 });
 
 after(() => setDbForTests(null));
