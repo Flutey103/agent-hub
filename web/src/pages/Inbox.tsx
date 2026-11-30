@@ -97,8 +97,8 @@ export default function InboxPage() {
                 <h3 className="text-sm font-medium">{notice.headline}{agent ? ` · ${agent.name}` : ""}</h3>
                 <p className="mt-1 text-sm text-muted-foreground">{notice.body}</p>
                 {agent ? (
-                  <Link className="mt-2 inline-flex min-h-11 items-center text-sm underline" to={paths.checkIns(agent.id)}>
-                    Set up check-ins
+                  <Link className="mt-2 inline-flex min-h-11 items-center text-sm underline" to={notice.kind === "load" ? paths.agentAnalytics(agent.id) : paths.checkIns(agent.id)}>
+                    {notice.kind === "load" ? "See analytics" : "Set up check-ins"}
                   </Link>
                 ) : null}
               </article>

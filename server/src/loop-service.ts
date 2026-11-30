@@ -1,3 +1,4 @@
+import { loadMismatch, type LoadLoop, type LoadStep } from "../../shared/analytics.js";
 import { cadenceHours, isLatePickup, serviceSuggestion, serviceWindow, type ServiceKind } from "../../shared/service-flag.js";
 import { db } from "./db.js";
 import type { Agent } from "./types.js";
@@ -48,11 +49,50 @@ async function maybeFlagAgent(workspaceId: string, agentId: string): Promise<voi
   const notice = await db.from("agent_service_notices").insert({
     workspace_id: workspaceId,
     agent_id: agentId,
+    kind: "missing_runs",
     headline: suggestion.headline,
     body: suggestion.body,
   });
   if (notice.error && !/duplicate|unique/i.test(notice.error.message)) {
     console.error(JSON.stringify({ message: "service notice failed", error: notice.error.message }));
+  }
+}
+
+/** One inbox note the first time an assistant's check-ins cannot keep up with its loops. */
+export async function noteLoadMismatch(workspaceId: string): Promise<void> {
+  const [agents, loops, steps, runs, notices] = await Promise.all([
+    db.from("agents").select("id, name, provider, check_in_kind, connection_key, client_uri, website_url, oauth_client_id").eq("workspace_id", workspaceId).eq("is_active", true),
+    db.from("loops").select("id, name, is_active, schedule_kind, schedule_interval, overlap_policy, max_queued").eq("workspace_id", workspaceId).eq("is_active", true),
+    db.from("loop_steps").select("loop_id, position, kind, agent_id").eq("workspace_id", workspaceId),
+    db.from("tasks").select("id, assignee_agent_id, status").eq("workspace_id", workspaceId).in("status", ["queued", "claimed"]),
+    db.from("agent_service_notices").select("agent_id").eq("workspace_id", workspaceId).eq("kind", "load"),
+  ]);
+  if (agents.error || loops.error || steps.error) return;
+  const told = new Set(((notices.data ?? []) as { agent_id: string }[]).map((row) => row.agent_id));
+  const queue = new Map<string, number>();
+  for (const task of (runs.data ?? []) as { assignee_agent_id: string | null }[]) {
+    if (!task.assignee_agent_id) continue;
+    queue.set(task.assignee_agent_id, (queue.get(task.assignee_agent_id) ?? 0) + 1);
+  }
+  for (const agent of (agents.data ?? []) as { id: string; name: string; provider?: string | null; check_in_kind?: string | null; connection_key?: string | null; client_uri?: string | null; website_url?: string | null; oauth_client_id?: string | null }[]) {
+    if (told.has(agent.id)) continue;
+    const advice = loadMismatch({
+      agent: { ...agent, id: agent.id },
+      loops: (loops.data ?? []) as LoadLoop[],
+      steps: (steps.data ?? []) as LoadStep[],
+      queueDepth: queue.get(agent.id) ?? 0,
+    });
+    if (!advice) continue;
+    const notice = await db.from("agent_service_notices").insert({
+      workspace_id: workspaceId,
+      agent_id: agent.id,
+      kind: "load",
+      headline: advice.headline,
+      body: advice.body,
+    });
+    if (notice.error && !/duplicate|unique/i.test(notice.error.message)) {
+      console.error(JSON.stringify({ message: "load notice failed", error: notice.error.message }));
+    }
   }
 }
 

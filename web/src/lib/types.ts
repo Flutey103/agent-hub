@@ -178,6 +178,9 @@ export interface LoopRun {
   current_stage: number;
   started_at: string;
   completed_at: string | null;
+  exclusive?: boolean;
+  available_at?: string | null;
+  picked_up_at?: string | null;
 }
 
 export interface Member {

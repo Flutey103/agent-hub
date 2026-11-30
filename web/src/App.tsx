@@ -8,6 +8,7 @@ import { useRealtime } from "@/lib/queries"
 import { supabaseConfigured } from "@/lib/supabase"
 import { WorkspaceProvider } from "@/lib/workspace"
 import ActivityPage from "@/pages/Activity"
+import AnalyticsPage from "@/pages/Analytics"
 import BoardPage from "@/pages/Board"
 import AgentsPage from "@/pages/Agents"
 import CheckInSetupPage from "@/pages/CheckInSetup"
@@ -49,6 +50,8 @@ function appRoutes() {
       <Route path="knowledge" element={<KnowledgePage view="documents" />} />
       <Route path="agents/:id/check-ins" element={<CheckInSetupPage />} />
       <Route path="agents" element={<AgentsPage />} />
+      <Route path="analytics/:agentId" element={<AnalyticsPage />} />
+      <Route path="analytics" element={<AnalyticsPage />} />
       <Route path="activity" element={<ActivityPage />} />
       <Route path="settings" element={<SettingsPage />} />
     </>

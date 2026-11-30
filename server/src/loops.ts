@@ -4,7 +4,7 @@
  */
 import { CronExpressionParser } from "cron-parser";
 import { cronFor, DEFAULT_TIMEZONE, isTimezone, scheduleOf, type LoopSchedule } from "../../shared/loop-schedule.js";
-import { recordServiceEvent } from "./loop-service.js";
+import { noteLoadMismatch, recordServiceEvent } from "./loop-service.js";
 import { db, HubError, must } from "./db.js";
 import { commentsForFiles } from "./file-comments.js";
 import { assertLoopFileInput, signLoopObject, storeLoopObject, textPreview } from "./loop-files.js";
@@ -348,6 +348,21 @@ export async function startDueLoops(workspaceId?: string) {
     } catch (error) {
       console.error(JSON.stringify({ message: "manual loop start failed", slug: loop.slug, error: error instanceof Error ? error.message : String(error) }));
     }
+  }
+  await flagLoad(workspaceId);
+}
+
+async function flagLoad(workspaceId?: string) {
+  try {
+    const ids = new Set<string>();
+    if (workspaceId) ids.add(workspaceId);
+    else {
+      const listed = await db.from("loops").select("workspace_id").eq("is_active", true);
+      for (const row of (listed.data ?? []) as { workspace_id: string }[]) ids.add(row.workspace_id);
+    }
+    for (const id of ids) await noteLoadMismatch(id);
+  } catch (error) {
+    console.error(JSON.stringify({ message: "load check failed", error: error instanceof Error ? error.message : String(error) }));
   }
 }
 
