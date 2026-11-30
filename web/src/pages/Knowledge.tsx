@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Field, Input, Textarea } from "@/components/ui/input"
 import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { DesignSystemPanel } from "@/components/design-system-panel"
-import { useArtifacts, useFacts } from "@/lib/queries"
+import { useArtifacts, useDesignSystems, useFacts, useKnowledgeLibrary } from "@/lib/queries"
 import { supabase } from "@/lib/supabase"
 import { usePreviewLock } from "@/lib/task-actions"
 import { timeAgo, type Artifact } from "@/lib/types"
@@ -24,7 +24,7 @@ export default function KnowledgePage({ view }: { view: "design" | "documents" |
   ]
   return (
     <div>
-      <PageHeader title="Knowledge" description="The shared design system comes first. Documents and facts stay here for everything else the assistants should remember." />
+      <PageHeader title="Knowledge" description="A knowledge document is stored once and reused. Task attachments and loop files stay with the work that produced them. The design system is its own kind of knowledge." />
       <div className="mb-4 flex flex-wrap gap-2">
         {tabs.map((tab) => (
           <Button key={tab.id} variant={view === tab.id ? "secondary" : "outline"} asChild>
@@ -32,7 +32,48 @@ export default function KnowledgePage({ view }: { view: "design" | "documents" |
           </Button>
         ))}
       </div>
-      {view === "design" ? <DesignSystemPanel /> : view === "facts" ? <FactsScreen /> : <DocumentsScreen />}
+      {view === "design" ? <DesignSystemPanel /> : view === "facts" ? <FactsScreen /> : <LibraryScreen />}
+    </div>
+  )
+}
+
+function LibraryScreen() {
+  const paths = usePaths()
+  const library = useKnowledgeLibrary()
+  const systems = useDesignSystems()
+  const [query, setQuery] = useState("")
+  const [kind, setKind] = useState<"all" | "knowledge" | "design">("all")
+  const [notes, setNotes] = useState(false)
+  const needle = query.trim().toLowerCase()
+  const documents = (library.data?.documents ?? []).filter((document) => `${document.title} ${document.description}`.toLowerCase().includes(needle))
+  const designs = (systems.data ?? []).filter((system) => system.name.toLowerCase().includes(needle))
+  if (notes) return <DocumentsScreen />
+  return (
+    <div>
+      <div className="mb-3 flex flex-wrap gap-2">
+        <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search knowledge" aria-label="Search knowledge" className="max-w-sm" />
+        {(["all", "knowledge", "design"] as const).map((item) => (
+          <Button key={item} variant={kind === item ? "secondary" : "outline"} onClick={() => setKind(item)}>{item === "all" ? "All" : item === "knowledge" ? "Knowledge" : "Design system"}</Button>
+        ))}
+        <Button variant="ghost" onClick={() => setNotes(true)}>Older notes</Button>
+      </div>
+      {library.isLoading ? <LoadingBlock /> : null}
+      <div className="grid gap-3 sm:grid-cols-2">
+        {kind !== "design" ? documents.map((document) => (
+          <Link key={document.id} to={paths.knowledgeDoc(document.id)} className="rounded-lg border p-3 hover:bg-accent">
+            <div className="text-sm font-medium">{document.title}</div>
+            <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{document.version?.summary}</p>
+            <div className="mt-2 text-xs text-muted-foreground">{document.version?.token_count ?? 0} tokens · {document.created_by_agent ? "Assistant" : "You"}</div>
+          </Link>
+        )) : null}
+        {kind !== "knowledge" ? designs.map((system) => (
+          <Link key={system.id} to={paths.knowledge} className="rounded-lg border p-3 hover:bg-accent">
+            <div className="text-sm font-medium">{system.name}</div>
+            <p className="mt-1 text-xs text-muted-foreground">Design system{system.is_default ? " · default" : ""} · version {system.latest?.version ?? 0}</p>
+          </Link>
+        )) : null}
+      </div>
+      {documents.length === 0 && designs.length === 0 ? <p className="mt-4 text-sm text-muted-foreground">No documents match.</p> : null}
     </div>
   )
 }

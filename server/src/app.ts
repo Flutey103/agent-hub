@@ -31,6 +31,20 @@ import {
 import { deleteWorkspaceTask } from "./tasks-admin.js";
 import { issueSelfTask, selfTaskTemplates } from "./capability-sync.js";
 import { issueDesignShare, listDesignSystems, saveDesignSystem } from "./design-systems.js";
+import {
+  addKnowledgeVersion,
+  approveKnowledgeVersion,
+  createKnowledge,
+  knowledgeLibrary,
+  listKnowledge,
+  listPendingKnowledge,
+  promoteFileToKnowledge,
+  readKnowledge,
+  rejectKnowledgeVersion,
+  removeAssociation,
+  saveAssociation,
+  uploadKnowledge,
+} from "./knowledge.js";
 import type { SelfTaskId } from "../../shared/capability-report.js";
 import { requireMembership } from "./tenant.js";
 import { getWorkspaceFile, listBoardTaskFiles } from "./workspace-files.js";
@@ -318,6 +332,172 @@ api.post("/workspaces/:workspaceId/loop-approvals/:approvalId/respond", async (c
         response: typeof body.response === "string" ? body.response : "",
       }),
     );
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/knowledge", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    return c.json(await knowledgeLibrary(c.req.param("workspaceId"), c.req.query("q") ?? ""));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/knowledge/pending", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    return c.json({ versions: await listPendingKnowledge(c.req.param("workspaceId")) });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/knowledge/:documentId", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    const version = Number(c.req.query("version") ?? "");
+    return c.json(await readKnowledge(c.req.param("workspaceId"), c.req.param("documentId"), Number.isFinite(version) && version > 0 ? version : undefined));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/knowledge", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    return c.json(await createKnowledge({
+      workspaceId: c.req.param("workspaceId"),
+      title: typeof body.title === "string" ? body.title : "",
+      description: typeof body.description === "string" ? body.description : "",
+      markdown: typeof body.markdown === "string" ? body.markdown : "",
+      summary: typeof body.summary === "string" ? body.summary : undefined,
+      source: "manual",
+      userId: user.id,
+    }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/knowledge/upload", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    const base64 = typeof body.content_base64 === "string" ? body.content_base64 : "";
+    const bytes = Uint8Array.from(Buffer.from(base64, "base64"));
+    return c.json(await uploadKnowledge({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      title: typeof body.title === "string" ? body.title : "",
+      filename: typeof body.filename === "string" ? body.filename : "upload",
+      mime: typeof body.media_type === "string" ? body.media_type : "",
+      bytes,
+    }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/knowledge/promote", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    return c.json(await promoteFileToKnowledge({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      fileId: typeof body.file_id === "string" ? body.file_id : "",
+      title: typeof body.title === "string" ? body.title : undefined,
+      documentId: typeof body.document_id === "string" ? body.document_id : null,
+    }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/knowledge/:documentId/versions", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    return c.json(await addKnowledgeVersion({
+      workspaceId: c.req.param("workspaceId"),
+      documentId: c.req.param("documentId"),
+      markdown: typeof body.markdown === "string" ? body.markdown : "",
+      summary: typeof body.summary === "string" ? body.summary : undefined,
+      source: "manual",
+      userId: user.id,
+    }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/knowledge/versions/:versionId/approve", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await approveKnowledgeVersion(user.id, c.req.param("workspaceId"), c.req.param("versionId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/knowledge/versions/:versionId/reject", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await rejectKnowledgeVersion(user.id, c.req.param("workspaceId"), c.req.param("versionId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/knowledge/associations", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    return c.json(await saveAssociation({
+      workspaceId: c.req.param("workspaceId"),
+      documentId: typeof body.document_id === "string" ? body.document_id : "",
+      entityType: typeof body.entity_type === "string" ? body.entity_type : "",
+      entityId: typeof body.entity_id === "string" ? body.entity_id : "",
+      retrievalMode: typeof body.retrieval_mode === "string" ? body.retrieval_mode : "",
+      pinnedVersionId: typeof body.pinned_version_id === "string" ? body.pinned_version_id : null,
+    }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.delete("/workspaces/:workspaceId/knowledge/associations/:associationId", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    return c.json(await removeAssociation(c.req.param("workspaceId"), c.req.param("associationId")));
   } catch (error) {
     return toolError(c, error);
   }

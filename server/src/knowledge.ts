@@ -1,0 +1,475 @@
+import {
+  estimateTokens,
+  heuristicSummary,
+  resolveKnowledge,
+  snippetAround,
+  type KnowledgeEntityType,
+  type ResolvedKnowledge,
+  type RetrievalMode,
+} from "../../shared/knowledge.js";
+import { db, HubError } from "./db.js";
+import { extractMarkdown } from "./ingest.js";
+import { readLoopObject, storeLoopObject } from "./loop-files.js";
+import { requireMembership } from "./tenant.js";
+import type { Agent } from "./types.js";
+
+const ENTITIES = new Set(["workspace", "board", "loop", "loop_step", "task"]);
+
+interface DocumentRow {
+  id: string;
+  workspace_id: string;
+  title: string;
+  description: string;
+  current_version_id: string | null;
+  auto_accept: boolean;
+  created_by_user: string | null;
+  created_by_agent: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface VersionRow {
+  id: string;
+  workspace_id: string;
+  document_id: string;
+  version: number;
+  status: "current" | "pending" | "rejected" | "superseded";
+  original_file_path: string | null;
+  mime: string;
+  markdown: string;
+  summary: string;
+  token_count: number;
+  source: "upload" | "manual" | "agent" | "promoted";
+  created_by_user: string | null;
+  created_by_agent: string | null;
+  created_at: string;
+}
+
+interface AssociationRow {
+  id: string;
+  workspace_id: string;
+  document_id: string;
+  entity_type: KnowledgeEntityType;
+  entity_id: string;
+  retrieval_mode: RetrievalMode;
+  pinned_version_id: string | null;
+}
+
+async function logKnowledge(workspaceId: string, agentId: string | null, event: string, detail: Record<string, unknown>) {
+  const saved = await db.from("activity").insert({ workspace_id: workspaceId, agent_id: agentId, task_id: null, event, detail });
+  if (saved.error) throw new HubError(saved.error.message, 500);
+}
+
+async function documentsIn(workspaceId: string): Promise<DocumentRow[]> {
+  const result = await db.from("knowledge_documents").select("*").eq("workspace_id", workspaceId).order("updated_at", { ascending: false });
+  if (result.error) throw new HubError(result.error.message, 500);
+  return (result.data ?? []) as DocumentRow[];
+}
+
+async function versionsIn(workspaceId: string): Promise<VersionRow[]> {
+  const result = await db.from("knowledge_versions").select("*").eq("workspace_id", workspaceId).order("version", { ascending: false });
+  if (result.error) throw new HubError(result.error.message, 500);
+  return (result.data ?? []) as VersionRow[];
+}
+
+async function associationsIn(workspaceId: string): Promise<AssociationRow[]> {
+  const result = await db.from("knowledge_associations").select("*").eq("workspace_id", workspaceId);
+  if (result.error) throw new HubError(result.error.message, 500);
+  return (result.data ?? []) as AssociationRow[];
+}
+
+function present(document: DocumentRow, version: VersionRow | null) {
+  return {
+    id: document.id,
+    title: document.title,
+    description: document.description,
+    auto_accept: document.auto_accept,
+    created_by_user: document.created_by_user,
+    created_by_agent: document.created_by_agent,
+    updated_at: document.updated_at,
+    version: version ? { id: version.id, version: version.version, summary: version.summary, token_count: version.token_count, mime: version.mime, source: version.source, status: version.status } : null,
+  };
+}
+
+export async function knowledgeLibrary(workspaceId: string, query = "") {
+  const associations = await associationsIn(workspaceId);
+  return { documents: await listKnowledge(workspaceId, query), associations };
+}
+
+export async function listKnowledge(workspaceId: string, query = "") {
+  const [documents, versions] = await Promise.all([documentsIn(workspaceId), versionsIn(workspaceId)]);
+  const needle = query.trim().toLowerCase();
+  return documents
+    .map((document) => present(document, versions.find((version) => version.id === document.current_version_id) ?? null))
+    .filter((document) => !needle || `${document.title} ${document.description} ${document.version?.summary ?? ""}`.toLowerCase().includes(needle));
+}
+
+export async function readKnowledge(workspaceId: string, documentId: string, versionNumber?: number) {
+  const documents = await documentsIn(workspaceId);
+  const document = documents.find((item) => item.id === documentId);
+  if (!document) throw new HubError("Not found", 404);
+  const versions = (await versionsIn(workspaceId)).filter((version) => version.document_id === documentId);
+  const chosen = versionNumber ? versions.find((version) => version.version === versionNumber) : versions.find((version) => version.id === document.current_version_id);
+  if (!chosen) throw new HubError("Not found", 404);
+  const associations = (await associationsIn(workspaceId)).filter((item) => item.document_id === documentId);
+  return { document, version: chosen, versions, associations };
+}
+
+export async function searchKnowledgeDocuments(workspaceId: string, query: string, limit = 10) {
+  const needle = query.trim();
+  if (!needle) return [];
+  const [documents, versions] = await Promise.all([documentsIn(workspaceId), versionsIn(workspaceId)]);
+  const titles = new Map(documents.map((document) => [document.id, document.title]));
+  return versions
+    .filter((version) => version.status === "current")
+    .filter((version) => `${titles.get(version.document_id) ?? ""} ${version.summary} ${version.markdown}`.toLowerCase().includes(needle.toLowerCase()))
+    .slice(0, limit)
+    .map((version) => ({
+      id: version.document_id,
+      title: titles.get(version.document_id) ?? "Knowledge",
+      version: version.version,
+      summary: version.summary,
+      snippet: snippetAround(`${version.summary}\n${version.markdown}`, needle),
+    }));
+}
+
+async function nextVersion(workspaceId: string, documentId: string): Promise<number> {
+  const versions = (await versionsIn(workspaceId)).filter((version) => version.document_id === documentId);
+  return versions.reduce((max, version) => Math.max(max, version.version), 0) + 1;
+}
+
+async function insertVersion(input: {
+  workspaceId: string;
+  documentId: string;
+  markdown: string;
+  summary?: string;
+  mime: string;
+  source: VersionRow["source"];
+  status: VersionRow["status"];
+  path?: string | null;
+  userId?: string | null;
+  agentId?: string | null;
+}): Promise<VersionRow> {
+  const markdown = input.markdown.trim();
+  if (!markdown) throw new HubError("Write something to save.", 400);
+  const version = await nextVersion(input.workspaceId, input.documentId);
+  const summary = (input.summary ?? "").trim() || heuristicSummary(markdown);
+  const saved = await db
+    .from("knowledge_versions")
+    .insert({
+      workspace_id: input.workspaceId,
+      document_id: input.documentId,
+      version,
+      status: input.status,
+      original_file_path: input.path ?? null,
+      mime: input.mime,
+      markdown,
+      summary,
+      token_count: estimateTokens(markdown),
+      source: input.source,
+      created_by_user: input.userId ?? null,
+      created_by_agent: input.agentId ?? null,
+    })
+    .select("*")
+    .single();
+  if (saved.error || !saved.data) throw new HubError(saved.error?.message ?? "Could not save the version", 500);
+  return saved.data as VersionRow;
+}
+
+async function makeCurrent(workspaceId: string, documentId: string, version: VersionRow) {
+  const previous = (await versionsIn(workspaceId)).filter((item) => item.document_id === documentId && item.status === "current" && item.id !== version.id);
+  for (const item of previous) {
+    const updated = await db.from("knowledge_versions").update({ status: "superseded" }).eq("id", item.id).eq("workspace_id", workspaceId);
+    if (updated.error) throw new HubError(updated.error.message, 500);
+  }
+  const current = await db.from("knowledge_versions").update({ status: "current" }).eq("id", version.id).eq("workspace_id", workspaceId);
+  if (current.error) throw new HubError(current.error.message, 500);
+  const now = new Date().toISOString();
+  const document = await db.from("knowledge_documents").update({ current_version_id: version.id, updated_at: now }).eq("id", documentId).eq("workspace_id", workspaceId);
+  if (document.error) throw new HubError(document.error.message, 500);
+}
+
+export async function createKnowledge(input: {
+  workspaceId: string;
+  title: string;
+  description?: string;
+  markdown: string;
+  summary?: string;
+  mime?: string;
+  source: VersionRow["source"];
+  path?: string | null;
+  userId?: string | null;
+  agentId?: string | null;
+  autoAccept?: boolean;
+}) {
+  const title = input.title.trim();
+  if (title.length < 1 || title.length > 200) throw new HubError("Title must be 1-200 characters.", 400);
+  const now = new Date().toISOString();
+  const inserted = await db
+    .from("knowledge_documents")
+    .insert({
+      workspace_id: input.workspaceId,
+      title,
+      description: (input.description ?? "").slice(0, 2000),
+      auto_accept: input.autoAccept === true,
+      created_by_user: input.userId ?? null,
+      created_by_agent: input.agentId ?? null,
+      created_at: now,
+      updated_at: now,
+    })
+    .select("*")
+    .single();
+  if (inserted.error || !inserted.data) throw new HubError(inserted.error?.message ?? "Could not create the document", 500);
+  const document = inserted.data as DocumentRow;
+  const version = await insertVersion({
+    workspaceId: input.workspaceId,
+    documentId: document.id,
+    markdown: input.markdown,
+    summary: input.summary,
+    mime: input.mime ?? "text/markdown",
+    source: input.source,
+    status: "current",
+    path: input.path,
+    userId: input.userId,
+    agentId: input.agentId,
+  });
+  await makeCurrent(input.workspaceId, document.id, version);
+  await logKnowledge(input.workspaceId, input.agentId ?? null, "knowledge_created", { document_id: document.id, title, by: input.agentId ? "agent" : "user" });
+  return { id: document.id, version: version.version };
+}
+
+export async function addKnowledgeVersion(input: {
+  workspaceId: string;
+  documentId: string;
+  markdown: string;
+  summary?: string;
+  source: VersionRow["source"];
+  userId?: string | null;
+  agentId?: string | null;
+}) {
+  const documents = await documentsIn(input.workspaceId);
+  const document = documents.find((item) => item.id === input.documentId);
+  if (!document) throw new HubError("Not found", 404);
+  const pending = input.agentId && !document.auto_accept;
+  const version = await insertVersion({
+    workspaceId: input.workspaceId,
+    documentId: document.id,
+    markdown: input.markdown,
+    summary: input.summary,
+    mime: "text/markdown",
+    source: input.source,
+    status: pending ? "pending" : "current",
+    userId: input.userId,
+    agentId: input.agentId,
+  });
+  if (!pending) await makeCurrent(input.workspaceId, document.id, version);
+  await logKnowledge(input.workspaceId, input.agentId ?? null, pending ? "knowledge_version_proposed" : "knowledge_version_saved", {
+    document_id: document.id,
+    version_id: version.id,
+    version: version.version,
+  });
+  return { id: version.id, version: version.version, status: pending ? "pending" : "current" };
+}
+
+export async function approveKnowledgeVersion(userId: string, workspaceId: string, versionId: string) {
+  await requireMembership(userId, workspaceId);
+  const versions = await versionsIn(workspaceId);
+  const version = versions.find((item) => item.id === versionId);
+  if (!version || version.status !== "pending") throw new HubError("Not found", 404);
+  await makeCurrent(workspaceId, version.document_id, version);
+  await logKnowledge(workspaceId, null, "knowledge_version_approved", { document_id: version.document_id, version_id: version.id, by: userId });
+  return { id: version.id, status: "current" as const };
+}
+
+export async function rejectKnowledgeVersion(userId: string, workspaceId: string, versionId: string) {
+  await requireMembership(userId, workspaceId);
+  const updated = await db.from("knowledge_versions").update({ status: "rejected" }).eq("id", versionId).eq("workspace_id", workspaceId).eq("status", "pending").select("id").maybeSingle();
+  if (updated.error) throw new HubError(updated.error.message, 500);
+  if (!updated.data) throw new HubError("Not found", 404);
+  await logKnowledge(workspaceId, null, "knowledge_version_rejected", { version_id: versionId, by: userId });
+  return { id: versionId, status: "rejected" as const };
+}
+
+export async function listPendingKnowledge(workspaceId: string) {
+  const [documents, versions] = await Promise.all([documentsIn(workspaceId), versionsIn(workspaceId)]);
+  const titles = new Map(documents.map((document) => [document.id, document]));
+  return versions
+    .filter((version) => version.status === "pending")
+    .map((version) => {
+      const document = titles.get(version.document_id);
+      const current = versions.find((item) => item.id === document?.current_version_id);
+      return {
+        id: version.id,
+        document_id: version.document_id,
+        title: document?.title ?? "Knowledge",
+        version: version.version,
+        summary: version.summary,
+        markdown: version.markdown,
+        previous: current?.markdown ?? "",
+        created_by_agent: version.created_by_agent,
+        created_at: version.created_at,
+      };
+    });
+}
+
+export async function saveAssociation(input: {
+  workspaceId: string;
+  documentId: string;
+  entityType: string;
+  entityId: string;
+  retrievalMode: string;
+  pinnedVersionId?: string | null;
+}) {
+  if (!ENTITIES.has(input.entityType)) throw new HubError("That place cannot hold knowledge.", 400);
+  if (input.retrievalMode !== "always" && input.retrievalMode !== "on_demand") throw new HubError("Choose always or on demand.", 400);
+  const documents = await documentsIn(input.workspaceId);
+  if (!documents.some((document) => document.id === input.documentId)) throw new HubError("Not found", 404);
+  if (input.pinnedVersionId) {
+    const versions = await versionsIn(input.workspaceId);
+    const pinned = versions.find((version) => version.id === input.pinnedVersionId);
+    if (!pinned || pinned.document_id !== input.documentId) throw new HubError("That version is not part of this document.", 400);
+  }
+  const existing = (await associationsIn(input.workspaceId)).find(
+    (item) => item.document_id === input.documentId && item.entity_type === input.entityType && item.entity_id === input.entityId,
+  );
+  const patch = {
+    retrieval_mode: input.retrievalMode,
+    pinned_version_id: input.pinnedVersionId ?? null,
+  };
+  if (existing) {
+    const updated = await db.from("knowledge_associations").update(patch).eq("id", existing.id).eq("workspace_id", input.workspaceId).select("*").single();
+    if (updated.error || !updated.data) throw new HubError(updated.error?.message ?? "Could not update the link", 500);
+    return updated.data;
+  }
+  const inserted = await db
+    .from("knowledge_associations")
+    .insert({
+      workspace_id: input.workspaceId,
+      document_id: input.documentId,
+      entity_type: input.entityType,
+      entity_id: input.entityId,
+      ...patch,
+    })
+    .select("*")
+    .single();
+  if (inserted.error || !inserted.data) throw new HubError(inserted.error?.message ?? "Could not attach the document", 500);
+  await logKnowledge(input.workspaceId, null, "knowledge_associated", { document_id: input.documentId, entity_type: input.entityType, entity_id: input.entityId });
+  return inserted.data;
+}
+
+export async function removeAssociation(workspaceId: string, associationId: string) {
+  const removed = await db.from("knowledge_associations").delete().eq("id", associationId).eq("workspace_id", workspaceId);
+  if (removed.error) throw new HubError(removed.error.message, 500);
+  return { id: associationId };
+}
+
+export async function uploadKnowledge(input: { userId: string; workspaceId: string; title: string; filename: string; mime: string; bytes: Uint8Array }) {
+  await requireMembership(input.userId, input.workspaceId);
+  const markdown = await extractMarkdown(input.bytes, input.mime);
+  const path = `${input.workspaceId}/knowledge/${crypto.randomUUID()}/${input.filename.replace(/[^\w.\- ()]+/g, "").slice(0, 120) || "file"}`;
+  await storeLoopObject(path, input.bytes, input.mime);
+  return createKnowledge({
+    workspaceId: input.workspaceId,
+    title: input.title || input.filename,
+    markdown,
+    mime: input.mime,
+    source: "upload",
+    path,
+    userId: input.userId,
+  });
+}
+
+export async function promoteFileToKnowledge(input: { userId: string; workspaceId: string; fileId: string; title?: string; documentId?: string | null }) {
+  await requireMembership(input.userId, input.workspaceId);
+  const loop = await db.from("loop_files").select("*").eq("id", input.fileId).eq("workspace_id", input.workspaceId).maybeSingle();
+  if (loop.error) throw new HubError(loop.error.message, 500);
+  const board = loop.data ? { data: null, error: null } : await db.from("board_files").select("*").eq("id", input.fileId).eq("workspace_id", input.workspaceId).maybeSingle();
+  if (board.error) throw new HubError(board.error.message, 500);
+  const file = (loop.data ?? board.data) as { name: string; content_type: string; text_preview: string | null; storage_path: string } | null;
+  if (!file) throw new HubError("Not found", 404);
+  let markdown = file.text_preview?.trim() ?? "";
+  if (!markdown) {
+    const bytes = await readLoopObject(file.storage_path);
+    if (!bytes) throw new HubError("The original file could not be read.", 404);
+    markdown = await extractMarkdown(bytes, file.content_type);
+  }
+  if (input.documentId) {
+    return addKnowledgeVersion({ workspaceId: input.workspaceId, documentId: input.documentId, markdown, source: "promoted", userId: input.userId });
+  }
+  return createKnowledge({
+    workspaceId: input.workspaceId,
+    title: input.title?.trim() || file.name,
+    markdown,
+    mime: file.content_type,
+    source: "promoted",
+    path: file.storage_path,
+    userId: input.userId,
+  });
+}
+
+export async function knowledgeForClaim(input: {
+  workspaceId: string;
+  taskId: string;
+  boardOwnerId?: string | null;
+  loopRunId?: string | null;
+  stageIndex?: number | null;
+}): Promise<ResolvedKnowledge> {
+  let loopId: string | null = null;
+  let stepId: string | null = null;
+  if (input.loopRunId) {
+    const run = await db.from("loop_runs").select("loop_id").eq("id", input.loopRunId).eq("workspace_id", input.workspaceId).maybeSingle();
+    if (run.error) throw new HubError(run.error.message, 500);
+    loopId = (run.data as { loop_id?: string } | null)?.loop_id ?? null;
+    if (loopId && input.stageIndex != null) {
+      const step = await db.from("loop_steps").select("id").eq("loop_id", loopId).eq("workspace_id", input.workspaceId).eq("position", input.stageIndex).maybeSingle();
+      if (step.error) throw new HubError(step.error.message, 500);
+      stepId = (step.data as { id?: string } | null)?.id ?? null;
+    }
+  }
+  const [documents, versions, associations] = await Promise.all([documentsIn(input.workspaceId), versionsIn(input.workspaceId), associationsIn(input.workspaceId)]);
+  return resolveKnowledge({
+    documents: documents.map((document) => ({ id: document.id, title: document.title, currentVersionId: document.current_version_id })),
+    versions: versions.map((version) => ({
+      id: version.id,
+      documentId: version.document_id,
+      version: version.version,
+      markdown: version.markdown,
+      summary: version.summary,
+      tokenCount: version.token_count,
+      status: version.status,
+    })),
+    associations: associations.map((item) => ({
+      documentId: item.document_id,
+      entityType: item.entity_type,
+      entityId: item.entity_id,
+      retrievalMode: item.retrieval_mode,
+      pinnedVersionId: item.pinned_version_id,
+    })),
+    context: { workspaceId: input.workspaceId, boardId: input.boardOwnerId ?? null, loopId, stepId, taskId: input.taskId },
+  });
+}
+
+export async function createKnowledgeForAgent(agent: Agent, input: { title: string; description?: string; markdown: string; summary?: string }) {
+  if (!agent.workspace_id) throw new HubError("Agent is not bound to a workspace", 403);
+  return createKnowledge({
+    workspaceId: agent.workspace_id,
+    title: input.title,
+    description: input.description,
+    markdown: input.markdown,
+    summary: input.summary,
+    source: "agent",
+    agentId: agent.id,
+  });
+}
+
+export async function updateKnowledgeForAgent(agent: Agent, input: { documentId: string; markdown: string; summary?: string }) {
+  if (!agent.workspace_id) throw new HubError("Agent is not bound to a workspace", 403);
+  return addKnowledgeVersion({
+    workspaceId: agent.workspace_id,
+    documentId: input.documentId,
+    markdown: input.markdown,
+    summary: input.summary,
+    source: "agent",
+    agentId: agent.id,
+  });
+}

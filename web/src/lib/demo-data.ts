@@ -725,6 +725,53 @@ export const demoBoardFiles = [
   { id: "file-board", board_task_id: "board-stacey", name: "questionnaire-sample.md", content_type: "text/markdown" },
 ]
 
+export const demoKnowledgeDocuments = [
+  {
+    id: "doc-brand",
+    title: "Brand voice",
+    description: "How Northwind sounds in public.",
+    auto_accept: false,
+    created_by_user: null as string | null,
+    created_by_agent: "agent-claude",
+    updated_at: ago(2 * 60 * minute),
+    version: { id: "ver-brand-1", version: 1, summary: "Brand voice. Keep sentences short.", token_count: 42, mime: "text/markdown", source: "manual", status: "current" },
+  },
+  {
+    id: "doc-policy",
+    title: "Support policy",
+    description: "What we promise customers.",
+    auto_accept: false,
+    created_by_user: demoUserId,
+    created_by_agent: null as string | null,
+    updated_at: ago(5 * 60 * minute),
+    version: { id: "ver-policy-1", version: 1, summary: "Support policy. Reply within one working day.", token_count: 36, mime: "text/markdown", source: "upload", status: "current" },
+  },
+]
+
+export const demoKnowledgeBodies: Record<string, { markdown: string; versions: { id: string; version: number; status: string; summary: string; token_count: number; source: string; markdown: string; created_by_agent: string | null; created_at: string }[] }> = {
+  "doc-brand": {
+    markdown: "# Brand voice\n\nKeep sentences short. Prefer the product name once, then \"it\".\n\n## Words we use\n\n- workspace, not tenant\n- assistant, not bot",
+    versions: [
+      { id: "ver-brand-1", version: 1, status: "current", summary: "Brand voice. Keep sentences short.", token_count: 42, source: "manual", markdown: "# Brand voice\n\nKeep sentences short. Prefer the product name once, then \"it\".\n\n## Words we use\n\n- workspace, not tenant\n- assistant, not bot", created_by_agent: null, created_at: ago(3 * 24 * 60 * minute) },
+      { id: "ver-brand-2", version: 2, status: "pending", summary: "Brand voice. Keep sentences clear.", token_count: 44, source: "agent", markdown: "# Brand voice\n\nKeep sentences clear. Prefer the product name once, then \"it\".\n\n## Words we use\n\n- workspace, not tenant\n- assistant, not bot", created_by_agent: "agent-claude", created_at: ago(30 * minute) },
+    ],
+  },
+  "doc-policy": {
+    markdown: "# Support policy\n\nReply within one working day. Escalate billing questions to a person.",
+    versions: [
+      { id: "ver-policy-1", version: 1, status: "current", summary: "Support policy. Reply within one working day.", token_count: 36, source: "upload", markdown: "# Support policy\n\nReply within one working day. Escalate billing questions to a person.", created_by_agent: null, created_at: ago(5 * 60 * minute) },
+    ],
+  },
+}
+
+export const demoKnowledgeAssociations = [
+  { id: "ka-loop", document_id: "doc-brand", entity_type: "loop", entity_id: "loop-weekly", retrieval_mode: "always" as const, pinned_version_id: null as string | null },
+  { id: "ka-step", document_id: "doc-policy", entity_type: "loop_step", entity_id: "step-research", retrieval_mode: "on_demand" as const, pinned_version_id: null },
+  { id: "ka-workspace", document_id: "doc-policy", entity_type: "workspace", entity_id: "ws-north", retrieval_mode: "always" as const, pinned_version_id: null },
+  { id: "ka-board", document_id: "doc-brand", entity_type: "board", entity_id: demoUserId, retrieval_mode: "on_demand" as const, pinned_version_id: null },
+  { id: "ka-task", document_id: "doc-brand", entity_type: "task", entity_id: "task-draft", retrieval_mode: "always" as const, pinned_version_id: "ver-brand-1" },
+]
+
 export const demoReworks = [
   {
     id: "rw-sample",

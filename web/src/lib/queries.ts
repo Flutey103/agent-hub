@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect } from "react"
-import { demoActivity, demoAgents, demoApprovals, demoArtifacts, demoBoardEvents, demoBoardFiles, demoBoardTasks, demoCapabilitySnapshots, demoDesignSystems, demoFacts, demoFileComments, demoLoopSteps, demoLoops, demoMembers, demoNotes, demoReworks, demoRuns, demoServiceEvents, demoServiceNotices, demoSystemTasks, demoTasks, demoToolCalls } from "./demo-data"
+import { demoActivity, demoAgents, demoApprovals, demoArtifacts, demoBoardEvents, demoBoardFiles, demoBoardTasks, demoCapabilitySnapshots, demoDesignSystems, demoFacts, demoFileComments, demoKnowledgeAssociations, demoKnowledgeBodies, demoKnowledgeDocuments, demoLoopSteps, demoLoops, demoMembers, demoNotes, demoReworks, demoRuns, demoServiceEvents, demoServiceNotices, demoSystemTasks, demoTasks, demoToolCalls } from "./demo-data"
 import { serverSend } from "./api"
 import { supabase } from "./supabase"
 import type { ServiceEvent } from "../../../shared/service-flag"
@@ -150,6 +150,65 @@ export function useHandoffNotes(taskId: string | undefined) {
           ? demoNotes.filter((note) => note.task_id === taskId)
           : []
         : rows<HandoffNote>(supabase.from("handoff_notes").select("*").eq("workspace_id", workspaceId).eq("task_id", taskId!).order("created_at")),
+  })
+}
+
+export function useKnowledgeLibrary() {
+  const { workspaceId, demo } = useWorkspace()
+  return useQuery({
+    queryKey: ["knowledge", workspaceId, demo],
+    queryFn: async () => {
+      if (demo) return inDemoWorkspace(workspaceId) ? { documents: demoKnowledgeDocuments, associations: demoKnowledgeAssociations } : { documents: [], associations: [] }
+      return serverSend<{ documents: typeof demoKnowledgeDocuments; associations: typeof demoKnowledgeAssociations }>("GET", `/workspaces/${workspaceId}/knowledge`)
+    },
+  })
+}
+
+export function useKnowledgeDocument(id?: string) {
+  const { workspaceId, demo } = useWorkspace()
+  return useQuery({
+    queryKey: ["knowledge-doc", workspaceId, id, demo],
+    enabled: Boolean(id),
+    queryFn: async () => {
+      if (!id) return null
+      if (demo) {
+        const body = inDemoWorkspace(workspaceId) ? demoKnowledgeBodies[id] : undefined
+        const document = demoKnowledgeDocuments.find((item) => item.id === id)
+        if (!body || !document) return null
+        return {
+          document,
+          version: body.versions.find((item) => item.status === "current") ?? body.versions[0],
+          versions: body.versions,
+          associations: demoKnowledgeAssociations.filter((item) => item.document_id === id),
+        }
+      }
+      return serverSend<{
+        document: (typeof demoKnowledgeDocuments)[number]
+        version: (typeof demoKnowledgeBodies)[string]["versions"][number]
+        versions: (typeof demoKnowledgeBodies)[string]["versions"]
+        associations: typeof demoKnowledgeAssociations
+      }>("GET", `/workspaces/${workspaceId}/knowledge/${id}`)
+    },
+  })
+}
+
+export function usePendingKnowledge() {
+  const { workspaceId, demo } = useWorkspace()
+  return useQuery({
+    queryKey: ["knowledge-pending", workspaceId, demo],
+    queryFn: async () => {
+      if (demo) {
+        if (!inDemoWorkspace(workspaceId)) return []
+        return demoKnowledgeDocuments.flatMap((document) => {
+          const pending = demoKnowledgeBodies[document.id]?.versions.find((version) => version.status === "pending")
+          if (!pending) return []
+          const current = demoKnowledgeBodies[document.id]?.versions.find((version) => version.status === "current")
+          return [{ id: pending.id, document_id: document.id, title: document.title, version: pending.version, summary: pending.summary, markdown: pending.markdown, previous: current?.markdown ?? "", created_by_agent: pending.created_by_agent, created_at: pending.created_at }]
+        })
+      }
+      const result = await serverSend<{ versions: { id: string; document_id: string; title: string; version: number; summary: string; markdown: string; previous: string; created_by_agent: string | null; created_at: string }[] }>("GET", `/workspaces/${workspaceId}/knowledge/pending`)
+      return result.versions
+    },
   })
 }
 

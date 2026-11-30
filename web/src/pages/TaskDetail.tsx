@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
 import { AgentAvatar, AgentIdentity, findAgent } from "@/components/agent-avatar"
 import { DeleteIconButton } from "@/components/delete-icon-button"
+import { KnowledgeLinks } from "@/components/knowledge-links"
 import { MarkdownView } from "@/components/markdown-view"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { Button } from "@/components/ui/button"
@@ -144,6 +145,7 @@ export default function TaskDetailPage() {
             <span>Updated {timeAgo(task.updated_at)}</span>
           </div>
         </div>
+        <KnowledgeLinks entityType="task" entityId={task.id} inherit={["workspace", "board"]} title="Knowledge for this task" />
         <section className="rounded-lg border p-4">
           <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Brief</h2>
           <p className="mt-2 text-sm whitespace-pre-wrap">{task.brief}</p>

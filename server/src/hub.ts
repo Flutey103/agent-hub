@@ -9,6 +9,7 @@ import { env } from "./env.js";
 import { recordCheckIn } from "./check-ins.js";
 import { storeCapabilityReport } from "./capability-sync.js";
 import { recordAgentCompletion } from "./completion.js";
+import { knowledgeForClaim } from "./knowledge.js";
 import { upsertDesignSystem } from "./design-systems.js";
 import { noteLoopPickup } from "./loop-service.js";
 import { advanceLoop, assertLoopTaskClaimable, loopClaimExtras, startDueLoops } from "./loops.js";
@@ -140,7 +141,12 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
   const task = data as Task | null;
   if (!task?.id) {
     const board = await claimBoardTask(agent, input.task_id, lease);
-    if (board) return board;
+    if (board) {
+      return {
+        ...board,
+        knowledge: await knowledgeForClaim({ workspaceId, taskId: input.task_id, boardOwnerId: agent.created_by }),
+      };
+    }
     throw new HubError("Task is not available to claim (already claimed, not yet scheduled, or outside your capabilities)", 409);
   }
   if (task.workspace_id !== workspaceId) {
@@ -158,6 +164,12 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
           .maybeSingle()
       ).data as Partial<Task> | null)
     : null;
+  const knowledge = await knowledgeForClaim({
+    workspaceId,
+    taskId: task.id,
+    loopRunId: task.loop_run_id,
+    stageIndex: task.stage_index,
+  });
   const built = {
     task: {
       id: task.id,
@@ -173,7 +185,8 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
     },
     inputs: inputs.map((a) => ({ id: a.id, key: a.key, version: a.version, title: a.title, kind: a.kind, content: a.content, metadata: a.metadata })),
     instructions:
-      "Do the work described in brief. Save any output with put_artifact (pass task_id so it is attached). Record durable findings with record_fact. Finish with complete_task including a handoff note. Call release_task if you cannot do it.",
+      "Do the work described in brief. Read knowledge.required before you start. knowledge.available can be opened with read_knowledge. Save any output with put_artifact (pass task_id so it is attached). Record durable findings with record_fact. Finish with complete_task including a handoff note. Call release_task if you cannot do it.",
+    knowledge,
   };
   if (task.system_kind === "system_capability_sync") {
     return {
@@ -209,8 +222,9 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
     },
     inputs: built.inputs,
     instructions: loop.next_is_approval
-      ? "This is a loop step. Read instructions, earlier steps, files, comments (open ones are flagged), and any rework note. Save files with put_loop_file. The next step is a person's approval: call submit_for_approval with a summary they can read."
-      : "This is a loop step. Read instructions, earlier steps, files, comments (open ones are flagged), and any rework note. Save files with put_loop_file. Finish with complete_task. The summary is given to the next step.",
+      ? "This is a loop step. Read knowledge.required, the instructions, earlier steps, files, comments (open ones are flagged), and any rework note. Save files with put_loop_file. The next step is a person's approval: call submit_for_approval with a summary they can read."
+      : "This is a loop step. Read knowledge.required, the instructions, earlier steps, files, comments (open ones are flagged), and any rework note. Save files with put_loop_file. Finish with complete_task. The summary is given to the next step.",
+    knowledge,
   };
 }
 

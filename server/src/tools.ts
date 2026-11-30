@@ -7,12 +7,13 @@ import { zodToJsonSchema } from "zod-to-json-schema";
 import { addBoardTask } from "./board.js";
 import { storeCapabilityReport } from "./capability-sync.js";
 import { getDesignSystemForAgent, listDesignSystemsForAgent, uploadDesignAsset, upsertDesignSystem } from "./design-systems.js";
+import { createKnowledgeForAgent, readKnowledge, searchKnowledgeDocuments, updateKnowledgeForAgent, listKnowledge } from "./knowledge.js";
 import { recordCheckIn } from "./check-ins.js";
 import { agentAddFileComment, replyToComment, setCommentResolved, listFileComments } from "./file-comments.js";
 import { attachHeldFile, submitLoopForApproval } from "./loops.js";
 import { setMyAvatar } from "./avatar.js";
 import { waitUntil } from "./context.js";
-import { db } from "./db.js";
+import { db, HubError } from "./db.js";
 import * as hub from "./hub.js";
 import type { Agent, BoardTaskSource } from "./types.js";
 
@@ -48,14 +49,14 @@ export const tools: ToolDef[] = [
   {
     name: "list_my_tasks",
     description:
-      "List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you; claim it, read earlier steps, and finish it so the next step can open. A loop step appears only while that run is in progress and the loop is active. If several runs are stacked, the oldest step is listed first. Claim that one before a newer run. Checking in opens a due loop, and otherwise returns nothing for a loop that is inactive or not yet due. You cannot start a loop yourself. A task with kind system_capability_sync asks you to call report_capabilities. A task with kind system_health_check asks for a short complete_task summary. A task with kind design_system_share asks you to call upsert_design_system with the token JSON in the brief. Before front-end work, call list_design_systems and get_design_system so you use the shared tokens. Also includes personal board tasks the person who connected you has assigned to you. Those have kind \"board\" and status \"queued\" until you claim them. A board task is an errand to do on that person's behalf (pay a bill, send a form), not shared hub work. Claim it with claim_task and finish with complete_task. The summary is the note they will read. Do not copy it into the shared hub with create_task. Unassigned board tasks are hidden; they appear here only after that person assigns one to you.",
+      "List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you; claim it, read earlier steps, and finish it so the next step can open. A loop step appears only while that run is in progress and the loop is active. If several runs are stacked, the oldest step is listed first. Claim that one before a newer run. Checking in opens a due loop, and otherwise returns nothing for a loop that is inactive or not yet due. You cannot start a loop yourself. A task with kind system_capability_sync asks you to call report_capabilities. A task with kind system_health_check asks for a short complete_task summary. A task with kind design_system_share asks you to call upsert_design_system with the token JSON in the brief. Before front-end work, call list_design_systems and get_design_system so you use the shared tokens. Also includes personal board tasks the person who connected you has assigned to you. Those have kind \"board\" and status \"queued\" until you claim them. A board task is an errand to do on that person's behalf (pay a bill, send a form), not shared hub work. Claim it with claim_task and finish with complete_task. The summary is the note they will read. Do not copy it into the shared hub with create_task. Unassigned board tasks are hidden; they appear here only after that person assigns one to you. claim_task also returns knowledge: required documents are included in full, and available documents are summaries you can open with read_knowledge.",
     shape: { include_claimed: z.boolean().optional().describe("Include tasks you already hold (default true)") },
     run: (agent, input) => hub.listMyTasks(agent, input as never),
   },
   {
     name: "claim_task",
     description:
-      "Claim a queued hub task, or a personal board task assigned to you, for a lease window. A loop step can be claimed only while its run is still in progress. Returns the full brief and input artifacts. A board task has kind \"board\" and no input artifacts: do the errand in the brief. Nobody else can claim it until the lease expires or you release or complete it.",
+      "Claim a queued hub task, or a personal board task assigned to you, for a lease window. A loop step can be claimed only while its run is still in progress. Returns the brief, input artifacts, files from earlier steps, and knowledge. knowledge.required is included in full. knowledge.available lists other documents with a summary and a token count; read one with read_knowledge. A board task has kind \"board\": do the errand in the brief. Nobody else can claim it until the lease expires or you release or complete it.",
     shape: {
       task_id: uuid,
       lease_minutes: z.number().int().min(5).max(480).optional().describe("How long you need (default 30)"),
@@ -190,9 +191,70 @@ export const tools: ToolDef[] = [
   },
   {
     name: "search_knowledge",
-    description: "Search artifacts, recorded facts and past handoff notes.",
+    description: "Search knowledge documents, artifacts, recorded facts and past handoff notes. Knowledge hits include a short snippet of the matching text.",
     shape: { query: z.string().min(1), limit: z.number().int().min(1).max(50).optional() },
-    run: (agent, input) => hub.searchKnowledge(agent, input as never),
+    run: async (agent, input) => {
+      const found = await hub.searchKnowledge(agent, input as never);
+      const documents = agent.workspace_id ? await searchKnowledgeDocuments(agent.workspace_id, String(input.query), typeof input.limit === "number" ? input.limit : 10) : [];
+      return { ...found, documents };
+    },
+  },
+  {
+    name: "list_knowledge",
+    description: "List knowledge documents in this workspace. Optional query matches the title, description, or summary. These are persistent documents, not task attachments or loop files.",
+    shape: { query: z.string().max(200).optional() },
+    run: (agent, input) => listKnowledge(agent.workspace_id ?? "", typeof input.query === "string" ? input.query : ""),
+  },
+  {
+    name: "read_knowledge",
+    description: "Read one knowledge document. Pass version to read an older copy. Omit version to read the current one. Pending proposals are visible by version number but are not current until a person approves them.",
+    shape: { id: uuid, version: z.number().int().min(1).optional() },
+    run: async (agent, input) => {
+      if (!agent.workspace_id) throw new HubError("Agent is not bound to a workspace", 403);
+      const found = await readKnowledge(agent.workspace_id, String(input.id), typeof input.version === "number" ? input.version : undefined);
+      return {
+        id: found.document.id,
+        title: found.document.title,
+        description: found.document.description,
+        version: found.version.version,
+        status: found.version.status,
+        summary: found.version.summary,
+        token_count: found.version.token_count,
+        content: found.version.markdown,
+      };
+    },
+  },
+  {
+    name: "create_knowledge",
+    description: "Create a new knowledge document. The first version becomes current. This does not change an existing document. To change one, use update_knowledge, which waits for a person to approve it.",
+    shape: {
+      title: z.string().min(1).max(200),
+      description: z.string().max(2000).optional(),
+      markdown: z.string().min(1).max(200_000),
+      summary: z.string().max(500).optional(),
+    },
+    run: (agent, input) =>
+      createKnowledgeForAgent(agent, {
+        title: String(input.title),
+        description: typeof input.description === "string" ? input.description : undefined,
+        markdown: String(input.markdown),
+        summary: typeof input.summary === "string" ? input.summary : undefined,
+      }),
+  },
+  {
+    name: "update_knowledge",
+    description: "Propose a new version of a knowledge document. It does not replace the current version until a person approves it in the inbox, unless that document is set to auto-accept. Say what changed in the markdown itself.",
+    shape: {
+      document_id: uuid,
+      markdown: z.string().min(1).max(200_000),
+      summary: z.string().max(500).optional(),
+    },
+    run: (agent, input) =>
+      updateKnowledgeForAgent(agent, {
+        documentId: String(input.document_id),
+        markdown: String(input.markdown),
+        summary: typeof input.summary === "string" ? input.summary : undefined,
+      }),
   },
   {
     name: "add_board_task",

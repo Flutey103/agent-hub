@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/input"
 import { EmptyState, ErrorText, LoadingBlock, PageHeader, StatusLabel } from "@/components/ui-bits"
 import { AgentAvatar, AgentIdentity, approvalAgent } from "@/components/agent-avatar"
-import { useAgents, useOpenApprovals, useServiceNotices, useTasks } from "@/lib/queries"
+import { lineDiff } from "../../../shared/knowledge"
+import { useAgents, useOpenApprovals, usePendingKnowledge, useServiceNotices, useTasks } from "@/lib/queries"
 import { serverPost } from "@/lib/api"
 import { approveTask, refreshWork, requestTaskChanges, usePreviewLock } from "@/lib/task-actions"
 import { PRIORITY_LABEL, timeAgo, type Task } from "@/lib/types"
@@ -23,6 +24,7 @@ export default function InboxPage() {
   const locked = usePreviewLock()
   const tasksQuery = useTasks()
   const approvals = useOpenApprovals()
+  const pendingKnowledge = usePendingKnowledge()
   const notices = useServiceNotices()
   const agents = useAgents()
   const items = (tasksQuery.data ?? []).filter((task) => task.status === "awaiting_human")
@@ -50,6 +52,21 @@ export default function InboxPage() {
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   })
+
+  async function approveKnowledge(versionId: string) {
+    if (locked("Approving a knowledge update")) return
+    setBusy(true)
+    try {
+      await serverPost(`/workspaces/${workspaceId}/knowledge/versions/${versionId}/approve`)
+      await qc.invalidateQueries({ queryKey: ["knowledge"] })
+      await qc.invalidateQueries({ queryKey: ["knowledge-pending"] })
+      toast("Knowledge updated")
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function approve(task: Task) {
     if (locked("Approving")) return
@@ -106,6 +123,30 @@ export default function InboxPage() {
           })}
         </section>
       ) : null}
+      {(pendingKnowledge.data ?? []).length > 0 ? (
+        <section className="mb-6 space-y-3">
+          <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Knowledge updates</h2>
+          {(pendingKnowledge.data ?? []).map((version) => {
+            const agent = (agents.data ?? []).find((item) => item.id === version.created_by_agent)
+            const diff = lineDiff(version.previous, version.markdown).filter((line) => line.kind !== "same").slice(0, 8)
+            return (
+              <article key={version.id} className="rounded-lg border p-3">
+                <h3 className="text-sm font-medium">{version.title} · version {version.version}</h3>
+                <p className="mt-1 text-xs text-muted-foreground">{agent ? `${agent.name} proposed this.` : "An assistant proposed this."} It does not replace the current document until you approve it.</p>
+                <pre className="mt-2 overflow-x-auto text-xs">
+                  {diff.map((line, index) => (
+                    <div key={index} className={line.kind === "add" ? "text-emerald-700" : "text-red-700"}>{line.kind === "add" ? "+ " : "− "}{line.text}</div>
+                  ))}
+                </pre>
+                <div className="mt-3 flex gap-2">
+                  <Button disabled={busy} onClick={() => void approveKnowledge(version.id)}>Approve</Button>
+                  <Button variant="outline" asChild><Link to={paths.knowledgeDoc(version.document_id)}>Open document</Link></Button>
+                </div>
+              </article>
+            )
+          })}
+        </section>
+      ) : null}
       {(approvals.data ?? []).length > 0 ? (
         <section className="mb-6 space-y-3">
           <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Loop approvals</h2>
@@ -115,7 +156,7 @@ export default function InboxPage() {
           })}
         </section>
       ) : null}
-      {items.length === 0 && (approvals.data ?? []).length === 0 ? (
+      {items.length === 0 && (approvals.data ?? []).length === 0 && (pendingKnowledge.data ?? []).length === 0 ? (
         <EmptyState title="Nothing is waiting" body="When an assistant needs a decision, it lands here with approve and request-changes on the card." action={{ label: "Open the board", to: paths.board }} />
       ) : items.length > 0 ? (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
