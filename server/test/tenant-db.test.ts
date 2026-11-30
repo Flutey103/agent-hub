@@ -51,6 +51,7 @@ async function database(): Promise<PGlite> {
     "supabase/migrations/20261129300000_service_notice_kind.sql",
     "supabase/migrations/20261129310000_design_systems.sql",
     "supabase/migrations/20261130193000_task_completed_by_agent.sql",
+    "supabase/migrations/20261130200000_knowledge.sql",
   ]) {
     await db.exec(readFileSync(resolve(root, file), "utf8"));
   }
@@ -380,6 +381,14 @@ test("personal board rows stay with their owner", { timeout: 120_000 }, async ()
   await db.transaction(async (tx) => {
     await tx.exec("set local role anon");
     await assert.rejects(() => tx.query("select * from board_tasks"));
+  });
+  await db.query(`insert into knowledge_documents (workspace_id, title) values ($1, 'Secret policy')`, [workspaceB.id]);
+  await db.transaction(async (tx) => {
+    await tx.query(`select set_config('request.jwt.claim.sub', $1, true)`, [USER_A]);
+    await tx.exec("set local role authenticated");
+    const hidden = await tx.query<{ n: number }>("select count(*)::int as n from knowledge_documents where title = 'Secret policy'");
+    assert.equal(hidden.rows[0].n, 0);
+    await assert.rejects(() => tx.query(`insert into knowledge_documents (workspace_id, title) values ($1, 'Nope')`, [workspaceA.id]));
   });
   await db.close();
 });

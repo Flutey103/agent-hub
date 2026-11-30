@@ -10,6 +10,7 @@ import { LoadingBlock } from "@/components/ui-bits"
 import { serverPost, serverSend } from "@/lib/api"
 import { demoFileComments, sampleBrief, sampleSketch } from "@/lib/demo-data"
 import { useAgents } from "@/lib/queries"
+import { usePreviewLock } from "@/lib/task-actions"
 import { usePageTitle } from "@/lib/utils"
 import { cn } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
@@ -76,6 +77,7 @@ export default function FileViewPage() {
   const { id, fileId } = useParams()
   const paths = usePaths()
   const { demo, workspaceId } = useWorkspace()
+  const locked = usePreviewLock()
   const agents = useAgents()
   const qc = useQueryClient()
   const sample = demo ? samples[fileId ?? ""] : undefined
@@ -251,6 +253,16 @@ export default function FileViewPage() {
       ? `${file.board_task_title ?? "Board task"}${file.created_by_agent ? ` · ${file.created_by_agent.name}` : ""}`
       : `${file?.loop_name ?? "Loop"}${file?.step_position != null ? ` · step ${file.step_position + 1}` : ""}${file?.created_by_agent ? ` · ${file.created_by_agent.name}` : ""}`
 
+  async function promote() {
+    if (!fileId || locked("Promoting a file to knowledge")) return
+    try {
+      await serverPost(`/workspaces/${workspaceId}/knowledge/promote`, { file_id: fileId, title: name })
+      toast("Added to knowledge")
+    } catch (error) {
+      toast.error((error as Error).message)
+    }
+  }
+
   return (
     <div>
       <Link to={onBoard || id || file?.loop_id ? back : paths.loops} className="mb-3 inline-flex min-h-11 items-center text-sm text-muted-foreground">
@@ -261,6 +273,7 @@ export default function FileViewPage() {
           <h1 className="truncate text-lg font-semibold">{name}</h1>
           <p className="text-xs text-muted-foreground">{context}</p>
         </div>
+        <Button variant="outline" onClick={() => void promote()}>Promote to knowledge</Button>
         {url ? (
           <Button variant="outline" asChild>
             <a href={url} download={name}>

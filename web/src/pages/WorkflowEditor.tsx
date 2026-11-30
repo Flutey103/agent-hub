@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
 import { scheduleOf, type LoopSchedule } from "../../../shared/loop-schedule"
+import { KnowledgeLinks } from "@/components/knowledge-links"
 import { LoopScheduleForm } from "@/components/loop-schedule-form"
 import { demoLoops } from "@/lib/demo-data"
 import { AgentAvatar } from "@/components/agent-avatar"
@@ -72,6 +73,7 @@ export default function WorkflowEditorPage() {
   const stepList = useLoopSteps()
   const [name, setName] = useState("")
   const [steps, setSteps] = useState<DraftStep[]>([])
+  const [tab, setTab] = useState<"steps" | "knowledge">("steps")
   const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -273,6 +275,12 @@ export default function WorkflowEditorPage() {
         return null
       })()}
       {error ? <ErrorText message={error} /> : null}
+      <div className="mb-4 flex gap-2">
+        <Button variant={tab === "steps" ? "secondary" : "outline"} onClick={() => setTab("steps")}>Steps</Button>
+        <Button variant={tab === "knowledge" ? "secondary" : "outline"} onClick={() => setTab("knowledge")}>Knowledge</Button>
+      </div>
+      {tab === "knowledge" && id ? <KnowledgeLinks entityType="loop" entityId={id} inherit={["workspace", "board"]} /> : null}
+      {tab === "steps" ? <>
       <LoopScheduleForm value={schedule} onChange={setSchedule} overlap={overlap} maxQueued={maxQueued} onOverlap={(next, cap) => { setOverlap(next); setMaxQueued(cap) }} />
       {overlap === "stack" && schedule.kind !== "manual" && id ? (
         <div className="mt-3 space-y-2">
@@ -370,6 +378,10 @@ export default function WorkflowEditorPage() {
                 ) : (
                   <p className="text-sm text-muted-foreground">When this opens, the previous assistant's summary and files land in your inbox.</p>
                 )}
+                {(() => {
+                  const stepId = sample ? demoLoopSteps.find((item) => item.loop_id === id && item.position === index)?.id : (detail.data?.steps?.[index] as { id?: string } | undefined)?.id
+                  return stepId ? <div className="pt-2"><KnowledgeLinks entityType="loop_step" entityId={stepId} title="Knowledge for this step" /></div> : null
+                })()}
                 <Button variant="ghost" onClick={() => setSteps((current) => current.filter((_, item) => item !== index))}>
                   Delete step
                 </Button>
@@ -389,6 +401,7 @@ export default function WorkflowEditorPage() {
       <Button className="mt-3 w-full sm:w-auto" disabled={busy} onClick={() => void save()}>
         {busy ? "Saving…" : "Save steps"}
       </Button>
+      </> : null}
       <section className="mt-8">
         <h2 className="text-sm font-medium">Run history</h2>
         <p className="mt-1 text-xs text-muted-foreground">{sample ? "Sample timeline." : "Each run keeps the step, the summary, the files, and the approval."}</p>

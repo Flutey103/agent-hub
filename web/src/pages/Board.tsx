@@ -7,6 +7,7 @@ import { BOARD_COLUMNS, EMPTY_FILTERS, boardTaskIsOpen, columnForBoard, columnFo
 import { completionEventsFromActivity, handedToAiTrend, summarizeBoardWeeks } from "../../../shared/board-metrics"
 import { productName } from "../../../shared/brand"
 import { AgentAvatar, AgentIdentity } from "@/components/agent-avatar"
+import { KnowledgeLinks } from "@/components/knowledge-links"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { Button } from "@/components/ui/button"
 import { Field, Input, Textarea } from "@/components/ui/input"
@@ -216,6 +217,7 @@ export default function BoardPage() {
         <Metric label="Done by you" value={weeks.thisWeek.humanCompleted} />
       </section>
       {eventsQuery.error ? <ErrorText message={eventsQuery.error.message} /> : null}
+      {userId ? <div className="mb-4"><KnowledgeLinks entityType="board" entityId={userId} inherit={["workspace"]} title="Knowledge on this board" /></div> : null}
       <FilterBar
         filters={filters}
         cards={cards}

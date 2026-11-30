@@ -16,6 +16,7 @@ import ForgotPasswordPage from "@/pages/ForgotPassword"
 import HomePage from "@/pages/Home"
 import InboxPage from "@/pages/Inbox"
 import KnowledgePage from "@/pages/Knowledge"
+import KnowledgeDocumentPage from "@/pages/KnowledgeDocument"
 import LandingPage from "@/pages/Landing"
 import { LoadingScreen } from "@/pages/LoadingScreen"
 import LoginPage from "@/pages/Login"
@@ -52,6 +53,7 @@ function appRoutes() {
       <Route path="workflows/:id" element={<WorkflowEditorPage />} />
       <Route path="workflows" element={<WorkflowsPage />} />
       <Route path="knowledge/facts" element={<KnowledgePage view="facts" />} />
+      <Route path="knowledge/documents/:documentId" element={<KnowledgeDocumentPage />} />
       <Route path="knowledge/documents" element={<KnowledgePage view="documents" />} />
       <Route path="knowledge" element={<KnowledgePage view="design" />} />
       <Route path="agents/:id/check-ins" element={<CheckInSetupPage />} />
