@@ -415,7 +415,10 @@ const earlierTokens: DesignTokens = {
   colors: { ...sampleTokens.colors, brand: sampleTokens.colors.brand.filter((token) => token.name !== "accent") },
   components: [],
 }
-const sampleLogo = "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="12" fill="#1c1917"/><text x="32" y="40" text-anchor="middle" font-family="sans-serif" font-size="22" fill="#fafaf9">N</text></svg>`)
+function sampleLogo(label: string, ink: string, width = 64) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="64" viewBox="0 0 ${width} 64"><text x="${width / 2}" y="40" text-anchor="middle" font-family="sans-serif" font-size="20" font-weight="600" fill="${ink}">${label}</text></svg>`
+  return "data:image/svg+xml," + encodeURIComponent(svg)
+}
 
 export const demoDesignSystems = [
   {
@@ -427,7 +430,65 @@ export const demoDesignSystems = [
     latest: { id: "dsv-2", version: 2, schema_version: 1, payload: sampleTokens, source: "agent" as const, agent_id: "agent-claude", created_at: ago(2 * 60 * minute) },
     previous: { version: 1, payload: earlierTokens },
     diff: tokenDiff(earlierTokens, sampleTokens),
-    assets: [{ id: "asset-logo", name: "Mark (sample)", kind: "logo", content_type: "image/svg+xml", url: sampleLogo }],
+    assets: [],
+    logos: [
+      {
+        id: "logo-primary",
+        name: "Primary",
+        description: "Full wordmark for headers and the first slide of a deck.",
+        use_instructions: "Use on white or off-white. Do not recolour, stretch, or add a shadow.",
+        usage: { when_to_use: "Website header and proposals.", min_size: "24px tall on screen, 10mm in print", clear_space: "Leave clear space the height of the N on every side.", allowed: "On white or off-white.", forbidden: "Do not place it on a photograph.", background: "light" as const, treatment: "colour" as const },
+        format: "SVG",
+        content_type: "image/svg+xml",
+        width: 180,
+        height: 64,
+        size_bytes: 420,
+        is_primary: true,
+        url: sampleLogo("Northwind", "#1c1917", 180),
+      },
+      {
+        id: "logo-icon",
+        name: "Icon",
+        description: "The N on its own, for small spaces.",
+        use_instructions: "Use when the full wordmark will not fit, such as a collapsed nav.",
+        usage: { min_size: "16px", background: "either" as const, treatment: "mono" as const },
+        format: "SVG",
+        content_type: "image/svg+xml",
+        width: 64,
+        height: 64,
+        size_bytes: 280,
+        is_primary: false,
+        url: sampleLogo("N", "#1c1917"),
+      },
+      {
+        id: "logo-dark",
+        name: "Dark background",
+        description: "Light wordmark for dark surfaces.",
+        use_instructions: "Use on the brand dark background. Do not place the dark wordmark here.",
+        usage: { background: "dark" as const, treatment: "mono" as const, forbidden: "Do not use on white." },
+        format: "SVG",
+        content_type: "image/svg+xml",
+        width: 180,
+        height: 64,
+        size_bytes: 430,
+        is_primary: false,
+        url: sampleLogo("Northwind", "#fafaf9", 180),
+      },
+      {
+        id: "logo-favicon",
+        name: "Favicon",
+        description: "Browser tab and home-screen icon.",
+        use_instructions: "Use at 16, 32, and 180 pixels. Keep the N centred.",
+        usage: { min_size: "16px", background: "either" as const, treatment: "mono" as const },
+        format: "PNG",
+        content_type: "image/png",
+        width: 64,
+        height: 64,
+        size_bytes: 900,
+        is_primary: false,
+        url: sampleLogo("N", "#b45309"),
+      },
+    ],
   },
 ]
 

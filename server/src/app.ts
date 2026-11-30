@@ -30,7 +30,7 @@ import {
 } from "./board.js";
 import { deleteWorkspaceTask } from "./tasks-admin.js";
 import { issueSelfTask, selfTaskTemplates } from "./capability-sync.js";
-import { issueDesignShare, listDesignSystems, saveDesignSystem } from "./design-systems.js";
+import { deleteDesignLogo, issueDesignShare, listDesignSystems, reorderDesignLogos, saveDesignLogo, saveDesignSystem, updateDesignLogo } from "./design-systems.js";
 import {
   addKnowledgeVersion,
   approveKnowledgeVersion,
@@ -629,6 +629,77 @@ api.post("/workspaces/:workspaceId/design-systems", async (c) => {
       payload: body.payload,
       merge: body.merge === true,
     }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/design-systems/:systemId/logos", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    return c.json(await saveDesignLogo({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      designSystemId: c.req.param("systemId"),
+      name: typeof body.name === "string" ? body.name : "",
+      description: typeof body.description === "string" ? body.description : "",
+      useInstructions: typeof body.use_instructions === "string" ? body.use_instructions : "",
+      usage: body.usage,
+      filename: typeof body.filename === "string" ? body.filename : "",
+      contentBase64: typeof body.content_base64 === "string" ? body.content_base64 : "",
+      mediaType: typeof body.media_type === "string" ? body.media_type : "",
+      isPrimary: body.is_primary === true,
+    }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/design-systems/:systemId/logos/reorder", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  const ids = Array.isArray(body.ids) ? body.ids.filter((id): id is string => typeof id === "string") : [];
+  try {
+    return c.json(await reorderDesignLogos({ userId: user.id, workspaceId: c.req.param("workspaceId"), designSystemId: c.req.param("systemId"), ids }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/design-systems/:systemId/logos/:logoId", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    return c.json(await updateDesignLogo({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      logoId: c.req.param("logoId"),
+      name: typeof body.name === "string" ? body.name : null,
+      description: typeof body.description === "string" ? body.description : null,
+      useInstructions: typeof body.use_instructions === "string" ? body.use_instructions : null,
+      usage: body.usage,
+      isPrimary: body.is_primary === true,
+      filename: typeof body.filename === "string" ? body.filename : null,
+      contentBase64: typeof body.content_base64 === "string" ? body.content_base64 : null,
+      mediaType: typeof body.media_type === "string" ? body.media_type : null,
+    }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.delete("/workspaces/:workspaceId/design-systems/:systemId/logos/:logoId", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await deleteDesignLogo({ userId: user.id, workspaceId: c.req.param("workspaceId"), logoId: c.req.param("logoId") }));
   } catch (error) {
     return toolError(c, error);
   }

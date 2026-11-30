@@ -9,6 +9,7 @@ import { env } from "./env.js";
 import { recordCheckIn } from "./check-ins.js";
 import { storeCapabilityReport } from "./capability-sync.js";
 import { recordAgentCompletion } from "./completion.js";
+import { logosForClaim } from "./design-systems.js";
 import { appendRecordedFact, knowledgeForClaim } from "./knowledge.js";
 import { upsertDesignSystem } from "./design-systems.js";
 import { noteLoopPickup } from "./loop-service.js";
@@ -142,10 +143,11 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
   if (!task?.id) {
     const board = await claimBoardTask(agent, input.task_id, lease);
     if (board) {
-      return {
+      const design = await logosForClaim(workspaceId, { title: board.task.title, brief: board.task.brief });
+      return attachDesign({
         ...board,
         knowledge: await knowledgeForClaim({ workspaceId, taskId: input.task_id, boardOwnerId: agent.created_by }),
-      };
+      }, design);
     }
     throw new HubError("Task is not available to claim (already claimed, not yet scheduled, or outside your capabilities)", 409);
   }
@@ -170,6 +172,7 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
     loopRunId: task.loop_run_id,
     stageIndex: task.stage_index,
   });
+  const design = await logosForClaim(workspaceId, { title: task.title, brief: task.brief, systemKind: task.system_kind });
   const built = {
     task: {
       id: task.id,
@@ -189,24 +192,24 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
     knowledge,
   };
   if (task.system_kind === "system_capability_sync") {
-    return {
+    return attachDesign({
       ...built,
       instructions: "Call report_capabilities with this task_id and the JSON catalogue described in the brief. That marks the task done. complete_task accepts the same JSON as the summary if report_capabilities is unavailable.",
-    };
+    }, design);
   }
   if (task.system_kind === "system_health_check") {
-    return { ...built, instructions: "Reply with complete_task and a short summary of what you can reach." };
+    return attachDesign({ ...built, instructions: "Reply with complete_task and a short summary of what you can reach." }, design);
   }
   if (task.system_kind === "design_system_share") {
-    return {
+    return attachDesign({
       ...built,
-      instructions: "Call upsert_design_system with this task_id and the design token JSON in the brief. That stores a version and marks the task done. complete_task accepts the same JSON as the summary if upsert_design_system is unavailable.",
-    };
+      instructions: "Call upsert_design_system with this task_id and the design token JSON in the brief. That stores a version and marks the task done. complete_task accepts the same JSON as the summary if upsert_design_system is unavailable. If you have logo files, call upload_design_logo once per variant with a name, a short description, and use instructions. Do not put image bytes in the token JSON.",
+    }, design);
   }
-  if (!task.loop_run_id) return built;
+  if (!task.loop_run_id) return attachDesign(built, design);
   const loop = await loopClaimExtras(task);
-  if (!loop) return built;
-  return {
+  if (!loop) return attachDesign(built, design);
+  return attachDesign({
     task: {
       ...built.task,
       kind: "loop_step" as const,
@@ -225,7 +228,12 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
       ? "This is a loop step. Read knowledge.required, the instructions, earlier steps, files, comments (open ones are flagged), and any rework note. Save files with put_loop_file. The next step is a person's approval: call submit_for_approval with a summary they can read."
       : "This is a loop step. Read knowledge.required, the instructions, earlier steps, files, comments (open ones are flagged), and any rework note. Save files with put_loop_file. Finish with complete_task. The summary is given to the next step.",
     knowledge,
-  };
+  }, design);
+}
+
+function attachDesign<T extends { instructions: string }>(payload: T, design: Awaited<ReturnType<typeof logosForClaim>>): T & { design: Awaited<ReturnType<typeof logosForClaim>> } {
+  if (!design.logos.length) return { ...payload, design };
+  return { ...payload, design, instructions: `${payload.instructions} ${design.note}` };
 }
 
 export async function releaseTask(agent: Agent, input: { task_id: string; reason?: string }) {

@@ -6,7 +6,7 @@ import { z, type ZodRawShape } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { addBoardTask } from "./board.js";
 import { storeCapabilityReport } from "./capability-sync.js";
-import { getDesignSystemForAgent, listDesignSystemsForAgent, uploadDesignAsset, upsertDesignSystem } from "./design-systems.js";
+import { getDesignLogo, getDesignSystemForAgent, listDesignLogos, listDesignSystemsForAgent, saveDesignLogo, uploadDesignAsset, upsertDesignSystem } from "./design-systems.js";
 import { createKnowledgeForAgent, readKnowledge, searchKnowledgeDocuments, updateKnowledgeForAgent, listKnowledge } from "./knowledge.js";
 import { recordCheckIn } from "./check-ins.js";
 import { agentAddFileComment, replyToComment, setCommentResolved, listFileComments } from "./file-comments.js";
@@ -49,7 +49,7 @@ export const tools: ToolDef[] = [
   {
     name: "list_my_tasks",
     description:
-      "List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you; claim it, read earlier steps, and finish it so the next step can open. A loop step appears only while that run is in progress and the loop is active. If several runs are stacked, the oldest step is listed first. Claim that one before a newer run. Checking in opens a due loop, and otherwise returns nothing for a loop that is inactive or not yet due. You cannot start a loop yourself. A task with kind system_capability_sync asks you to call report_capabilities. A task with kind system_health_check asks for a short complete_task summary. A task with kind design_system_share asks you to call upsert_design_system with the token JSON in the brief. Before front-end work, call list_design_systems and get_design_system so you use the shared tokens. Also includes personal board tasks the person who connected you has assigned to you. Those have kind \"board\" and status \"queued\" until you claim them. A board task is an errand to do on that person's behalf (pay a bill, send a form), not shared hub work. Claim it with claim_task and finish with complete_task. The summary is the note they will read. Do not copy it into the shared hub with create_task. Unassigned board tasks are hidden; they appear here only after that person assigns one to you. claim_task also returns knowledge: required documents are included in full, and available documents are summaries you can open with read_knowledge.",
+      "List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you; claim it, read earlier steps, and finish it so the next step can open. A loop step appears only while that run is in progress and the loop is active. If several runs are stacked, the oldest step is listed first. Claim that one before a newer run. Checking in opens a due loop, and otherwise returns nothing for a loop that is inactive or not yet due. You cannot start a loop yourself. A task with kind system_capability_sync asks you to call report_capabilities. A task with kind system_health_check asks for a short complete_task summary. A task with kind design_system_share asks you to call upsert_design_system with the token JSON in the brief, and upload_design_logo for each logo variant. Before front-end work, call list_design_systems and get_design_system so you use the shared tokens and logos. Also includes personal board tasks the person who connected you has assigned to you. Those have kind \"board\" and status \"queued\" until you claim them. A board task is an errand to do on that person's behalf (pay a bill, send a form), not shared hub work. Claim it with claim_task and finish with complete_task. The summary is the note they will read. Do not copy it into the shared hub with create_task. Unassigned board tasks are hidden; they appear here only after that person assigns one to you. claim_task also returns knowledge: required documents are included in full, and available documents are summaries you can open with read_knowledge.",
     shape: { include_claimed: z.boolean().optional().describe("Include tasks you already hold (default true)") },
     run: (agent, input) => hub.listMyTasks(agent, input as never),
   },
@@ -116,13 +116,13 @@ export const tools: ToolDef[] = [
   },
   {
     name: "list_design_systems",
-    description: "List the shared design systems in this workspace. Use get_design_system to read the tokens before front-end work. The default system is the one to follow unless the brief names another.",
+    description: "List the shared design systems in this workspace, including each system's logos (name, description, use instructions, format, dimensions, and a signed URL). Use get_design_system to read the tokens before front-end work. The default system is the one to follow unless the brief names another. Call get_design_logo when a logo URL has expired.",
     shape: {},
     run: (agent) => listDesignSystemsForAgent(agent),
   },
   {
     name: "get_design_system",
-    description: "Read one design system. Pass id or slug, or neither to read the default. The payload is schema_version 1: colours, type, spacing, radius, shadows, components, voice, and principles.",
+    description: "Read one design system, including its logo variants. Pass id or slug, or neither to read the default. The payload is schema_version 1: colours, type, spacing, radius, shadows, components, voice, and principles. logos lists each variant with use instructions and a signed URL. Call get_design_logo for the file bytes or a fresh URL.",
     shape: {
       id: uuid.optional(),
       slug: z.string().min(1).max(60).optional(),
@@ -151,14 +151,18 @@ export const tools: ToolDef[] = [
   },
   {
     name: "upload_design_asset",
-    description: "Attach a logo, icon, or image to a design system. PNG, JPEG, or WebP, up to 8 MB. The bytes are base64, the same way as other file uploads.",
+    description: "Attach an icon or image to a design system. PNG, JPEG, or WebP, up to 8 MB. For a logo variant (SVG, PNG, WebP, or JPG, up to 2 MB) with a description and use instructions, call upload_design_logo instead. The bytes are base64.",
     shape: {
       design_system_id: uuid,
       name: z.string().min(1).max(80),
       kind: z.enum(["logo", "icon", "image"]),
       filename: z.string().min(1).max(120),
       content_base64: z.string().min(1),
-      media_type: z.enum(["image/png", "image/jpeg", "image/webp"]),
+      media_type: z.enum(["image/png", "image/jpeg", "image/webp", "image/svg+xml"]),
+      description: z.string().max(280).optional(),
+      use_instructions: z.string().max(2000).optional(),
+      usage: z.record(z.unknown()).optional().describe("Optional structured rules: when_to_use, min_size, clear_space, allowed, forbidden, background (light|dark|either), treatment (colour|mono|either)."),
+      is_primary: z.boolean().optional(),
     },
     run: (agent, input) =>
       uploadDesignAsset(agent, {
@@ -168,7 +172,62 @@ export const tools: ToolDef[] = [
         filename: String(input.filename),
         contentBase64: String(input.content_base64),
         mediaType: String(input.media_type),
+        description: typeof input.description === "string" ? input.description : null,
+        useInstructions: typeof input.use_instructions === "string" ? input.use_instructions : null,
+        usage: input.usage,
+        isPrimary: input.is_primary === true,
       }),
+  },
+  {
+    name: "upload_design_logo",
+    description:
+      "Add one logo variant to a design system. SVG, PNG, WebP, or JPG, up to 2 MB, base64. Name it (Primary, Icon, Wordmark, Dark background, Light background, Social avatar, or Favicon). Include a short description and use instructions. usage may set when_to_use, min_size, clear_space, allowed, forbidden, background (light, dark, or either), and treatment (colour, mono, or either). The first logo becomes the primary. Pass design_system_id, or omit it to use the default system.",
+    shape: {
+      design_system_id: uuid.optional(),
+      name: z.string().min(1).max(80),
+      description: z.string().max(280).optional(),
+      use_instructions: z.string().max(2000).optional(),
+      usage: z.record(z.unknown()).optional(),
+      filename: z.string().min(1).max(120),
+      content_base64: z.string().min(1),
+      media_type: z.enum(["image/svg+xml", "image/png", "image/webp", "image/jpeg"]),
+      is_primary: z.boolean().optional(),
+    },
+    run: async (agent, input) => {
+      if (!agent.workspace_id) throw new HubError("Agent is not bound to a workspace", 403);
+      let designSystemId = typeof input.design_system_id === "string" ? input.design_system_id : "";
+      if (!designSystemId) {
+        const listed = await listDesignSystemsForAgent(agent);
+        const system = listed.systems.find((item) => item.is_default) ?? listed.systems[0];
+        if (!system) throw new HubError("Create a design system before uploading a logo", 404);
+        designSystemId = system.id;
+      }
+      return saveDesignLogo({
+        workspaceId: agent.workspace_id,
+        designSystemId,
+        agentId: agent.id,
+        name: String(input.name),
+        description: typeof input.description === "string" ? input.description : null,
+        useInstructions: typeof input.use_instructions === "string" ? input.use_instructions : null,
+        usage: input.usage,
+        filename: String(input.filename),
+        contentBase64: String(input.content_base64),
+        mediaType: String(input.media_type),
+        isPrimary: input.is_primary === true,
+      });
+    },
+  },
+  {
+    name: "list_design_logos",
+    description: "List logo variants for a design system. Omit design_system_id to use the default. Each logo includes its name, description, use instructions, format, dimensions, and a signed URL.",
+    shape: { design_system_id: uuid.optional() },
+    run: (agent, input) => listDesignLogos(agent, typeof input.design_system_id === "string" ? input.design_system_id : null),
+  },
+  {
+    name: "get_design_logo",
+    description: "Fetch one logo variant. Returns the use instructions, dimensions, a signed URL, and the file as base64 when it is 256 KB or smaller. The URL expires after 15 minutes.",
+    shape: { id: uuid },
+    run: (agent, input) => getDesignLogo(agent, String(input.id)),
   },
   {
     name: "create_task",
