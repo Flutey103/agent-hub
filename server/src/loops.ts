@@ -632,7 +632,7 @@ export async function listLoopDetail(input: { userId: string; workspaceId: strin
   if (loop.error) throw new HubError(loop.error.message, 500);
   if (!loop.data) throw new HubError("Not found", 404);
   const steps = await stepsFor(input.loopId, input.workspaceId);
-  const runs = await db.from("loop_runs").select("*").eq("loop_id", input.loopId).eq("workspace_id", input.workspaceId).order("started_at", { ascending: false }).limit(20);
+  const runs = await db.from("loop_runs").select("*").eq("loop_id", input.loopId).eq("workspace_id", input.workspaceId).order("started_at", { ascending: false }).limit(100);
   if (runs.error) throw new HubError(runs.error.message, 500);
   const runIds = ((runs.data ?? []) as LoopRun[]).map((run) => run.id);
   const approvals = runIds.length

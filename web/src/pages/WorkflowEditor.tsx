@@ -13,10 +13,10 @@ import { Button } from "@/components/ui/button"
 import { Field, Input, Textarea } from "@/components/ui/input"
 import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverPost, serverSend } from "@/lib/api"
-import { demoApprovals, demoLoopSteps, demoRuns, sampleSketch } from "@/lib/demo-data"
+import { RunHistory } from "@/components/run-history"
+import { demoApprovals, demoLoopSteps, demoRuns } from "@/lib/demo-data"
 import { useAgents, useLoopSteps, useLoops } from "@/lib/queries"
 import { usePreviewLock } from "@/lib/task-actions"
-import { timeAgo } from "@/lib/types"
 import { cn, usePageTitle } from "@/lib/utils"
 import { loadMismatch } from "../../../shared/analytics"
 import { checkInSummary } from "@/lib/check-in"
@@ -89,7 +89,7 @@ export default function WorkflowEditorPage() {
       serverSend<{
         loop: { name: string; is_active?: boolean; overlap_policy?: "wait" | "stack"; max_queued?: number; schedule_kind?: LoopSchedule["kind"]; schedule_interval?: number | null; schedule_time?: string | null; schedule_days?: number[] | null; schedule_timezone?: string | null; cron?: string | null }
         steps: DraftStep[]
-        runs: { id: string; status: string; current_stage: number; started_at: string }[]
+        runs: { id: string; status: string; current_stage: number; started_at: string; completed_at?: string | null }[]
         approvals: DetailApproval[]
         files: DetailFile[]
         tasks: DetailTask[]
@@ -173,8 +173,21 @@ export default function WorkflowEditorPage() {
   const agents = (agentsQuery.data ?? []).filter((agent) => agent.is_active)
   const runs = sample ? demoRuns.filter((run) => run.loop_id === id) : (detail.data?.runs ?? [])
   const approvals = sample ? demoApprovals.filter((item) => item.loop_id === id) : (detail.data?.approvals ?? [])
+  const liveRun = demoRuns.find((run) => run.id === "run-live")
+  const doneRun = demoRuns.find((run) => run.id === "run-done")
+  const historyRuns = sample && liveRun && doneRun
+    ? [
+        { ...liveRun, current_stage: 1 },
+        { id: "run-failed", status: "failed", current_stage: 1, started_at: doneRun.started_at, completed_at: liveRun.started_at },
+        doneRun,
+      ]
+    : runs
   const tasks = sample
-    ? [{ id: "sample-task", title: "Research the week (sample)", status: "done", stage_index: 0, result_summary: "Sample output. Three notes from last week, ready for approval.", loop_run_id: "run-live", assignee_agent_id: "agent-claude" }]
+    ? [
+        { id: "sample-task", title: "Research the week (sample)", status: "done", stage_index: 0, result_summary: "Three notes from last week, ready for approval.", loop_run_id: "run-live", assignee_agent_id: "agent-claude", completed_at: liveRun?.started_at ?? null },
+        { id: "sample-active", title: "Approve the briefing (sample)", status: "awaiting_human", stage_index: 1, result_summary: "Waiting for a decision.", loop_run_id: "run-live", assignee_agent_id: null, completed_at: null },
+        { id: "sample-failed", title: "Approve the briefing (sample)", status: "failed", stage_index: 1, result_summary: "The source file had no rows.", loop_run_id: "run-failed", assignee_agent_id: "agent-claude", completed_at: liveRun?.started_at ?? null },
+      ]
     : (detail.data?.tasks ?? [])
   const files = sample
     ? [
@@ -404,85 +417,30 @@ export default function WorkflowEditorPage() {
       </> : null}
       <section className="mt-8">
         <h2 className="text-sm font-medium">Run history</h2>
-        <p className="mt-1 text-xs text-muted-foreground">{sample ? "Sample timeline." : "Each run keeps the step, the summary, the files, and the approval."}</p>
-        {runs.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">No runs yet.</p> : null}
-        <div className="mt-3 space-y-4">
-          {runs.map((run) => (
-            <article key={run.id} className="rounded-lg border p-3">
-              <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
-                <span className="font-medium capitalize">{run.status}</span>
-                <span className="text-muted-foreground">Step {run.current_stage + 1}</span>
-                <span className="text-muted-foreground">{timeAgo(run.started_at)}</span>
-              </div>
-              <ol className="mt-3 space-y-3">
-                {steps.map((step, index) => {
-                  const task = tasks.find((item) => item.loop_run_id === run.id && item.stage_index === index)
-                  const approval = approvals.find((item) => item.loop_run_id === run.id && item.step_position === index)
-                  const stepFiles = files.filter((file) => file.loop_run_id === run.id && file.step_position === index)
-                  const owner = agents.find((agent) => agent.id === (task?.assignee_agent_id || step.agent_id))
-                  return (
-                    <li key={`${run.id}-${index}`} className="border-l-2 pl-3">
-                      <div className="text-sm font-medium">{step.title || `Step ${index + 1}`}</div>
-                      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                        {step.kind === "approval" ? <span>Approval · {approval?.status ?? "waiting"}</span> : <span>{task?.status ?? "not opened"}</span>}
-                        {owner ? (
-                          <span className="inline-flex items-center gap-1">
-                            <AgentAvatar name={owner.name} avatarUrl={owner.avatar_url} seed={owner.id} size="sm" />
-                            {owner.name}
-                          </span>
-                        ) : null}
-                      </div>
-                      {task?.result_summary ? <p className="mt-1 text-sm whitespace-pre-wrap">{task.result_summary}</p> : null}
-                      {approval ? <p className="mt-1 text-sm whitespace-pre-wrap">{approval.summary}</p> : null}
-                      {approval?.response ? <p className="mt-1 text-sm text-muted-foreground">Response: {approval.response}</p> : null}
-                      {stepFiles.length ? (
-                        <div className="mt-2 flex flex-wrap gap-2">
-                          {stepFiles.map((file) => (
-                            <Link key={file.id} to={paths.loopFile(id ?? "", file.id)} className="inline-flex min-h-11 items-center gap-2 rounded-md border px-2 text-sm">
-                              <FileThumb name={file.name} contentType={"content_type" in file ? String(file.content_type) : ""} src={file.id === "file-img" ? sampleSketch : undefined} />
-                              {file.name}
-                            </Link>
-                          ))}
-                        </div>
-                      ) : null}
-                      {reworks
-                        .filter((item) => item.loop_run_id === run.id && item.step_position === index)
-                        .map((item) => (
-                          <p key={item.id} className="mt-1 text-sm text-muted-foreground">
-                            Rework: {item.note}
-                          </p>
-                        ))}
-                      {task?.status === "done" ? (
-                        <Button
-                          variant="outline"
-                          className="mt-2"
-                          onClick={() => {
-                            if (sample) {
-                              toast("Sample rework", { description: "This reopens the step for the assistant who just finished it." })
-                              return
-                            }
-                            const note = window.prompt("What should the assistant change?")
-                            if (!note?.trim() || locked("Requesting rework")) return
-                            void serverPost(`/workspaces/${workspaceId}/loop-reworks`, { loop_run_id: run.id, step_position: index, note: note.trim() }).then(() => toast("Sent back to the assistant"))
-                          }}
-                        >
-                          Request rework
-                        </Button>
-                      ) : null}
-                    </li>
-                  )
-                })}
-              </ol>
-            </article>
-          ))}
-        </div>
+        <p className="mt-1 text-xs text-muted-foreground">Each run opens into the steps. A step still links to its task, files, and rework note.</p>
+        <RunHistory
+          runs={historyRuns}
+          steps={steps.map((step) => ({ title: step.title, kind: step.kind, agent_id: step.agent_id }))}
+          tasks={tasks}
+          approvals={approvals}
+          files={files}
+          reworks={reworks}
+          agents={agentsQuery.data ?? []}
+          scheduleKind={sample ? sampleLoop?.schedule_kind : detail.data?.loop.schedule_kind}
+          loopId={id ?? ""}
+          taskPath={paths.task}
+          filePath={paths.loopFile}
+          onRework={(runId, stepPosition) => {
+            if (sample) {
+              toast("Sample rework", { description: "This reopens the step for the assistant who just finished it." })
+              return
+            }
+            const note = window.prompt("What should the assistant change?")
+            if (!note?.trim() || locked("Requesting rework")) return
+            void serverPost(`/workspaces/${workspaceId}/loop-reworks`, { loop_run_id: runId, step_position: stepPosition, note: note.trim() }).then(() => toast("Sent back to the assistant"))
+          }}
+        />
       </section>
     </div>
   )
-}
-
-function FileThumb({ name, contentType, src }: { name: string; contentType: string; src?: string }) {
-  if (src || contentType.startsWith("image/")) return <img src={src} alt="" className="size-10 rounded object-cover" />
-  const ext = name.split(".").pop()?.slice(0, 4).toUpperCase() || "FILE"
-  return <span className="inline-flex size-10 items-center justify-center rounded bg-muted text-[10px] font-medium">{ext}</span>
 }
