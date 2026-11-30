@@ -7,7 +7,6 @@ import { publishHubSession } from "@/lib/session-cookie"
 import { useRealtime } from "@/lib/queries"
 import { supabaseConfigured } from "@/lib/supabase"
 import { usePaths, WorkspaceProvider } from "@/lib/workspace"
-import ActivityPage from "@/pages/Activity"
 import AnalyticsPage from "@/pages/Analytics"
 import BoardPage from "@/pages/Board"
 import AgentsPage from "@/pages/Agents"
@@ -28,6 +27,11 @@ import TaskDetailPage from "@/pages/TaskDetail"
 import FileViewPage from "@/pages/FileView"
 import WorkflowEditorPage from "@/pages/WorkflowEditor"
 import WorkflowsPage from "@/pages/Workflows"
+
+function ActivityRedirect() {
+  const paths = usePaths()
+  return <Navigate to={paths.home} replace />
+}
 
 function FactsRedirect() {
   const paths = usePaths()
@@ -66,7 +70,7 @@ function appRoutes() {
       <Route path="agents" element={<AgentsPage />} />
       <Route path="analytics/:agentId" element={<AnalyticsPage />} />
       <Route path="analytics" element={<AnalyticsPage />} />
-      <Route path="activity" element={<ActivityPage />} />
+      <Route path="activity" element={<ActivityRedirect />} />
       <Route path="settings" element={<SettingsPage />} />
     </>
   )

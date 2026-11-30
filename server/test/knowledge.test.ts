@@ -191,6 +191,17 @@ test("an assistant proposal waits for approval, and claim_task returns the curre
   assert.equal(visible.required.length, 0);
 });
 
+test("the activity page is not in the navigation", () => {
+  const shell = readFileSync(new URL("../../web/src/components/app-shell.tsx", import.meta.url), "utf8");
+  const palette = readFileSync(new URL("../../web/src/components/command-palette.tsx", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../../web/src/App.tsx", import.meta.url), "utf8");
+  assert.equal(shell.includes('label: "Activity"'), false);
+  assert.equal(palette.includes('["Activity"'), false);
+  assert.match(app, /path="activity" element={<ActivityRedirect/);
+  assert.match(app, /Navigate to=\{paths\.home\}/);
+  assert.equal(app.includes("ActivityPage"), false);
+});
+
 test("the knowledge page offers add document on the library, not only in older notes", () => {
   const source = readFileSync(new URL("../../web/src/pages/Knowledge.tsx", import.meta.url), "utf8");
   const library = source.slice(0, source.indexOf("function DocumentsScreen"));
