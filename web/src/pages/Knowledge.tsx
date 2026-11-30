@@ -1,12 +1,16 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useMemo, useState } from "react"
-import { Link, useSearchParams } from "react-router-dom"
+import { Link, useNavigate, useSearchParams } from "react-router-dom"
+import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
+import { KNOWLEDGE_FILE_LIMIT } from "../../../shared/knowledge"
 import { MarkdownView } from "@/components/markdown-view"
+import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { Button } from "@/components/ui/button"
 import { Field, Input, Textarea } from "@/components/ui/input"
 import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { DesignSystemPanel } from "@/components/design-system-panel"
+import { serverPost } from "@/lib/api"
 import { useArtifacts, useDesignSystems, useFacts, useKnowledgeLibrary } from "@/lib/queries"
 import { supabase } from "@/lib/supabase"
 import { usePreviewLock } from "@/lib/task-actions"
@@ -24,7 +28,11 @@ export default function KnowledgePage({ view }: { view: "design" | "documents" |
   ]
   return (
     <div>
-      <PageHeader title="Knowledge" description="A knowledge document is stored once and reused. Task attachments and loop files stay with the work that produced them. The design system is its own kind of knowledge." />
+      <PageHeader
+        title="Knowledge"
+        description="A knowledge document is stored once and reused. Task attachments and loop files stay with the work that produced them. The design system is its own kind of knowledge."
+        actions={<AddDocumentButton />}
+      />
       <div className="mb-4 flex flex-wrap gap-2">
         {tabs.map((tab) => (
           <Button key={tab.id} variant={view === tab.id ? "secondary" : "outline"} asChild>
@@ -58,6 +66,7 @@ function LibraryScreen() {
         <Button variant="ghost" onClick={() => setNotes(true)}>Older notes</Button>
       </div>
       {library.isLoading ? <LoadingBlock /> : null}
+      {library.error ? <ErrorText message={(library.error as Error).message} /> : null}
       <div className="grid gap-3 sm:grid-cols-2">
         {kind !== "design" ? documents.map((document) => (
           <Link key={document.id} to={paths.knowledgeDoc(document.id)} className="rounded-lg border p-3 hover:bg-accent">
@@ -75,6 +84,153 @@ function LibraryScreen() {
       </div>
       {documents.length === 0 && designs.length === 0 ? <p className="mt-4 text-sm text-muted-foreground">No documents match.</p> : null}
     </div>
+  )
+}
+
+const WORD = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+function fileMime(file: File): string {
+  if (file.type === "application/pdf" || file.type === "text/plain" || file.type === "text/markdown" || file.type === WORD) return file.type
+  const name = file.name.toLowerCase()
+  if (name.endsWith(".pdf")) return "application/pdf"
+  if (name.endsWith(".docx")) return WORD
+  if (name.endsWith(".md")) return "text/markdown"
+  if (name.endsWith(".txt")) return "text/plain"
+  return file.type
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = ""
+  for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000))
+  return btoa(binary)
+}
+
+function AddDocumentButton() {
+  const { workspaceId } = useWorkspace()
+  const paths = usePaths()
+  const navigate = useNavigate()
+  const qc = useQueryClient()
+  const locked = usePreviewLock()
+  const [open, setOpen] = useState(false)
+  const [mode, setMode] = useState<"choose" | "write" | "upload">("choose")
+  const [title, setTitle] = useState("")
+  const [markdown, setMarkdown] = useState("")
+  const [file, setFile] = useState<File | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  function close(next: boolean) {
+    setOpen(next)
+    if (!next) {
+      setMode("choose")
+      setTitle("")
+      setMarkdown("")
+      setFile(null)
+      setError(null)
+    }
+  }
+
+  async function finish(saved: { id: string }) {
+    await qc.invalidateQueries({ queryKey: ["knowledge"] })
+    toast("Document added")
+    close(false)
+    navigate(paths.knowledgeDoc(saved.id))
+  }
+
+  async function write() {
+    if (locked("Adding a document")) return
+    if (!title.trim() || !markdown.trim()) {
+      setError("Add a title and some text.")
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      const saved = await serverPost<{ id: string }>(`/workspaces/${workspaceId}/knowledge`, { title: title.trim(), markdown })
+      await finish(saved)
+    } catch (writeError) {
+      setError((writeError as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function upload() {
+    if (locked("Adding a document")) return
+    if (!file) {
+      setError("Choose a PDF, Word, Markdown, or text file.")
+      return
+    }
+    const mime = fileMime(file)
+    if (!["application/pdf", "text/plain", "text/markdown", WORD].includes(mime)) {
+      setError("Upload a PDF, a Word document, Markdown, or a text file.")
+      return
+    }
+    if (file.size > KNOWLEDGE_FILE_LIMIT) {
+      setError("Files must be 3 MB or smaller.")
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      const saved = await serverPost<{ id: string }>(`/workspaces/${workspaceId}/knowledge/upload`, {
+        title: title.trim() || file.name.replace(/\.[^.]+$/, ""),
+        filename: file.name,
+        media_type: mime,
+        content_base64: toBase64(bytes),
+      })
+      await finish(saved)
+    } catch (uploadError) {
+      setError((uploadError as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <Button className="w-full sm:w-auto" onClick={() => setOpen(true)}>Add document</Button>
+      <ResponsiveDialog open={open} onOpenChange={close} title="Add document" description="Upload a file or write Markdown. It is stored once and can be used from many places.">
+        {mode === "choose" ? (
+          <div className="grid gap-2">
+            <Button className="w-full" onClick={() => { setError(null); setMode("upload") }}>Upload a file</Button>
+            <Button className="w-full" variant="outline" onClick={() => { setError(null); setMode("write") }}>Write Markdown</Button>
+          </div>
+        ) : null}
+        {mode === "upload" ? (
+          <div className="space-y-3">
+            <Field label="Title">
+              <Input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Optional. The file name is used if you leave this blank." maxLength={200} />
+            </Field>
+            <Field label="File">
+              <Input type="file" accept=".pdf,.docx,.md,.txt,application/pdf,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={(event) => { setFile(event.target.files?.[0] ?? null); setError(null) }} />
+            </Field>
+            <p className="text-xs text-muted-foreground">PDF, Word, Markdown, or text. 3 MB or smaller.</p>
+            {error ? <p className="text-sm text-destructive">{error}</p> : null}
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Button variant="outline" onClick={() => setMode("choose")}>Back</Button>
+              <Button disabled={busy} onClick={() => void upload()}>{busy ? "Adding…" : "Add document"}</Button>
+            </div>
+          </div>
+        ) : null}
+        {mode === "write" ? (
+          <div className="space-y-3">
+            <Field label="Title">
+              <Input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={200} />
+            </Field>
+            <Field label="Markdown">
+              <Textarea value={markdown} onChange={(event) => setMarkdown(event.target.value)} className="min-h-40" placeholder="Write the document" />
+            </Field>
+            {error ? <p className="text-sm text-destructive">{error}</p> : null}
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Button variant="outline" onClick={() => setMode("choose")}>Back</Button>
+              <Button disabled={busy} onClick={() => void write()}>{busy ? "Adding…" : "Add document"}</Button>
+            </div>
+          </div>
+        ) : null}
+      </ResponsiveDialog>
+    </>
   )
 }
 
