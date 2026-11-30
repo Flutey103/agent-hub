@@ -95,6 +95,7 @@ export function designShareBrief(agentName: string): string {
     "Call upsert_design_system with this task_id and a JSON payload. That stores a new version and marks the task done.",
     "Do not finish with complete_task unless upsert_design_system is unavailable. If you do, the summary must be the same JSON object and nothing else.",
     "Use light and dark hex colours. Include type, spacing, radius, and the components a front-end task would need.",
+    "If you have logo files, call upload_design_logo once per variant. Give each a name (Primary, Icon, Wordmark, Dark background, Light background, Social avatar, or Favicon), a short description, and use instructions. Do not put image bytes in the token JSON.",
     "Payload:",
     designSchemaText(),
   ].join("\n\n");

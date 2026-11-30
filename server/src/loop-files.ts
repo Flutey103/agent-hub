@@ -24,6 +24,7 @@ type StorageDouble = {
   put(path: string, bytes: Uint8Array, contentType: string): Promise<void>;
   sign(path: string): Promise<string>;
   get?(path: string): Promise<Uint8Array | null>;
+  remove?(path: string): Promise<void>;
 };
 
 let testStorage: StorageDouble | null = null;
@@ -68,6 +69,15 @@ export async function readLoopObject(path: string): Promise<Uint8Array | null> {
   const downloaded = await db.storage.from(LOOP_FILE_BUCKET).download(path);
   if (downloaded.error || !downloaded.data) return null;
   return new Uint8Array(await downloaded.data.arrayBuffer());
+}
+
+export async function removeLoopObject(path: string): Promise<void> {
+  if (testStorage?.remove) {
+    await testStorage.remove(path);
+    return;
+  }
+  if (testStorage) return;
+  await db.storage.from(LOOP_FILE_BUCKET).remove([path]);
 }
 
 export async function signLoopObject(path: string): Promise<string> {

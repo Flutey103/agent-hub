@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { toast } from "sonner"
 import { contrastLabel, parseDesignTokens, starterTokens, tokensFromCss, tokensToCss, tokensToTailwind, type ColorToken, type DesignTokens } from "../../../shared/design-tokens"
+import { DesignLogos } from "@/components/design-logos"
 import { MarkdownView } from "@/components/markdown-view"
 import { Button } from "@/components/ui/button"
 import { Field, Input, Textarea } from "@/components/ui/input"
@@ -85,6 +86,7 @@ export function DesignSystemPanel() {
       ) : (
         <TokenGuide tokens={tokens} assets={current?.assets ?? []} />
       )}
+      {current?.id ? <DesignLogos systemId={current.id} logos={current.logos ?? []} /> : <p className="text-sm text-muted-foreground">Save the design system before adding logos.</p>}
     </div>
   )
 }
