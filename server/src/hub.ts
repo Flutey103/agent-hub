@@ -9,7 +9,7 @@ import { env } from "./env.js";
 import { recordCheckIn } from "./check-ins.js";
 import { storeCapabilityReport } from "./capability-sync.js";
 import { recordAgentCompletion } from "./completion.js";
-import { knowledgeForClaim } from "./knowledge.js";
+import { appendRecordedFact, knowledgeForClaim } from "./knowledge.js";
 import { upsertDesignSystem } from "./design-systems.js";
 import { noteLoopPickup } from "./loop-service.js";
 import { advanceLoop, assertLoopTaskClaimable, loopClaimExtras, startDueLoops } from "./loops.js";
@@ -185,7 +185,7 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
     },
     inputs: inputs.map((a) => ({ id: a.id, key: a.key, version: a.version, title: a.title, kind: a.kind, content: a.content, metadata: a.metadata })),
     instructions:
-      "Do the work described in brief. Read knowledge.required before you start. knowledge.available can be opened with read_knowledge. Save any output with put_artifact (pass task_id so it is attached). Record durable findings with record_fact. Finish with complete_task including a handoff note. Call release_task if you cannot do it.",
+      "Do the work described in brief. Read knowledge.required before you start. That includes General sections set to always include. knowledge.available can be opened with read_knowledge. Save any output with put_artifact (pass task_id so it is attached). record_fact stores a fact and adds it to the General section Recorded facts. Finish with complete_task including a handoff note. Call release_task if you cannot do it.",
     knowledge,
   };
   if (task.system_kind === "system_capability_sync") {
@@ -527,5 +527,6 @@ export async function recordFact(
       .single(),
     "Fact insert",
   ) as { id: string };
-  return { id: fact.id };
+  const section = await appendRecordedFact(workspaceId, agent.id, input.statement, input.source_url);
+  return { id: fact.id, general_section_id: section.id };
 }

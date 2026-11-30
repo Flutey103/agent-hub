@@ -39,7 +39,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     ["New loop", paths.newLoop],
     ["Knowledge", paths.knowledge],
     ["Documents", paths.documents],
-    ["Facts", paths.facts],
+    ["General", paths.general],
     ["Agents", paths.agents],
     ["Analytics", paths.analytics],
     ["Activity", paths.activity],

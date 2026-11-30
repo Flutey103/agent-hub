@@ -20,6 +20,9 @@ interface DocumentRow {
   workspace_id: string;
   title: string;
   description: string;
+  kind?: "document" | "general";
+  sort_order?: number;
+  section_key?: string | null;
   current_version_id: string | null;
   auto_accept: boolean;
   created_by_user: string | null;
@@ -83,6 +86,10 @@ function present(document: DocumentRow, version: VersionRow | null) {
     id: document.id,
     title: document.title,
     description: document.description,
+    kind: document.kind ?? "document",
+    sort_order: document.sort_order ?? 0,
+    section_key: document.section_key ?? null,
+    markdown: document.kind === "general" ? (version?.markdown ?? "") : undefined,
     auto_accept: document.auto_accept,
     created_by_user: document.created_by_user,
     created_by_agent: document.created_by_agent,
@@ -119,14 +126,15 @@ export async function searchKnowledgeDocuments(workspaceId: string, query: strin
   const needle = query.trim();
   if (!needle) return [];
   const [documents, versions] = await Promise.all([documentsIn(workspaceId), versionsIn(workspaceId)]);
-  const titles = new Map(documents.map((document) => [document.id, document.title]));
+  const titles = new Map(documents.map((document) => [document.id, document]));
   return versions
     .filter((version) => version.status === "current")
-    .filter((version) => `${titles.get(version.document_id) ?? ""} ${version.summary} ${version.markdown}`.toLowerCase().includes(needle.toLowerCase()))
+    .filter((version) => `${titles.get(version.document_id)?.title ?? ""} ${version.summary} ${version.markdown}`.toLowerCase().includes(needle.toLowerCase()))
     .slice(0, limit)
     .map((version) => ({
       id: version.document_id,
-      title: titles.get(version.document_id) ?? "Knowledge",
+      title: titles.get(version.document_id)?.title ?? "Knowledge",
+      kind: titles.get(version.document_id)?.kind ?? "document",
       version: version.version,
       summary: version.summary,
       snippet: snippetAround(`${version.summary}\n${version.markdown}`, needle),
@@ -201,6 +209,9 @@ export async function createKnowledge(input: {
   userId?: string | null;
   agentId?: string | null;
   autoAccept?: boolean;
+  kind?: "document" | "general";
+  sectionKey?: string | null;
+  sortOrder?: number;
 }) {
   const title = input.title.trim();
   if (title.length < 1 || title.length > 200) throw new HubError("Title must be 1-200 characters.", 400);
@@ -211,6 +222,9 @@ export async function createKnowledge(input: {
       workspace_id: input.workspaceId,
       title,
       description: (input.description ?? "").slice(0, 2000),
+      kind: input.kind ?? "document",
+      sort_order: input.sortOrder ?? 0,
+      section_key: input.sectionKey ?? null,
       auto_accept: input.autoAccept === true,
       created_by_user: input.userId ?? null,
       created_by_agent: input.agentId ?? null,
@@ -472,4 +486,109 @@ export async function updateKnowledgeForAgent(agent: Agent, input: { documentId:
     source: "agent",
     agentId: agent.id,
   });
+}
+
+async function attachToWorkspace(workspaceId: string, documentId: string) {
+  await saveAssociation({ workspaceId, documentId, entityType: "workspace", entityId: workspaceId, retrievalMode: "always" });
+}
+
+export async function createGeneralSection(input: { userId?: string | null; agentId?: string | null; workspaceId: string; title: string; markdown: string; sectionKey?: string | null; autoAccept?: boolean }) {
+  const documents = await documentsIn(input.workspaceId);
+  const sortOrder = documents.filter((document) => (document.kind ?? "document") === "general").reduce((max, document) => Math.max(max, document.sort_order ?? 0), -1) + 1;
+  const created = await createKnowledge({
+    workspaceId: input.workspaceId,
+    title: input.title,
+    markdown: input.markdown,
+    source: input.agentId ? "agent" : "manual",
+    userId: input.userId,
+    agentId: input.agentId,
+    kind: "general",
+    sectionKey: input.sectionKey,
+    sortOrder,
+    autoAccept: input.autoAccept === true,
+  });
+  await attachToWorkspace(input.workspaceId, created.id);
+  return created;
+}
+
+export async function updateGeneralSection(input: { userId: string; workspaceId: string; documentId: string; title: string; markdown: string }) {
+  await requireMembership(input.userId, input.workspaceId);
+  const documents = await documentsIn(input.workspaceId);
+  const document = documents.find((item) => item.id === input.documentId && (item.kind ?? "document") === "general");
+  if (!document) throw new HubError("Not found", 404);
+  const title = input.title.trim();
+  if (title.length < 1 || title.length > 200) throw new HubError("Title must be 1-200 characters.", 400);
+  const renamed = await db.from("knowledge_documents").update({ title, updated_at: new Date().toISOString() }).eq("id", document.id).eq("workspace_id", input.workspaceId);
+  if (renamed.error) throw new HubError(renamed.error.message, 500);
+  return addKnowledgeVersion({ workspaceId: input.workspaceId, documentId: document.id, markdown: input.markdown, source: "manual", userId: input.userId });
+}
+
+export async function deleteGeneralSection(userId: string, workspaceId: string, documentId: string) {
+  await requireMembership(userId, workspaceId);
+  const documents = await documentsIn(workspaceId);
+  const document = documents.find((item) => item.id === documentId && (item.kind ?? "document") === "general");
+  if (!document) throw new HubError("Not found", 404);
+  await db.from("knowledge_documents").update({ current_version_id: null }).eq("id", document.id).eq("workspace_id", workspaceId);
+  await db.from("knowledge_associations").delete().eq("document_id", document.id).eq("workspace_id", workspaceId);
+  await db.from("knowledge_versions").delete().eq("document_id", document.id).eq("workspace_id", workspaceId);
+  const removed = await db.from("knowledge_documents").delete().eq("id", document.id).eq("workspace_id", workspaceId);
+  if (removed.error) throw new HubError(removed.error.message, 500);
+  return { id: document.id };
+}
+
+export async function reorderGeneralSections(userId: string, workspaceId: string, ids: string[]) {
+  await requireMembership(userId, workspaceId);
+  const documents = await documentsIn(workspaceId);
+  const allowed = new Set(documents.filter((document) => (document.kind ?? "document") === "general").map((document) => document.id));
+  let index = 0;
+  for (const id of ids) {
+    if (!allowed.has(id)) continue;
+    const updated = await db.from("knowledge_documents").update({ sort_order: index }).eq("id", id).eq("workspace_id", workspaceId);
+    if (updated.error) throw new HubError(updated.error.message, 500);
+    index += 1;
+  }
+  return { ok: true };
+}
+
+/** Copy facts into one General section. The facts table is left as it is. */
+export async function importFactsToGeneral(userId: string, workspaceId: string) {
+  await requireMembership(userId, workspaceId);
+  const documents = await documentsIn(workspaceId);
+  const existing = documents.find((document) => document.section_key === "recorded-facts");
+  if (existing) return { created: false, id: existing.id };
+  const facts = await db.from("facts").select("statement, source_url").eq("workspace_id", workspaceId).order("created_at");
+  if (facts.error) throw new HubError(facts.error.message, 500);
+  const rows = (facts.data ?? []) as { statement: string; source_url: string | null }[];
+  if (!rows.length) return { created: false, id: null };
+  const markdown = rows.map((fact) => `- ${fact.statement}${fact.source_url ? ` (${fact.source_url})` : ""}`).join("\n");
+  const created = await createGeneralSection({
+    userId,
+    workspaceId,
+    title: "Recorded facts",
+    markdown,
+    sectionKey: "recorded-facts",
+    autoAccept: true,
+  });
+  await logKnowledge(workspaceId, null, "facts_copied_to_general", { document_id: created.id, count: rows.length });
+  return { created: true, id: created.id };
+}
+
+/** record_fact still stores a fact, and also adds the line to General so assistants see it. */
+export async function appendRecordedFact(workspaceId: string, agentId: string, statement: string, sourceUrl?: string | null) {
+  const line = `- ${statement.trim()}${sourceUrl ? ` (${sourceUrl})` : ""}`;
+  const documents = await documentsIn(workspaceId);
+  const existing = documents.find((document) => document.section_key === "recorded-facts");
+  if (!existing) {
+    return createGeneralSection({ agentId, workspaceId, title: "Recorded facts", markdown: line, sectionKey: "recorded-facts", autoAccept: true });
+  }
+  const versions = await versionsIn(workspaceId);
+  const current = versions.find((version) => version.id === existing.current_version_id);
+  await addKnowledgeVersion({
+    workspaceId,
+    documentId: existing.id,
+    markdown: `${current?.markdown ?? ""}\n${line}`.trim(),
+    source: "agent",
+    agentId,
+  });
+  return { id: existing.id };
 }

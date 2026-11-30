@@ -191,17 +191,17 @@ export const tools: ToolDef[] = [
   },
   {
     name: "search_knowledge",
-    description: "Search knowledge documents, artifacts, recorded facts and past handoff notes. Knowledge hits include a short snippet of the matching text.",
+    description: "Search knowledge documents, General sections, artifacts, recorded facts and past handoff notes. General sections are returned in documents and in general. Facts are still returned in facts.",
     shape: { query: z.string().min(1), limit: z.number().int().min(1).max(50).optional() },
     run: async (agent, input) => {
       const found = await hub.searchKnowledge(agent, input as never);
       const documents = agent.workspace_id ? await searchKnowledgeDocuments(agent.workspace_id, String(input.query), typeof input.limit === "number" ? input.limit : 10) : [];
-      return { ...found, documents };
+      return { ...found, documents, general: documents.filter((document) => document.kind === "general") };
     },
   },
   {
     name: "list_knowledge",
-    description: "List knowledge documents in this workspace. Optional query matches the title, description, or summary. These are persistent documents, not task attachments or loop files.",
+    description: "List knowledge documents and General sections in this workspace. Optional query matches the title, description, or summary. General sections have kind general. These are not task attachments or loop files.",
     shape: { query: z.string().max(200).optional() },
     run: (agent, input) => listKnowledge(agent.workspace_id ?? "", typeof input.query === "string" ? input.query : ""),
   },
@@ -340,7 +340,7 @@ export const tools: ToolDef[] = [
   },
   {
     name: "record_fact",
-    description: "Record one atomic, sourced fact so other agents can find it later.",
+    description: "Record one atomic, sourced fact. The fact is still stored, and the same line is added to the General section Recorded facts so it is included when someone claims a task.",
     shape: {
       statement: z.string().min(1),
       source_url: z.string().url().optional(),

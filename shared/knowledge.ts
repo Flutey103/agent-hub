@@ -1,5 +1,12 @@
 /** Knowledge is stored once and referenced from many places. These helpers stay free of the database. */
 
+export const GENERAL_TEMPLATES = [
+  { title: "Company information", body: "# Company information\n\nWho we are, what we sell, and who we serve." },
+  { title: "Instructions for agents", body: "# Instructions for agents\n\nHow assistants should work in this workspace." },
+  { title: "Tone of voice", body: "# Tone of voice\n\nHow we sound. Short sentences. Plain words." },
+  { title: "Key contacts", body: "# Key contacts\n\nName, role, and how to reach them." },
+] as const
+
 export const KNOWLEDGE_FILE_LIMIT = 3_000_000
 export const KNOWLEDGE_MARKDOWN_LIMIT = 200_000
 export const KNOWLEDGE_TOKEN_CAP = 6_000

@@ -10,27 +10,28 @@ import { Button } from "@/components/ui/button"
 import { Field, Input, Textarea } from "@/components/ui/input"
 import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { DesignSystemPanel } from "@/components/design-system-panel"
+import { GeneralSections } from "@/components/general-sections"
 import { serverPost } from "@/lib/api"
-import { useArtifacts, useDesignSystems, useFacts, useKnowledgeLibrary } from "@/lib/queries"
+import { useArtifacts, useDesignSystems, useKnowledgeLibrary } from "@/lib/queries"
 import { supabase } from "@/lib/supabase"
 import { usePreviewLock } from "@/lib/task-actions"
 import { timeAgo, type Artifact } from "@/lib/types"
 import { usePageTitle } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
 
-export default function KnowledgePage({ view }: { view: "design" | "documents" | "facts" }) {
+export default function KnowledgePage({ view }: { view: "design" | "documents" | "general" }) {
   usePageTitle(`Knowledge — ${productName}`)
   const paths = usePaths()
   const tabs = [
     { id: "design" as const, label: "Design system", to: paths.knowledge },
     { id: "documents" as const, label: "Documents", to: paths.documents },
-    { id: "facts" as const, label: "Facts", to: paths.facts },
+    { id: "general" as const, label: "General", to: paths.general },
   ]
   return (
     <div>
       <PageHeader
         title="Knowledge"
-        description="A knowledge document is stored once and reused. Task attachments and loop files stay with the work that produced them. The design system is its own kind of knowledge."
+        description="Documents are stored once and reused. General is for short text such as company information and instructions. The design system stays its own kind of knowledge."
         actions={<AddDocumentButton />}
       />
       <div className="mb-4 flex flex-wrap gap-2">
@@ -40,7 +41,7 @@ export default function KnowledgePage({ view }: { view: "design" | "documents" |
           </Button>
         ))}
       </div>
-      {view === "design" ? <DesignSystemPanel /> : view === "facts" ? <FactsScreen /> : <LibraryScreen />}
+      {view === "design" ? <DesignSystemPanel /> : view === "general" ? <GeneralSections /> : <LibraryScreen />}
     </div>
   )
 }
@@ -53,7 +54,7 @@ function LibraryScreen() {
   const [kind, setKind] = useState<"all" | "knowledge" | "design">("all")
   const [notes, setNotes] = useState(false)
   const needle = query.trim().toLowerCase()
-  const documents = (library.data?.documents ?? []).filter((document) => `${document.title} ${document.description}`.toLowerCase().includes(needle))
+  const documents = (library.data?.documents ?? []).filter((document) => document.kind !== "general" && `${document.title} ${document.description}`.toLowerCase().includes(needle))
   const designs = (systems.data ?? []).filter((system) => system.name.toLowerCase().includes(needle))
   if (notes) return <DocumentsScreen />
   return (
@@ -388,96 +389,6 @@ function VersionChanges({ previous, next }: { previous: string; next: string }) 
           </li>
         ))}
       </ul>
-    </div>
-  )
-}
-
-function FactsScreen() {
-  const { workspaceId } = useWorkspace()
-  const locked = usePreviewLock()
-  const qc = useQueryClient()
-  const facts = useFacts()
-  const [statement, setStatement] = useState("")
-  const [source, setSource] = useState("")
-  const [tags, setTags] = useState("")
-  const [query, setQuery] = useState("")
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-
-  async function add() {
-    if (locked("Recording a fact")) return
-    setBusy(true)
-    setError(null)
-    const { error: insertError } = await supabase.from("facts").insert({
-      workspace_id: workspaceId,
-      statement: statement.trim(),
-      source_url: source.trim() || null,
-      tags: tags.split(",").map((tag) => tag.trim()).filter(Boolean),
-    })
-    setBusy(false)
-    if (insertError) {
-      setError(insertError.message)
-      return
-    }
-    setStatement("")
-    setSource("")
-    setTags("")
-    await qc.invalidateQueries({ queryKey: ["facts"] })
-  }
-
-  if (facts.isLoading) return <LoadingBlock />
-  if (facts.error) return <ErrorText message={facts.error.message} />
-  const needle = query.trim().toLowerCase()
-  const rows = (facts.data ?? []).filter((fact) => `${fact.statement} ${fact.tags.join(" ")}`.toLowerCase().includes(needle))
-
-  return (
-    <div className="space-y-4">
-      <form
-        className="space-y-3 rounded-lg border p-4"
-        onSubmit={(event) => {
-          event.preventDefault()
-          void add()
-        }}
-      >
-        <Field label="Fact">
-          <Textarea value={statement} onChange={(event) => setStatement(event.target.value)} required placeholder="A single sourced statement" />
-        </Field>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Source URL" hint="Optional">
-            <Input value={source} onChange={(event) => setSource(event.target.value)} placeholder="https://" />
-          </Field>
-          <Field label="Tags" hint="Comma separated">
-            <Input value={tags} onChange={(event) => setTags(event.target.value)} placeholder="pricing, brand" />
-          </Field>
-        </div>
-        {error ? <p className="text-sm text-destructive">{error}</p> : null}
-        <Button type="submit" disabled={busy || !statement.trim()}>
-          {busy ? "Saving…" : "Record fact"}
-        </Button>
-      </form>
-      <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search facts" aria-label="Search facts" />
-      {rows.length === 0 ? (
-        <EmptyState title="No facts yet" body="Record a statement the assistants should be able to look up later." />
-      ) : (
-        <ul className="space-y-2">
-          {rows.map((fact) => (
-            <li key={fact.id} className="rounded-lg border p-3">
-              <p className="text-sm">{fact.statement}</p>
-              <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                {fact.source_url ? (
-                  <a className="underline" href={fact.source_url} target="_blank" rel="noreferrer">
-                    Source
-                  </a>
-                ) : null}
-                {fact.tags.map((tag) => (
-                  <span key={tag}>{tag}</span>
-                ))}
-                <span>{timeAgo(fact.created_at)}</span>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
     </div>
   )
 }
