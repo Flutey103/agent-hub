@@ -116,7 +116,7 @@ export default function InboxPage() {
         </section>
       ) : null}
       {items.length === 0 && (approvals.data ?? []).length === 0 ? (
-        <EmptyState title="Nothing is waiting" body="When an assistant needs a decision, it lands here with approve and request-changes on the card." action={{ label: "See tasks", to: paths.tasks }} />
+        <EmptyState title="Nothing is waiting" body="When an assistant needs a decision, it lands here with approve and request-changes on the card." action={{ label: "Open the board", to: paths.board }} />
       ) : items.length > 0 ? (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
           <div className="space-y-2">

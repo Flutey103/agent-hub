@@ -6,7 +6,7 @@ import { commitAuthorizeResume, peekAuthorizeResume } from "@/lib/oauth-return"
 import { publishHubSession } from "@/lib/session-cookie"
 import { useRealtime } from "@/lib/queries"
 import { supabaseConfigured } from "@/lib/supabase"
-import { WorkspaceProvider } from "@/lib/workspace"
+import { usePaths, WorkspaceProvider } from "@/lib/workspace"
 import ActivityPage from "@/pages/Activity"
 import AnalyticsPage from "@/pages/Analytics"
 import BoardPage from "@/pages/Board"
@@ -24,10 +24,15 @@ import ResetPasswordPage from "@/pages/ResetPassword"
 import SettingsPage from "@/pages/Settings"
 import SignUpPage from "@/pages/SignUp"
 import TaskDetailPage from "@/pages/TaskDetail"
-import TasksPage from "@/pages/Tasks"
 import FileViewPage from "@/pages/FileView"
 import WorkflowEditorPage from "@/pages/WorkflowEditor"
 import WorkflowsPage from "@/pages/Workflows"
+
+function TasksRedirect() {
+  const paths = usePaths()
+  const { search } = useLocation()
+  return <Navigate to={`${paths.board}${search}`} replace />
+}
 
 function appRoutes() {
   return (
@@ -36,7 +41,7 @@ function appRoutes() {
       <Route path="inbox" element={<InboxPage />} />
       <Route path="tasks/new" element={<NewTaskPage />} />
       <Route path="tasks/:id" element={<TaskDetailPage />} />
-      <Route path="tasks" element={<TasksPage />} />
+      <Route path="tasks" element={<TasksRedirect />} />
       <Route path="board" element={<BoardPage />} />
       <Route path="files/:fileId" element={<FileViewPage />} />
       <Route path="loops/:id/files/:fileId" element={<FileViewPage />} />

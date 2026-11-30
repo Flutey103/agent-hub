@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Check, Plus } from "lucide-react"
-import { useMemo, useState } from "react"
-import { Link } from "react-router-dom"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
+import { BOARD_COLUMNS, EMPTY_FILTERS, boardTaskIsOpen, columnForBoard, columnForHub, countFor, hubKind, matchesFilters, type BoardColumnId, type BoardFilters, type WorkCard } from "../../../shared/board-columns"
 import { handedToAiTrend, summarizeBoardWeeks } from "../../../shared/board-metrics"
 import { productName } from "../../../shared/brand"
 import { AgentAvatar, AgentIdentity } from "@/components/agent-avatar"
@@ -13,18 +14,20 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverSend } from "@/lib/api"
 import { demoBoardFiles } from "@/lib/demo-data"
-import { useAgents, useBoardEvents, useBoardTasks } from "@/lib/queries"
+import { useAgents, useBoardEvents, useBoardTasks, useLoopRuns, useLoopSteps, useLoops, useOpenApprovals, useSystemTasks, useTasks } from "@/lib/queries"
 import { usePreviewLock } from "@/lib/task-actions"
-import { timeAgo, type Agent, type BoardTask, type BoardTaskSource, type BoardTaskStatus } from "@/lib/types"
-import { usePageTitle } from "@/lib/utils"
+import { PRIORITY_LABEL, type Agent, type BoardTask, type BoardTaskSource, type Task } from "@/lib/types"
+import { cn, usePageTitle } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
 
-const COLUMNS: { id: BoardTaskStatus; label: string }[] = [
-  { id: "inbox", label: "Awaiting assignment" },
-  { id: "assigned", label: "Assigned" },
-  { id: "in_progress", label: "In progress" },
-  { id: "done", label: "Done" },
-  { id: "dismissed", label: "Dismissed" },
+const FILTER_KEY = "agent-hub.board-filters"
+const KIND_OPTIONS = [
+  { value: "any", label: "Any kind" },
+  { value: "board", label: "Board" },
+  { value: "task", label: "Shared task" },
+  { value: "loop", label: "Loop step" },
+  { value: "approval", label: "Approval" },
+  { value: "system", label: "System" },
 ]
 
 const SOURCE_LABEL: Record<BoardTaskSource, string> = {
@@ -38,18 +41,65 @@ const SOURCE_LABEL: Record<BoardTaskSource, string> = {
 export default function BoardPage() {
   usePageTitle(`Board — ${productName}`)
   const { workspaceId, userId, demo, email } = useWorkspace()
+  const paths = usePaths()
+  const navigate = useNavigate()
   const qc = useQueryClient()
   const locked = usePreviewLock()
   const tasksQuery = useBoardTasks()
+  const hubQuery = useTasks()
+  const systemQuery = useSystemTasks()
+  const approvals = useOpenApprovals()
+  const loops = useLoops()
+  const runs = useLoopRuns()
+  const steps = useLoopSteps()
   const eventsQuery = useBoardEvents()
   const agents = useAgents()
-  const [status, setStatus] = useState("all")
+  const [params, setParams] = useSearchParams()
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [mobileColumn, setMobileColumn] = useState<BoardColumnId>("todo")
   const [creating, setCreating] = useState(false)
   const [selected, setSelected] = useState<BoardTask | null>(null)
   const tasks = tasksQuery.data ?? []
   const weeks = useMemo(() => summarizeBoardWeeks(eventsQuery.data ?? []), [eventsQuery.data])
-  const visible = status === "all" ? COLUMNS : COLUMNS.filter((column) => column.id === status)
+  const filters = useMemo(() => filtersFromParams(params), [params])
   const mine = (agents.data ?? []).filter((agent) => agent.is_active && agent.created_by === userId)
+  const cards = useMemo(
+    () => buildCards({
+      board: tasks,
+      hub: hubQuery.data ?? [],
+      systems: systemQuery.data ?? [],
+      approvals: approvals.data ?? [],
+      loops: loops.data ?? [],
+      runs: runs.data ?? [],
+      steps: steps.data ?? [],
+    }),
+    [tasks, hubQuery.data, systemQuery.data, approvals.data, loops.data, runs.data, steps.data],
+  )
+  const visibleCards = cards.filter((card) => matchesFilters(card, filters))
+  const columns = filters.status === "any" ? BOARD_COLUMNS : BOARD_COLUMNS.filter((column) => column.id === filters.status)
+
+  const restored = useRef(false)
+  useEffect(() => {
+    if (restored.current) {
+      localStorage.setItem(FILTER_KEY, JSON.stringify(filters))
+      return
+    }
+    restored.current = true
+    if ([...params.keys()].some((key) => key in EMPTY_FILTERS)) return
+    const saved = localStorage.getItem(FILTER_KEY)
+    if (!saved) return
+    try {
+      const parsed = { ...EMPTY_FILTERS, ...JSON.parse(saved) } as BoardFilters
+      const next = paramsFromFilters(parsed)
+      if ([...next.keys()].length) setParams(next, { replace: true })
+    } catch {
+      localStorage.removeItem(FILTER_KEY)
+    }
+  }, [filters, params, setParams])
+
+  function setFilters(next: BoardFilters) {
+    setParams(paramsFromFilters(next), { replace: true })
+  }
 
   async function refresh() {
     await Promise.all([qc.invalidateQueries({ queryKey: ["board"] }), qc.invalidateQueries({ queryKey: ["board-events"] })])
@@ -71,18 +121,21 @@ export default function BoardPage() {
     }
   }
 
-  if (tasksQuery.isLoading) return <LoadingBlock />
+  if (tasksQuery.isLoading || hubQuery.isLoading) return <LoadingBlock />
   if (tasksQuery.error) return <ErrorText message={tasksQuery.error.message} />
 
   return (
     <div>
       <PageHeader
         title="Board"
-        description="Personal tasks from email, Slack, and Teams. They stay in Awaiting assignment until you hand one to yourself or an assistant you connected."
+        description="Everything in one place. Work waiting on you, work queued for an assistant, and loop steps move themselves as their state changes."
         actions={
-          <Button className="w-full sm:w-auto" onClick={() => setCreating(true)}>
-            New task
-          </Button>
+          <div className="grid w-full gap-2 sm:flex sm:w-auto">
+            <Button className="w-full sm:w-auto" onClick={() => setCreating(true)}>New task</Button>
+            <Button variant="outline" className="w-full sm:w-auto" asChild>
+              <Link to={paths.newTask}>Shared task</Link>
+            </Button>
+          </div>
         }
       />
       <section className="mb-4 grid grid-cols-2 gap-2 lg:grid-cols-4" aria-label="This week">
@@ -92,40 +145,63 @@ export default function BoardPage() {
         <Metric label="Done by you" value={weeks.thisWeek.humanCompleted} />
       </section>
       {eventsQuery.error ? <ErrorText message={eventsQuery.error.message} /> : null}
-      <div className="mb-4">
-        <Select
-          value={status}
-          onValueChange={setStatus}
-          options={[{ value: "all", label: "All columns" }, ...COLUMNS.map((column) => ({ value: column.id, label: column.label }))]}
-        />
+      <FilterBar
+        filters={filters}
+        cards={cards}
+        agents={agents.data ?? []}
+        loops={loops.data ?? []}
+        open={filtersOpen}
+        onOpenChange={setFiltersOpen}
+        onChange={setFilters}
+      />
+      <div className="mb-3 flex gap-2 overflow-x-auto md:hidden">
+        {(filters.status === "any" ? BOARD_COLUMNS : columns).map((column) => (
+          <button
+            key={column.id}
+            type="button"
+            className={cn("min-h-11 shrink-0 rounded-full border px-3 text-sm", mobileColumn === column.id && "border-foreground bg-accent")}
+            onClick={() => setMobileColumn(column.id)}
+          >
+            {column.label} · {visibleCards.filter((card) => card.column === column.id).length}
+          </button>
+        ))}
       </div>
-      {tasks.length === 0 ? (
-        <EmptyState title="Nothing on your board" body="Add a task yourself, or connect an assistant that scans your email, Slack, or Teams. Scanned tasks land in Awaiting assignment." action={{ label: "New task", onClick: () => setCreating(true) }} />
+      {visibleCards.length === 0 ? (
+        <EmptyState title="Nothing matches" body="Add a personal task, or clear a filter. Loop steps and reviews appear here on their own as they move." action={{ label: "New task", onClick: () => setCreating(true) }} />
       ) : (
-        <div className={visible.length > 1 ? "grid gap-4 md:grid-cols-2 xl:grid-cols-3" : "grid gap-4"}>
-          {visible.map((column) => {
-            const cards = tasks.filter((task) => task.status === column.id)
+        <div className="flex gap-3 overflow-x-auto pb-2">
+          {columns.map((column) => {
+            const columnCards = visibleCards.filter((card) => card.column === column.id)
+            const hiddenOnMobile = filters.status === "any" && mobileColumn !== column.id
             return (
-              <section key={column.id} className="min-w-0">
+              <section key={column.id} className={cn("w-[min(100%,18rem)] shrink-0", hiddenOnMobile && "max-md:hidden")}>
                 <h2 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                  {column.label} · {cards.length}
+                  {column.label} · {columnCards.length}
                 </h2>
-                {cards.length === 0 ? (
+                {columnCards.length === 0 ? (
                   <p className="rounded-lg border border-dashed px-3 py-6 text-center text-sm text-muted-foreground">Nothing here</p>
                 ) : (
-                  <div className="space-y-2">
-                    {cards.map((task) => (
-                      <BoardCard
-                        key={task.id}
-                        task={task}
-                        agents={mine}
-                        roster={agents.data ?? []}
-                        email={email}
-                        userId={userId}
-                        onOpen={() => setSelected(task)}
-                        onAssign={(choice) => void quickAssign(task, choice)}
-                      />
-                    ))}
+                  <div className="max-h-[70vh] space-y-2 overflow-y-auto">
+                    {columnCards.map((card) => {
+                      const task = tasks.find((item) => item.id === card.id)
+                      return (
+                        <WorkCardView
+                          key={card.id}
+                          card={card}
+                          task={task}
+                          agents={mine}
+                          roster={agents.data ?? []}
+                          email={email}
+                          userId={userId}
+                          onOpen={() => {
+                            if (task && card.kind === "board") setSelected(task)
+                            else if (card.kind === "approval") navigate(paths.inbox)
+                            else navigate(paths.task(card.id))
+                          }}
+                          onAssign={(choice) => task && void quickAssign(task, choice)}
+                        />
+                      )
+                    })}
                   </div>
                 )}
               </section>
@@ -193,6 +269,212 @@ export default function BoardPage() {
   )
 }
 
+function WorkCardView({
+  card,
+  task,
+  agents,
+  roster,
+  email,
+  userId,
+  onOpen,
+  onAssign,
+}: {
+  card: WorkCard
+  task?: BoardTask
+  agents: Agent[]
+  roster: Agent[]
+  email: string | null
+  userId: string | null
+  onOpen: () => void
+  onAssign: (choice: "me" | "unassigned" | string) => void
+}) {
+  const assignee = roster.find((agent) => agent.id === card.assignee)
+  const overdue = card.dueAt && card.column !== "done" && card.column !== "dismissed" && new Date(card.dueAt).getTime() < Date.now()
+  return (
+    <article className="relative min-w-0 rounded-lg border">
+      {card.movable && task && userId ? <QuickAssign task={task} agents={agents} roster={roster} email={email} userId={userId} onAssign={onAssign} /> : null}
+      <button type="button" onClick={onOpen} className={cn("block w-full min-w-0 p-3 text-left hover:bg-accent", card.movable && "pr-12")}>
+        <div className="text-sm font-medium">{card.title}</div>
+        {card.detail ? <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{card.detail}</p> : null}
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          <span className="rounded-full border px-2 py-0.5">{card.sourceLabel}</span>
+          {card.statusLabel === "Failed" ? <span className="rounded-full bg-red-100 px-2 py-0.5 text-red-800">Failed</span> : null}
+          {card.dueAt ? <span className={overdue ? "text-amber-700 dark:text-amber-300" : undefined}>Due {formatDue(card.dueAt)}</span> : null}
+          {assignee ? <AgentIdentity agent={assignee} /> : null}
+          {card.assignee === "me" ? (
+            <span className="inline-flex items-center gap-1">
+              <AgentAvatar name={personName(email)} seed={userId ?? "me"} size="sm" />
+              Me
+            </span>
+          ) : null}
+        </div>
+      </button>
+    </article>
+  )
+}
+
+function FilterBar({
+  filters,
+  cards,
+  agents,
+  loops,
+  open,
+  onOpenChange,
+  onChange,
+}: {
+  filters: BoardFilters
+  cards: WorkCard[]
+  agents: Agent[]
+  loops: { id: string; name: string }[]
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  onChange: (filters: BoardFilters) => void
+}) {
+  const assigneeOptions = [
+    { value: "any", label: `Anyone (${countFor(cards, filters, "assignee", "any")})` },
+    { value: "me", label: `Me (${countFor(cards, filters, "assignee", "me")})` },
+    { value: "unassigned", label: `Unassigned (${countFor(cards, filters, "assignee", "unassigned")})` },
+    ...agents.map((agent) => ({ value: agent.id, label: `${agent.name} (${countFor(cards, filters, "assignee", agent.id)})` })),
+  ]
+  const fields = (
+    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+      <Input value={filters.q} onChange={(event) => onChange({ ...filters, q: event.target.value })} placeholder="Search" aria-label="Search the board" />
+      <Select value={filters.assignee} onValueChange={(assignee) => onChange({ ...filters, assignee })} options={assigneeOptions} />
+      <Select value={filters.kind} onValueChange={(kind) => onChange({ ...filters, kind })} options={KIND_OPTIONS.map((option) => ({ ...option, label: `${option.label} (${countFor(cards, filters, "kind", option.value)})` }))} />
+      <Select value={filters.loop} onValueChange={(loop) => onChange({ ...filters, loop })} options={[{ value: "any", label: `Any loop (${countFor(cards, filters, "loop", "any")})` }, ...loops.map((loop) => ({ value: loop.id, label: `${loop.name} (${countFor(cards, filters, "loop", loop.id)})` }))]} />
+      <Select value={filters.status} onValueChange={(status) => onChange({ ...filters, status })} options={[{ value: "any", label: `Any column (${cards.length})` }, ...BOARD_COLUMNS.map((column) => ({ value: column.id, label: `${column.label} (${countFor(cards, filters, "status", column.id)})` }))]} />
+      <Select value={filters.priority} onValueChange={(priority) => onChange({ ...filters, priority })} options={[{ value: "any", label: "Any priority" }, ...Object.entries(PRIORITY_LABEL).map(([value, label]) => ({ value, label: `${label} (${countFor(cards, filters, "priority", value)})` }))]} />
+      <Select value={filters.due} onValueChange={(due) => onChange({ ...filters, due })} options={[{ value: "any", label: "Any due date" }, { value: "overdue", label: `Overdue (${countFor(cards, filters, "due", "overdue")})` }, { value: "week", label: `Due this week (${countFor(cards, filters, "due", "week")})` }, { value: "none", label: `No due date (${countFor(cards, filters, "due", "none")})` }]} />
+    </div>
+  )
+  const active = (Object.keys(EMPTY_FILTERS) as (keyof BoardFilters)[]).filter((key) => filters[key] !== EMPTY_FILTERS[key])
+  return (
+    <div className="mb-4 space-y-2">
+      <div className="hidden md:block">{fields}</div>
+      <div className="flex flex-wrap gap-2 md:hidden">
+        <Button variant="outline" onClick={() => onOpenChange(true)}>Filters{active.length ? ` (${active.length})` : ""}</Button>
+        {active.map((key) => (
+          <button key={key} type="button" className="min-h-11 rounded-full border px-3 text-sm" onClick={() => onChange({ ...filters, [key]: EMPTY_FILTERS[key] })}>
+            Clear {key}
+          </button>
+        ))}
+      </div>
+      <ResponsiveDialog open={open} onOpenChange={onOpenChange} title="Filters" description="These stay in the link, so you can share this view.">
+        {fields}
+        <Button className="mt-3 w-full" variant="outline" onClick={() => onChange(EMPTY_FILTERS)}>Clear filters</Button>
+      </ResponsiveDialog>
+    </div>
+  )
+}
+
+function filtersFromParams(params: URLSearchParams): BoardFilters {
+  const filters = { ...EMPTY_FILTERS }
+  for (const key of Object.keys(EMPTY_FILTERS) as (keyof BoardFilters)[]) {
+    const value = params.get(key)
+    if (value) filters[key] = value
+  }
+  return filters
+}
+
+function paramsFromFilters(filters: BoardFilters): URLSearchParams {
+  const params = new URLSearchParams()
+  for (const key of Object.keys(EMPTY_FILTERS) as (keyof BoardFilters)[]) {
+    if (filters[key] && filters[key] !== EMPTY_FILTERS[key]) params.set(key, filters[key])
+  }
+  return params
+}
+
+function buildCards(input: {
+  board: BoardTask[]
+  hub: Task[]
+  systems: { id: string; title: string; status: string; assignee_agent_id: string | null; system_kind: string }[]
+  approvals: { id: string; summary: string; status: string; loop_id?: string; loop_name?: string; agent_id?: string | null; created_at?: string }[]
+  loops: { id: string; name: string }[]
+  runs: { id: string; loop_id: string }[]
+  steps: { loop_id: string; position: number; title: string }[]
+}): WorkCard[] {
+  const cards: WorkCard[] = []
+  for (const task of input.board) {
+    const place = columnForBoard(task)
+    cards.push({
+      id: task.id,
+      kind: "board",
+      title: task.title,
+      detail: task.details,
+      column: place.column,
+      assignee: place.assignee,
+      priority: null,
+      dueAt: task.due_at,
+      loopId: null,
+      sourceLabel: SOURCE_LABEL[task.source],
+      statusLabel: place.column === "done" ? "Done" : BOARD_COLUMNS.find((column) => column.id === place.column)?.label ?? "",
+      updatedAt: task.updated_at,
+      movable: boardTaskIsOpen(task.status),
+    })
+  }
+  const seen = new Set(input.hub.map((task) => task.id))
+  const hubTasks: Task[] = [
+    ...input.hub,
+    ...input.systems.filter((task) => !seen.has(task.id)).map((task) => ({
+      id: task.id,
+      title: task.title,
+      brief: "Share this on the next check-in.",
+      status: task.status as Task["status"],
+      priority: 2,
+      assignee_agent_id: task.assignee_agent_id,
+      is_human: false,
+      claimed_by: null,
+      system_kind: task.system_kind,
+      loop_run_id: null,
+      stage_index: null,
+      due_at: null,
+      updated_at: new Date().toISOString(),
+    }) as Task),
+  ]
+  for (const task of hubTasks) {
+    const place = columnForHub(task)
+    const kind = hubKind(task)
+    const run = input.runs.find((item) => item.id === task.loop_run_id)
+    const loop = input.loops.find((item) => item.id === run?.loop_id)
+    const step = input.steps.find((item) => item.loop_id === loop?.id && item.position === task.stage_index)
+    const systemLabel = task.system_kind === "system_capability_sync" ? "Sync capabilities" : task.system_kind === "system_health_check" ? "Health check" : task.system_kind === "design_system_share" ? "Share the design system" : task.system_kind ? "System task" : null
+    cards.push({
+      id: task.id,
+      kind,
+      title: task.title,
+      detail: task.brief,
+      column: place.column,
+      assignee: place.assignee,
+      priority: task.priority,
+      dueAt: task.due_at,
+      loopId: loop?.id ?? null,
+      sourceLabel: systemLabel ?? (loop ? `${loop.name}${step ? ` · ${step.title}` : ""}` : "Shared task"),
+      statusLabel: task.status === "failed" ? "Failed" : BOARD_COLUMNS.find((column) => column.id === place.column)?.label ?? "",
+      updatedAt: task.updated_at,
+      movable: false,
+    })
+  }
+  for (const approval of input.approvals) {
+    if (approval.status !== "open") continue
+    cards.push({
+      id: approval.id,
+      kind: "approval",
+      title: approval.loop_name ? `Approve ${approval.loop_name}` : "Approval",
+      detail: approval.summary,
+      column: "review",
+      assignee: "me",
+      priority: null,
+      dueAt: null,
+      loopId: approval.loop_id ?? null,
+      sourceLabel: approval.loop_name ? `${approval.loop_name} · Approval` : "Approval",
+      statusLabel: "Review",
+      updatedAt: approval.created_at ?? new Date().toISOString(),
+      movable: false,
+    })
+  }
+  return cards.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+}
+
 function Metric({ label, value, hint }: { label: string; value: number; hint?: string }) {
   return (
     <div className="min-w-0 rounded-lg border px-3 py-3">
@@ -212,53 +494,6 @@ function assignmentPatch(choice: "me" | "unassigned" | string, userId: string): 
 function personName(email: string | null): string {
   const local = email?.split("@")[0]?.replace(/[._-]+/g, " ").trim()
   return local || "Me"
-}
-
-function BoardCard({
-  task,
-  agents,
-  roster,
-  email,
-  userId,
-  onOpen,
-  onAssign,
-}: {
-  task: BoardTask
-  agents: Agent[]
-  roster: Agent[]
-  email: string | null
-  userId: string | null
-  onOpen: () => void
-  onAssign: (choice: "me" | "unassigned" | string) => void
-}) {
-  const assignee = roster.find((agent) => agent.id === (task.claimed_by ?? task.assignee_agent_id))
-  const mine = Boolean(task.assignee_user_id) && !assignee
-  const overdue = task.due_at && task.status !== "done" && task.status !== "dismissed" && new Date(task.due_at).getTime() < Date.now()
-  const open = task.status === "inbox" || task.status === "assigned" || task.status === "in_progress"
-  return (
-    <article className="relative min-w-0 rounded-lg border">
-      {open && userId ? <QuickAssign task={task} agents={agents} roster={roster} email={email} userId={userId} onAssign={onAssign} /> : null}
-      <button type="button" onClick={onOpen} className="block w-full min-w-0 p-3 pr-12 text-left hover:bg-accent">
-        <div className="text-sm font-medium">{task.title}</div>
-        {task.details ? <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{task.details}</p> : null}
-        {task.result_note && (task.status === "done" || task.status === "inbox") ? <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{task.result_note}</p> : null}
-        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-          <span>{SOURCE_LABEL[task.source]}</span>
-          {task.due_at ? <span className={overdue ? "text-amber-700 dark:text-amber-300" : undefined}>Due {formatDue(task.due_at)}</span> : null}
-          {assignee ? <AgentIdentity agent={assignee} /> : null}
-          {mine ? (
-            <span className="inline-flex min-w-0 items-center gap-1.5">
-              <AgentAvatar name={personName(email)} seed={userId ?? email ?? "me"} size="sm" />
-              Me
-            </span>
-          ) : null}
-          {task.completed_by === "human" ? <span>Done by you</span> : null}
-          {task.completed_by === "agent" && !assignee ? <span>Done by an assistant</span> : null}
-          <span>{timeAgo(task.updated_at)}</span>
-        </div>
-      </button>
-    </article>
-  )
 }
 
 function QuickAssign({

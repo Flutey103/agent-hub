@@ -59,7 +59,7 @@ export default function TaskDetailPage() {
     try {
       await serverSend("DELETE", `/workspaces/${workspaceId}/tasks/${task!.id}`)
       toast("Task deleted")
-      navigate(paths.tasks)
+      navigate(paths.board)
     } catch (deleteError) {
       qc.setQueryData(["tasks", workspaceId, demo], snapshot)
       toast.error((deleteError as Error).message)
@@ -121,8 +121,8 @@ export default function TaskDetailPage() {
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_16rem]">
       <div className="min-w-0 space-y-4">
-        <Link to={paths.tasks} className="inline-flex min-h-11 items-center gap-1 text-sm text-muted-foreground">
-          <ArrowLeft className="size-4" /> Tasks
+        <Link to={paths.board} className="inline-flex min-h-11 items-center gap-1 text-sm text-muted-foreground">
+          <ArrowLeft className="size-4" /> Board
         </Link>
         <div>
           <div className="flex items-start justify-between gap-2">
