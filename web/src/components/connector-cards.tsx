@@ -1,100 +1,106 @@
 import { useState } from "react"
-import { groupConnectors, type ConnectorId } from "../../../shared/connectors"
-import { serviceWindow, type ServiceEvent } from "../../../shared/service-flag"
-import { checkInSummary } from "@/lib/check-in"
-import { useServiceEvents } from "@/lib/queries"
+import { CONNECTOR_CARDS, groupConnectors, type ConnectorId } from "../../../shared/connectors"
 import { AgentAvatar } from "@/components/agent-avatar"
 import { Button } from "@/components/ui/button"
 import { timeAgo, type Agent } from "@/lib/types"
+import { useCapabilitySnapshots } from "@/lib/queries"
 
-const CARDS: { id: ConnectorId; name: string; steps: string[] }[] = [
-  {
-    id: "claude",
-    name: "Claude",
-    steps: ["Open Settings, then Connectors.", "Add a custom connector.", "Paste the MCP URL.", "Sign in when asked and approve the assistant."],
-  },
-  {
-    id: "chatgpt",
-    name: "ChatGPT",
-    steps: ["Open Settings, then Apps or Connectors.", "Create a new app.", "Paste the same MCP URL.", "Approve it on the consent screen."],
-  },
-  {
-    id: "grok",
-    name: "Grok",
-    steps: ["On grok.com, add the MCP URL as a custom connector.", "Or call the REST tools with an API key as Authorization: Bearer ah_….", "Approve the connector if the browser asks."],
-  },
-]
-
-export function ConnectorCards({ agents }: { agents: Agent[] }) {
-  const groups = groupConnectors(agents)
-  const events = useServiceEvents()
+export function ConnectorCards({ agents, onOpen }: { agents: Agent[]; onOpen: (agent: Agent) => void }) {
+  const snapshots = useCapabilitySnapshots()
+  const annotated = agents.map((agent) => {
+    const latest = (snapshots.data ?? []).find((item) => item.agent_id === agent.id)
+    return { ...agent, platform: latest?.payload.agent.platform ?? null }
+  })
+  const groups = groupConnectors(annotated)
   return (
     <div className="space-y-3">
-      <div className="grid gap-3 lg:grid-cols-3">
-        {CARDS.map((card) => (
-          <ConnectorCard key={card.id} name={card.name} steps={card.steps} agents={groups[card.id]} events={events.data ?? []} />
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+        {CONNECTOR_CARDS.map((card) => (
+          <ClientCard key={card.id} id={card.id} name={card.name} steps={card.steps} agents={groups[card.id]} onOpen={onOpen} />
         ))}
       </div>
       {groups.other.length > 0 ? (
-        <section className="rounded-lg border p-3">
+        <section className="space-y-2">
           <h3 className="font-medium">Other connected agents</h3>
-          <p className="mt-1 text-xs text-muted-foreground">These are in this workspace and are not Claude, ChatGPT, or Grok.</p>
-          <AgentList agents={groups.other} events={events.data ?? []} />
+          <p className="text-xs text-muted-foreground">Custom or unknown clients. Claude, ChatGPT, Grok, and Grok Bot stay on the cards above.</p>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {groups.other.map((agent) => (
+              <CompactAgent key={agent.id} agent={agent} onOpen={onOpen} />
+            ))}
+          </div>
         </section>
       ) : null}
     </div>
   )
 }
 
-function ConnectorCard({ name, steps, agents, events }: { name: string; steps: string[]; agents: Agent[]; events: ServiceEvent[] }) {
-  const [open, setOpen] = useState(false)
+function ClientCard({
+  id,
+  name,
+  steps,
+  agents,
+  onOpen,
+}: {
+  id: ConnectorId
+  name: string
+  steps: string[]
+  agents: Agent[]
+  onOpen: (agent: Agent) => void
+}) {
   const linked = agents.length > 0
   return (
-    <article className="rounded-lg border p-3">
-      <div className="flex items-start justify-between gap-2">
+    <article className="flex flex-col rounded-lg border p-3">
+      <div className="flex items-center gap-2">
+        <ConnectorMark id={id} />
         <h3 className="font-medium">{name}</h3>
-        {agents.length > 1 ? <span className="shrink-0 text-xs text-muted-foreground">{agents.length} assistants</span> : null}
+        {agents.length > 1 ? <span className="ml-auto shrink-0 text-xs text-muted-foreground">{agents.length}</span> : null}
       </div>
-      {linked ? <AgentList agents={agents} events={events} /> : null}
       {linked ? (
-        <Button type="button" variant="ghost" className="mt-2 min-h-11 w-full justify-start px-2" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-          {open ? "Hide setup steps" : "Reconnect / setup steps"}
-        </Button>
-      ) : null}
-      {!linked || open ? (
-        <ol className="mt-2 list-decimal space-y-1 pl-4 text-sm text-muted-foreground">
+        <ul className="mt-3 space-y-3">
+          {agents.map((agent) => (
+            <li key={agent.id} className="border-t pt-3">
+              <CompactAgent agent={agent} onOpen={onOpen} plain />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <ol className="mt-3 list-decimal space-y-1 pl-4 text-sm text-muted-foreground">
           {steps.map((step) => (
             <li key={step}>{step}</li>
           ))}
         </ol>
-      ) : null}
+      )}
     </article>
   )
 }
 
-function AgentList({ agents, events = [] }: { agents: Agent[]; events?: ServiceEvent[] }) {
+function CompactAgent({ agent, onOpen, plain = false }: { agent: Agent; onOpen: (agent: Agent) => void; plain?: boolean }) {
   return (
-    <ul className="mt-2 space-y-2">
-      {agents.map((agent) => (
-        <li key={agent.id} className="flex items-center gap-2">
-          <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="md" />
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="truncate text-sm font-medium">{agent.name}</span>
-              {agent.is_active ? (
-                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">Connected</span>
-              ) : (
-                <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">Deactivated</span>
-              )}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {agent.last_seen_at ? `Seen ${timeAgo(agent.last_seen_at)}` : "Not seen yet"}
-              {checkInSummary(agent).overdue ? " · Overdue" : ""}
-              {serviceWindow(events, agent.id).flagged ? " · Missing loop runs" : ""}
-            </p>
-          </div>
-        </li>
-      ))}
-    </ul>
+    <div className={plain ? "" : "rounded-md border p-3"}>
+      <div className="flex items-center gap-2">
+        <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="md" />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium">{agent.name}</p>
+          <p className="text-xs text-muted-foreground">
+            {agent.is_active ? "Connected" : "Deactivated"}
+            {" · "}
+            {agent.last_seen_at ? `Seen ${timeAgo(agent.last_seen_at)}` : "Not seen yet"}
+          </p>
+        </div>
+      </div>
+      <Button type="button" variant="outline" className="mt-2 w-full" onClick={() => onOpen(agent)}>
+        Agent profile
+      </Button>
+    </div>
   )
+}
+
+function ConnectorMark({ id }: { id: ConnectorId }) {
+  const [fallback, setFallback] = useState(false)
+  if (id === "grok-bot" && fallback) return <img src="/icons/grok.svg" alt="" className="size-8 shrink-0 rounded-md" />
+  const src = id === "grok-bot" ? "/icons/grok-bot.svg" : id === "grok" ? "/icons/grok.svg" : null
+  if (src) return <img src={src} alt="" className="size-8 shrink-0 rounded-md" onError={() => setFallback(true)} />
+  const letter = id === "claude" ? "C" : "AI"
+  const tone = id === "claude" ? "bg-[#d97757] text-white" : "bg-[#10a37f] text-white"
+  return <span className={`inline-flex size-8 shrink-0 items-center justify-center rounded-md text-xs font-semibold ${tone}`}>{letter}</span>
 }
