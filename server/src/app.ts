@@ -30,6 +30,7 @@ import {
 } from "./board.js";
 import { deleteWorkspaceTask } from "./tasks-admin.js";
 import { issueSelfTask, selfTaskTemplates } from "./capability-sync.js";
+import { issueDesignShare, listDesignSystems, saveDesignSystem } from "./design-systems.js";
 import type { SelfTaskId } from "../../shared/capability-report.js";
 import { requireMembership } from "./tenant.js";
 import { getWorkspaceFile, listBoardTaskFiles } from "./workspace-files.js";
@@ -317,6 +318,49 @@ api.post("/workspaces/:workspaceId/loop-approvals/:approvalId/respond", async (c
         response: typeof body.response === "string" ? body.response : "",
       }),
     );
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/design-systems", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    return c.json({ systems: await listDesignSystems(c.req.param("workspaceId")) });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/design-systems", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    return c.json(await saveDesignSystem({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      id: typeof body.id === "string" ? body.id : null,
+      name: typeof body.name === "string" ? body.name : "",
+      payload: body.payload,
+      merge: body.merge === true,
+    }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/design-systems/share", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  if (typeof body.agent_id !== "string") return c.json({ error: "Choose an assistant" }, 400);
+  try {
+    return c.json(await issueDesignShare({ userId: user.id, workspaceId: c.req.param("workspaceId"), agentId: body.agent_id }));
   } catch (error) {
     return toolError(c, error);
   }

@@ -6,6 +6,7 @@ import { z, type ZodRawShape } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { addBoardTask } from "./board.js";
 import { storeCapabilityReport } from "./capability-sync.js";
+import { getDesignSystemForAgent, listDesignSystemsForAgent, uploadDesignAsset, upsertDesignSystem } from "./design-systems.js";
 import { recordCheckIn } from "./check-ins.js";
 import { agentAddFileComment, replyToComment, setCommentResolved, listFileComments } from "./file-comments.js";
 import { attachHeldFile, submitLoopForApproval } from "./loops.js";
@@ -47,7 +48,7 @@ export const tools: ToolDef[] = [
   {
     name: "list_my_tasks",
     description:
-      "List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you; claim it, read earlier steps, and finish it so the next step can open. A loop step appears only while that run is in progress and the loop is active. If several runs are stacked, the oldest step is listed first. Claim that one before a newer run. Checking in opens a due loop, and otherwise returns nothing for a loop that is inactive or not yet due. You cannot start a loop yourself. A task with kind system_capability_sync asks you to call report_capabilities. A task with kind system_health_check asks for a short complete_task summary. Also includes personal board tasks the person who connected you has assigned to you. Those have kind \"board\" and status \"queued\" until you claim them. A board task is an errand to do on that person's behalf (pay a bill, send a form), not shared hub work. Claim it with claim_task and finish with complete_task. The summary is the note they will read. Do not copy it into the shared hub with create_task. Unassigned board tasks are hidden; they appear here only after that person assigns one to you.",
+      "List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you; claim it, read earlier steps, and finish it so the next step can open. A loop step appears only while that run is in progress and the loop is active. If several runs are stacked, the oldest step is listed first. Claim that one before a newer run. Checking in opens a due loop, and otherwise returns nothing for a loop that is inactive or not yet due. You cannot start a loop yourself. A task with kind system_capability_sync asks you to call report_capabilities. A task with kind system_health_check asks for a short complete_task summary. A task with kind design_system_share asks you to call upsert_design_system with the token JSON in the brief. Before front-end work, call list_design_systems and get_design_system so you use the shared tokens. Also includes personal board tasks the person who connected you has assigned to you. Those have kind \"board\" and status \"queued\" until you claim them. A board task is an errand to do on that person's behalf (pay a bill, send a form), not shared hub work. Claim it with claim_task and finish with complete_task. The summary is the note they will read. Do not copy it into the shared hub with create_task. Unassigned board tasks are hidden; they appear here only after that person assigns one to you.",
     shape: { include_claimed: z.boolean().optional().describe("Include tasks you already hold (default true)") },
     run: (agent, input) => hub.listMyTasks(agent, input as never),
   },
@@ -90,7 +91,7 @@ export const tools: ToolDef[] = [
   {
     name: "complete_task",
     description:
-      "Finish a task you hold. For hub work, write a handoff note. For a personal board task (kind board), the summary is the result the person reads. Use outcome failed if it cannot be done: hub tasks go to the human inbox, and board tasks return to Awaiting assignment. For review tasks, set verdict. A system_capability_sync task is finished by report_capabilities. Pass that same JSON as the summary only when report_capabilities is unavailable.",
+      "Finish a task you hold. For hub work, write a handoff note. For a personal board task (kind board), the summary is the result the person reads. Use outcome failed if it cannot be done: hub tasks go to the human inbox, and board tasks return to Awaiting assignment. For review tasks, set verdict. A system_capability_sync task is finished by report_capabilities. Pass that same JSON as the summary only when report_capabilities is unavailable. A design_system_share task is finished by upsert_design_system. Pass that same JSON as the summary only when upsert_design_system is unavailable.",
     shape: {
       task_id: uuid,
       summary: z.string().min(1).describe("What you did and what the next agent needs to know"),
@@ -111,6 +112,62 @@ export const tools: ToolDef[] = [
       payload: z.record(z.unknown()).describe("The capability catalogue. See the task brief for the schema."),
     },
     run: (agent, input) => storeCapabilityReport(agent, String(input.task_id), input.payload),
+  },
+  {
+    name: "list_design_systems",
+    description: "List the shared design systems in this workspace. Use get_design_system to read the tokens before front-end work. The default system is the one to follow unless the brief names another.",
+    shape: {},
+    run: (agent) => listDesignSystemsForAgent(agent),
+  },
+  {
+    name: "get_design_system",
+    description: "Read one design system. Pass id or slug, or neither to read the default. The payload is schema_version 1: colours, type, spacing, radius, shadows, components, voice, and principles.",
+    shape: {
+      id: uuid.optional(),
+      slug: z.string().min(1).max(60).optional(),
+    },
+    run: (agent, input) => getDesignSystemForAgent(agent, { id: typeof input.id === "string" ? input.id : undefined, slug: typeof input.slug === "string" ? input.slug : undefined }),
+  },
+  {
+    name: "upsert_design_system",
+    description:
+      "Create or replace a design system version. The payload must match schema_version 1. Pass task_id when you are answering a design_system_share task you have claimed; that marks it done. Set merge true to update tokens by name instead of replacing the whole system. complete_task accepts the same JSON as its summary if this tool is unavailable.",
+    shape: {
+      task_id: uuid.optional(),
+      id: uuid.optional().describe("Existing design system. Omit to match by name or create one."),
+      name: z.string().min(1).max(80).optional(),
+      payload: z.record(z.unknown()),
+      merge: z.boolean().optional(),
+    },
+    run: (agent, input) =>
+      upsertDesignSystem(agent, {
+        taskId: typeof input.task_id === "string" ? input.task_id : null,
+        id: typeof input.id === "string" ? input.id : null,
+        name: typeof input.name === "string" ? input.name : null,
+        payload: input.payload,
+        merge: input.merge === true,
+      }),
+  },
+  {
+    name: "upload_design_asset",
+    description: "Attach a logo, icon, or image to a design system. PNG, JPEG, or WebP, up to 8 MB. The bytes are base64, the same way as other file uploads.",
+    shape: {
+      design_system_id: uuid,
+      name: z.string().min(1).max(80),
+      kind: z.enum(["logo", "icon", "image"]),
+      filename: z.string().min(1).max(120),
+      content_base64: z.string().min(1),
+      media_type: z.enum(["image/png", "image/jpeg", "image/webp"]),
+    },
+    run: (agent, input) =>
+      uploadDesignAsset(agent, {
+        designSystemId: String(input.design_system_id),
+        name: String(input.name),
+        kind: String(input.kind),
+        filename: String(input.filename),
+        contentBase64: String(input.content_base64),
+        mediaType: String(input.media_type),
+      }),
   },
   {
     name: "create_task",

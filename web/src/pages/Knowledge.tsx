@@ -6,6 +6,7 @@ import { MarkdownView } from "@/components/markdown-view"
 import { Button } from "@/components/ui/button"
 import { Field, Input, Textarea } from "@/components/ui/input"
 import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
+import { DesignSystemPanel } from "@/components/design-system-panel"
 import { useArtifacts, useFacts } from "@/lib/queries"
 import { supabase } from "@/lib/supabase"
 import { usePreviewLock } from "@/lib/task-actions"
@@ -13,21 +14,25 @@ import { timeAgo, type Artifact } from "@/lib/types"
 import { usePageTitle } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
 
-export default function KnowledgePage({ view }: { view: "documents" | "facts" }) {
-  usePageTitle(`${view === "facts" ? "Facts" : "Knowledge"} — ${productName}`)
+export default function KnowledgePage({ view }: { view: "design" | "documents" | "facts" }) {
+  usePageTitle(`Knowledge — ${productName}`)
   const paths = usePaths()
+  const tabs = [
+    { id: "design" as const, label: "Design system", to: paths.knowledge },
+    { id: "documents" as const, label: "Documents", to: paths.documents },
+    { id: "facts" as const, label: "Facts", to: paths.facts },
+  ]
   return (
     <div>
-      <PageHeader title="Knowledge" description="Documents the assistants share, and the short facts they should remember." />
-      <div className="mb-4 grid grid-cols-2 gap-2">
-        <Button variant={view === "documents" ? "secondary" : "outline"} asChild>
-          <Link to={paths.knowledge}>Documents</Link>
-        </Button>
-        <Button variant={view === "facts" ? "secondary" : "outline"} asChild>
-          <Link to={paths.facts}>Facts</Link>
-        </Button>
+      <PageHeader title="Knowledge" description="The shared design system comes first. Documents and facts stay here for everything else the assistants should remember." />
+      <div className="mb-4 flex flex-wrap gap-2">
+        {tabs.map((tab) => (
+          <Button key={tab.id} variant={view === tab.id ? "secondary" : "outline"} asChild>
+            <Link to={tab.to}>{tab.label}</Link>
+          </Button>
+        ))}
       </div>
-      {view === "facts" ? <FactsScreen /> : <DocumentsScreen />}
+      {view === "design" ? <DesignSystemPanel /> : view === "facts" ? <FactsScreen /> : <DocumentsScreen />}
     </div>
   )
 }

@@ -8,6 +8,7 @@ import { db, HubError, must } from "./db.js";
 import { env } from "./env.js";
 import { recordCheckIn } from "./check-ins.js";
 import { storeCapabilityReport } from "./capability-sync.js";
+import { upsertDesignSystem } from "./design-systems.js";
 import { noteLoopPickup } from "./loop-service.js";
 import { advanceLoop, assertLoopTaskClaimable, loopClaimExtras, startDueLoops } from "./loops.js";
 import type { Agent, Artifact, Task } from "./types.js";
@@ -182,6 +183,12 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
   if (task.system_kind === "system_health_check") {
     return { ...built, instructions: "Reply with complete_task and a short summary of what you can reach." };
   }
+  if (task.system_kind === "design_system_share") {
+    return {
+      ...built,
+      instructions: "Call upsert_design_system with this task_id and the design token JSON in the brief. That stores a version and marks the task done. complete_task accepts the same JSON as the summary if upsert_design_system is unavailable.",
+    };
+  }
   if (!task.loop_run_id) return built;
   const loop = await loopClaimExtras(task);
   if (!loop) return built;
@@ -299,6 +306,15 @@ export async function completeTask(
       throw new HubError("This sync needs the JSON catalogue. Call report_capabilities, or pass that JSON as the complete_task summary.", 400);
     }
     return storeCapabilityReport(agent, task.id, raw);
+  }
+  if (task.system_kind === "design_system_share") {
+    let raw: unknown = input.summary;
+    try {
+      raw = JSON.parse(input.summary);
+    } catch {
+      throw new HubError("This share needs the design token JSON. Call upsert_design_system, or pass that JSON as the complete_task summary.", 400);
+    }
+    return upsertDesignSystem(agent, { taskId: task.id, payload: raw });
   }
 
   await db.from("handoff_notes").insert({

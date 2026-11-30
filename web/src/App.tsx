@@ -47,7 +47,8 @@ function appRoutes() {
       <Route path="workflows/:id" element={<WorkflowEditorPage />} />
       <Route path="workflows" element={<WorkflowsPage />} />
       <Route path="knowledge/facts" element={<KnowledgePage view="facts" />} />
-      <Route path="knowledge" element={<KnowledgePage view="documents" />} />
+      <Route path="knowledge/documents" element={<KnowledgePage view="documents" />} />
+      <Route path="knowledge" element={<KnowledgePage view="design" />} />
       <Route path="agents/:id/check-ins" element={<CheckInSetupPage />} />
       <Route path="agents" element={<AgentsPage />} />
       <Route path="analytics/:agentId" element={<AnalyticsPage />} />
