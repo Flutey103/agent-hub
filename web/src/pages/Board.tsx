@@ -1,21 +1,21 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { Check, Plus } from "lucide-react"
+import { Check, CircleCheck, MessageSquare, Paperclip, Plus } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
-import { BOARD_COLUMNS, EMPTY_FILTERS, boardTaskIsOpen, columnForBoard, columnForHub, countFor, hubKind, matchesFilters, type BoardColumnId, type BoardFilters, type WorkCard } from "../../../shared/board-columns"
+import { BOARD_COLUMNS, EMPTY_FILTERS, boardTaskIsOpen, columnForBoard, columnForHub, countFor, hubKind, matchesFilters, statusChoices, type BoardColumnId, type BoardFilters, type StatusChoice, type WorkCard } from "../../../shared/board-columns"
 import { handedToAiTrend, summarizeBoardWeeks } from "../../../shared/board-metrics"
 import { productName } from "../../../shared/brand"
 import { AgentAvatar, AgentIdentity } from "@/components/agent-avatar"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { Button } from "@/components/ui/button"
 import { Field, Input, Textarea } from "@/components/ui/input"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Select } from "@/components/ui/menu"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Select, Tooltip } from "@/components/ui/menu"
 import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverSend } from "@/lib/api"
 import { demoBoardFiles } from "@/lib/demo-data"
-import { useAgents, useBoardEvents, useBoardTasks, useLoopRuns, useLoopSteps, useLoops, useOpenApprovals, useSystemTasks, useTasks } from "@/lib/queries"
-import { usePreviewLock } from "@/lib/task-actions"
+import { useAgents, useBoardEvents, useBoardTasks, useLoopRuns, useLoopSteps, useLoops, useOpenApprovals, useSystemTasks, useTasks, useWorkSignals, type WorkSignals } from "@/lib/queries"
+import { approveTask, cancelTask, refreshWork, requestTaskChanges, usePreviewLock } from "@/lib/task-actions"
 import { PRIORITY_LABEL, type Agent, type BoardTask, type BoardTaskSource, type Task } from "@/lib/types"
 import { cn, usePageTitle } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
@@ -53,6 +53,7 @@ export default function BoardPage() {
   const runs = useLoopRuns()
   const steps = useLoopSteps()
   const eventsQuery = useBoardEvents()
+  const signals = useWorkSignals()
   const agents = useAgents()
   const [params, setParams] = useSearchParams()
   const [filtersOpen, setFiltersOpen] = useState(false)
@@ -99,6 +100,72 @@ export default function BoardPage() {
 
   function setFilters(next: BoardFilters) {
     setParams(paramsFromFilters(next), { replace: true })
+  }
+
+  async function changeStatus(card: WorkCard, task: BoardTask | undefined, choice: StatusChoice, note?: string) {
+    if (choice.disabled) return
+    if (locked("Changing status")) return
+    const boardKey = ["board", workspaceId, demo, userId] as const
+    const taskKey = ["tasks", workspaceId, demo] as const
+    const approvalKey = ["loop-approvals", workspaceId, demo] as const
+    const boardSnapshot = qc.getQueryData<BoardTask[]>(boardKey)
+    const taskSnapshot = qc.getQueryData<Task[]>(taskKey)
+    const approvalSnapshot = qc.getQueryData(approvalKey)
+    const now = new Date().toISOString()
+    try {
+      if (card.kind === "board" && task) {
+        if (choice.id === "complete") {
+          qc.setQueryData<BoardTask[]>(boardKey, (current) => current?.map((item) => (item.id === task.id ? { ...item, status: "done", updated_at: now } : item)))
+          await serverSend("POST", `/workspaces/${workspaceId}/board/${task.id}/complete`, { result_note: "" })
+          toast("Marked done")
+        } else if (choice.id === "todo") {
+          const previous = task.assignee_user_id && !task.assignee_agent_id ? "me" : task.assignee_agent_id
+          qc.setQueryData<BoardTask[]>(boardKey, (current) => current?.map((item) => (item.id === task.id ? { ...item, ...assignmentPatch("unassigned", userId ?? ""), updated_at: now } : item)))
+          await serverSend("POST", `/workspaces/${workspaceId}/board/${task.id}/unassign`)
+          toast("Moved to To do", {
+            action: previous ? { label: "Undo", onClick: () => void quickAssign(task, previous) } : undefined,
+          })
+        } else if (choice.id === "dismiss") {
+          qc.setQueryData<BoardTask[]>(boardKey, (current) => current?.map((item) => (item.id === task.id ? { ...item, status: "dismissed", updated_at: now } : item)))
+          await serverSend("POST", `/workspaces/${workspaceId}/board/${task.id}/dismiss`)
+          toast("Task dismissed")
+        }
+        await refresh()
+        return
+      }
+      if (card.kind === "approval") {
+        if (choice.id === "approve") {
+          qc.setQueryData(approvalKey, (current: { id: string }[] | undefined) => current?.filter((item) => item.id !== card.id))
+          await serverSend("POST", `/workspaces/${workspaceId}/loop-approvals/${card.id}/approve`)
+          toast("Approved")
+        } else if (choice.id === "rework") {
+          if (card.loopRunId == null || card.stepPosition == null) throw new Error("This approval has no step to send back.")
+          await serverSend("POST", `/workspaces/${workspaceId}/loop-reworks`, { loop_run_id: card.loopRunId, step_position: card.stepPosition, note: note ?? "" })
+          toast("Sent back")
+        }
+        await Promise.all([qc.invalidateQueries({ queryKey: ["loop-approvals"] }), refreshWork(qc)])
+        return
+      }
+      if (choice.id === "complete") {
+        qc.setQueryData<Task[]>(taskKey, (current) => current?.map((item) => (item.id === card.id ? { ...item, status: "done", updated_at: now } : item)))
+        await approveTask(card.id, "Marked done")
+        toast("Marked done")
+      } else if (choice.id === "changes") {
+        qc.setQueryData<Task[]>(taskKey, (current) => current?.map((item) => (item.id === card.id ? { ...item, status: "queued", is_human: false, claimed_by: null, updated_at: now } : item)))
+        await requestTaskChanges(workspaceId, card.id, note ?? "")
+        toast("Sent back")
+      } else if (choice.id === "cancel") {
+        qc.setQueryData<Task[]>(taskKey, (current) => current?.map((item) => (item.id === card.id ? { ...item, status: "cancelled", updated_at: now } : item)))
+        await cancelTask(workspaceId, card.id)
+        toast("Cancelled")
+      }
+      await refreshWork(qc)
+    } catch (error) {
+      qc.setQueryData(boardKey, boardSnapshot)
+      qc.setQueryData(taskKey, taskSnapshot)
+      qc.setQueryData(approvalKey, approvalSnapshot)
+      toast.error((error as Error).message)
+    }
   }
 
   async function refresh() {
@@ -189,6 +256,7 @@ export default function BoardPage() {
                           key={card.id}
                           card={card}
                           task={task}
+                          signals={signals.data}
                           agents={mine}
                           roster={agents.data ?? []}
                           email={email}
@@ -199,6 +267,7 @@ export default function BoardPage() {
                             else navigate(paths.task(card.id))
                           }}
                           onAssign={(choice) => task && void quickAssign(task, choice)}
+                          onStatus={(choice, note) => void changeStatus(card, task, choice, note)}
                         />
                       )
                     })}
@@ -272,24 +341,35 @@ export default function BoardPage() {
 function WorkCardView({
   card,
   task,
+  signals,
   agents,
   roster,
   email,
   userId,
   onOpen,
   onAssign,
+  onStatus,
 }: {
   card: WorkCard
   task?: BoardTask
+  signals?: WorkSignals
   agents: Agent[]
   roster: Agent[]
   email: string | null
   userId: string | null
   onOpen: () => void
   onAssign: (choice: "me" | "unassigned" | string) => void
+  onStatus: (choice: StatusChoice, note?: string) => void
 }) {
+  const paths = usePaths()
+  const [noteFor, setNoteFor] = useState<StatusChoice | null>(null)
+  const [note, setNote] = useState("")
   const assignee = roster.find((agent) => agent.id === card.assignee)
   const overdue = card.dueAt && card.column !== "done" && card.column !== "dismissed" && new Date(card.dueAt).getTime() < Date.now()
+  const files = (signals?.files ?? []).filter((file) => (card.kind === "board" ? file.boardTaskId === card.id : Boolean(card.loopRunId) && file.loopRunId === card.loopRunId))
+  const fileIds = new Set(files.map((file) => file.id))
+  const comments = (signals?.comments ?? []).filter((comment) => comment.root && fileIds.has(comment.fileId)).length
+  const choices = statusChoices(card)
   return (
     <article className="relative min-w-0 rounded-lg border">
       {card.movable && task && userId ? <QuickAssign task={task} agents={agents} roster={roster} email={email} userId={userId} onAssign={onAssign} /> : null}
@@ -300,15 +380,95 @@ function WorkCardView({
           <span className="rounded-full border px-2 py-0.5">{card.sourceLabel}</span>
           {card.statusLabel === "Failed" ? <span className="rounded-full bg-red-100 px-2 py-0.5 text-red-800">Failed</span> : null}
           {card.dueAt ? <span className={overdue ? "text-amber-700 dark:text-amber-300" : undefined}>Due {formatDue(card.dueAt)}</span> : null}
+        </div>
+      </button>
+      <div className="flex items-center justify-between gap-2 border-t px-2 py-1">
+        <div className="flex min-w-0 items-center gap-2">
           {assignee ? <AgentIdentity agent={assignee} /> : null}
           {card.assignee === "me" ? (
-            <span className="inline-flex items-center gap-1">
+            <span className="inline-flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
               <AgentAvatar name={personName(email)} seed={userId ?? "me"} size="sm" />
               Me
             </span>
           ) : null}
+          {comments > 0 ? (
+            <Tooltip label={`${comments} comment${comments === 1 ? "" : "s"}`}>
+              <button type="button" className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-full bg-muted px-2 text-xs" aria-label={`${comments} comments`} onClick={onOpen}>
+                <MessageSquare className="size-3.5" />
+                {comments}
+              </button>
+            </Tooltip>
+          ) : null}
         </div>
-      </button>
+        <div className="flex shrink-0 items-center">
+          {files.length > 0 ? (
+            <DropdownMenu>
+              <Tooltip label={`${files.length} attachment${files.length === 1 ? "" : "s"}`}>
+                <DropdownMenuTrigger asChild>
+                  <button type="button" className="inline-flex h-11 min-w-11 items-center justify-center gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent" aria-label={`${files.length} attachments`} onClick={(event) => event.stopPropagation()}>
+                    <Paperclip className="size-4" />
+                    {files.length}
+                  </button>
+                </DropdownMenuTrigger>
+              </Tooltip>
+              <DropdownMenuContent align="end">
+                {files.map((file) => (
+                  <DropdownMenuItem key={file.id} asChild>
+                    <Link to={paths.file(file.id)}>{file.name}</Link>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
+          <DropdownMenu>
+            <Tooltip label="Change status">
+              <DropdownMenuTrigger asChild>
+                <button type="button" className="inline-flex size-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent" aria-label={`Change status of ${card.title}`} onClick={(event) => event.stopPropagation()}>
+                  <CircleCheck className="size-4" />
+                </button>
+              </DropdownMenuTrigger>
+            </Tooltip>
+            <DropdownMenuContent align="end" className="w-64">
+              {choices.map((choice) => (
+                <DropdownMenuItem
+                  key={choice.id}
+                  disabled={choice.disabled}
+                  className={cn("gap-2", choice.prominent && "font-medium")}
+                  onSelect={() => {
+                    if (choice.needsNote) {
+                      setNote("")
+                      setNoteFor(choice)
+                      return
+                    }
+                    onStatus(choice)
+                  }}
+                >
+                  {choice.prominent ? <Check className="size-4" /> : <span className="size-4" />}
+                  <span className="min-w-0 flex-1">{choice.label}</span>
+                  {choice.current ? <Check className="size-4" /> : null}
+                </DropdownMenuItem>
+              ))}
+              {choices.some((choice) => choice.disabled && choice.reason) ? (
+                <p className="px-3 py-2 text-xs text-muted-foreground">{choices.find((choice) => choice.disabled && choice.reason)?.reason}</p>
+              ) : null}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </div>
+      <ResponsiveDialog open={Boolean(noteFor)} onOpenChange={(open) => !open && setNoteFor(null)} title={noteFor?.label ?? "Note"} description="The assistant reads this on the next check-in.">
+        <Textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="What should change?" />
+        <Button
+          className="mt-3 w-full"
+          disabled={!note.trim()}
+          onClick={() => {
+            if (!noteFor) return
+            onStatus(noteFor, note.trim())
+            setNoteFor(null)
+          }}
+        >
+          Send
+        </Button>
+      </ResponsiveDialog>
     </article>
   )
 }
@@ -388,7 +548,7 @@ function buildCards(input: {
   board: BoardTask[]
   hub: Task[]
   systems: { id: string; title: string; status: string; assignee_agent_id: string | null; system_kind: string }[]
-  approvals: { id: string; summary: string; status: string; loop_id?: string; loop_name?: string; agent_id?: string | null; created_at?: string }[]
+  approvals: { id: string; summary: string; status: string; loop_id?: string; loop_name?: string; loop_run_id?: string; step_position?: number; agent_id?: string | null; created_at?: string }[]
   loops: { id: string; name: string }[]
   runs: { id: string; loop_id: string }[]
   steps: { loop_id: string; position: number; title: string }[]
@@ -410,6 +570,9 @@ function buildCards(input: {
       statusLabel: place.column === "done" ? "Done" : BOARD_COLUMNS.find((column) => column.id === place.column)?.label ?? "",
       updatedAt: task.updated_at,
       movable: boardTaskIsOpen(task.status),
+      rawStatus: task.status,
+      loopRunId: null,
+      stepPosition: null,
     })
   }
   const seen = new Set(input.hub.map((task) => task.id))
@@ -452,6 +615,9 @@ function buildCards(input: {
       statusLabel: task.status === "failed" ? "Failed" : BOARD_COLUMNS.find((column) => column.id === place.column)?.label ?? "",
       updatedAt: task.updated_at,
       movable: false,
+      rawStatus: task.status,
+      loopRunId: task.loop_run_id,
+      stepPosition: task.stage_index,
     })
   }
   for (const approval of input.approvals) {
@@ -470,6 +636,9 @@ function buildCards(input: {
       statusLabel: "Review",
       updatedAt: approval.created_at ?? new Date().toISOString(),
       movable: false,
+      rawStatus: approval.status,
+      loopRunId: approval.loop_run_id ?? null,
+      stepPosition: approval.step_position ?? null,
     })
   }
   return cards.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))

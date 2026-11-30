@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { columnForBoard, columnForHub, hubKind, matchesFilters, type WorkCard } from "../../shared/board-columns.js"
+import { columnForBoard, columnForHub, hubKind, matchesFilters, statusChoices, type WorkCard } from "../../shared/board-columns.js"
 
 test("board and hub work land in columns from their real state", () => {
   assert.equal(columnForBoard({ status: "inbox" }).column, "todo")
@@ -39,8 +39,20 @@ test("filters combine and a loop card is not treated as movable", () => {
     statusLabel: "In progress",
     updatedAt: "2026-11-30T00:00:00.000Z",
     movable: false,
+    rawStatus: "claimed",
+    loopRunId: "run-1",
+    stepPosition: 0,
   }
   assert.equal(card.movable, false)
   assert.equal(matchesFilters(card, { assignee: "claude", kind: "loop", loop: "loop-1", status: "progress", priority: "2", due: "none", q: "digest" }), true)
   assert.equal(matchesFilters(card, { assignee: "any", kind: "board", loop: "any", status: "any", priority: "any", due: "any", q: "" }), false)
+  const locked = statusChoices({ kind: "system", column: "queued", rawStatus: "queued" })
+  assert.equal(locked[0]?.disabled, true)
+  const board = statusChoices({ kind: "board", column: "queued", rawStatus: "assigned" })
+  assert.equal(board[0]?.id, "complete")
+  assert.equal(board.find((choice) => choice.id === "todo")?.disabled, false)
+  assert.equal(board.find((choice) => choice.id === "progress")?.disabled, true)
+  const approval = statusChoices({ kind: "approval", column: "review", rawStatus: "open" })
+  assert.equal(approval[0]?.id, "approve")
+  assert.equal(approval.find((choice) => choice.id === "rework")?.needsNote, true)
 })

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect } from "react"
-import { demoActivity, demoAgents, demoApprovals, demoArtifacts, demoBoardEvents, demoBoardTasks, demoCapabilitySnapshots, demoDesignSystems, demoFacts, demoLoopSteps, demoLoops, demoMembers, demoNotes, demoReworks, demoRuns, demoServiceEvents, demoServiceNotices, demoSystemTasks, demoTasks, demoToolCalls } from "./demo-data"
+import { demoActivity, demoAgents, demoApprovals, demoArtifacts, demoBoardEvents, demoBoardFiles, demoBoardTasks, demoCapabilitySnapshots, demoDesignSystems, demoFacts, demoFileComments, demoLoopSteps, demoLoops, demoMembers, demoNotes, demoReworks, demoRuns, demoServiceEvents, demoServiceNotices, demoSystemTasks, demoTasks, demoToolCalls } from "./demo-data"
 import { serverSend } from "./api"
 import { supabase } from "./supabase"
 import type { ServiceEvent } from "../../../shared/service-flag"
@@ -52,6 +52,56 @@ export function useBoardTasks() {
           ? demoBoardTasks.filter((task) => task.owner_user_id === userId)
           : []
         : rows<BoardTask>(supabase.from("board_tasks").select("*").eq("workspace_id", workspaceId).order("created_at", { ascending: false }).limit(500)),
+  })
+}
+
+export interface WorkFile {
+  id: string
+  name: string
+  boardTaskId?: string | null
+  loopRunId?: string | null
+}
+
+export interface WorkSignals {
+  files: WorkFile[]
+  comments: { fileId: string; root: boolean }[]
+}
+
+export function useWorkSignals() {
+  const { workspaceId, demo } = useWorkspace()
+  return useQuery({
+    queryKey: ["work-signals", workspaceId, demo],
+    queryFn: async (): Promise<WorkSignals> => {
+      if (demo) {
+        if (!inDemoWorkspace(workspaceId)) return { files: [], comments: [] }
+        const approvalFiles = demoApprovals.flatMap((approval) =>
+          (approval.files ?? []).map((file) => ({ id: file.id, name: file.name, loopRunId: approval.loop_run_id })),
+        )
+        return {
+          files: [
+            ...demoBoardFiles.map((file) => ({ id: file.id, name: file.name, boardTaskId: file.board_task_id })),
+            ...approvalFiles,
+          ],
+          comments: demoFileComments.map((comment) => ({ fileId: comment.file_id, root: comment.parent_id == null })),
+        }
+      }
+      const [boardFiles, loopFiles, comments] = await Promise.all([
+        supabase.from("board_files").select("id, name, board_task_id").eq("workspace_id", workspaceId),
+        supabase.from("loop_files").select("id, name, loop_run_id").eq("workspace_id", workspaceId),
+        supabase.from("file_comments").select("id, loop_file_id, board_file_id, parent_id").eq("workspace_id", workspaceId),
+      ])
+      const files: WorkFile[] = [
+        ...((boardFiles.data ?? []) as { id: string; name: string; board_task_id: string }[]).map((file) => ({ id: file.id, name: file.name, boardTaskId: file.board_task_id })),
+        ...((loopFiles.data ?? []) as { id: string; name: string; loop_run_id: string }[]).map((file) => ({ id: file.id, name: file.name, loopRunId: file.loop_run_id })),
+      ]
+      return {
+        files,
+        comments: ((comments.data ?? []) as { loop_file_id: string | null; board_file_id: string | null; parent_id: string | null }[]).map((comment) => ({
+          fileId: comment.loop_file_id ?? comment.board_file_id ?? "",
+          root: comment.parent_id == null,
+        })),
+      }
+    },
   })
 }
 

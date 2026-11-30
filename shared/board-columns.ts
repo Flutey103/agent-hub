@@ -28,6 +28,9 @@ export interface WorkCard {
   updatedAt: string
   /** Board tasks can be reassigned. Loop and system work only moves when its state changes. */
   movable: boolean
+  rawStatus: string
+  loopRunId: string | null
+  stepPosition: number | null
 }
 
 export interface BoardFilters {
@@ -106,4 +109,66 @@ export function countFor(cards: WorkCard[], filters: BoardFilters, key: keyof Bo
 
 export function boardTaskIsOpen(status: string): boolean {
   return OPEN_BOARD.has(status)
+}
+
+export interface StatusChoice {
+  id: string
+  label: string
+  prominent?: boolean
+  current?: boolean
+  disabled?: boolean
+  reason?: string
+  needsNote?: boolean
+}
+
+const HUB_OPEN = new Set(["awaiting_human", "in_review", "queued", "claimed"])
+
+/** Status menu for one card. Loop and system work stay with the assistant. */
+export function statusChoices(input: { kind: WorkKind; column: BoardColumnId; rawStatus: string }): StatusChoice[] {
+  if (input.kind === "loop" || input.kind === "system") {
+    return [{ id: "locked", label: "Only the assistant can change this", disabled: true, reason: "It moves when they check in." }]
+  }
+  if (input.kind === "approval") {
+    return [
+      { id: "approve", label: "Approve", prominent: true },
+      { id: "rework", label: "Request rework", needsNote: true },
+      { id: "review", label: "Review", current: true, disabled: true },
+    ]
+  }
+  if (input.kind === "board") {
+    const closed = input.rawStatus === "done" || input.rawStatus === "dismissed"
+    const choices: StatusChoice[] = [
+      { id: "complete", label: "Mark complete", prominent: true, current: input.rawStatus === "done", disabled: closed, reason: closed ? "This task is closed." : undefined },
+    ]
+    const canReturn = input.rawStatus === "assigned" || input.rawStatus === "in_progress"
+    choices.push({
+      id: "todo",
+      label: "To do",
+      current: input.column === "todo",
+      disabled: !canReturn,
+      reason: input.column === "todo" ? undefined : closed ? "This task is closed." : undefined,
+    })
+    choices.push({
+      id: "progress",
+      label: "In progress",
+      current: input.rawStatus === "in_progress",
+      disabled: true,
+      reason: input.rawStatus === "in_progress" ? undefined : "An assistant sets this when they start.",
+    })
+    choices.push({ id: "dismiss", label: "Dismiss", current: input.rawStatus === "dismissed", disabled: input.rawStatus === "dismissed" })
+    return choices
+  }
+  const open = HUB_OPEN.has(input.rawStatus)
+  const choices: StatusChoice[] = [
+    { id: "complete", label: "Mark complete", prominent: true, current: input.rawStatus === "done", disabled: !open, reason: open ? undefined : "This task is closed." },
+  ]
+  if (input.column === "todo") choices.push({ id: "todo", label: "To do", current: true, disabled: true })
+  if (input.column === "progress") choices.push({ id: "progress", label: "In progress", current: true, disabled: true, reason: "An assistant is working on this." })
+  if (input.column === "review") choices.push({ id: "review", label: "Review", current: true, disabled: true })
+  if (open) {
+    choices.push({ id: "changes", label: "Request changes", needsNote: true })
+    choices.push({ id: "cancel", label: "Cancel" })
+  }
+  if (input.rawStatus === "cancelled") choices.push({ id: "cancel", label: "Cancel", current: true, disabled: true })
+  return choices
 }
