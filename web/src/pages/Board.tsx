@@ -437,7 +437,7 @@ function buildCards(input: {
     const run = input.runs.find((item) => item.id === task.loop_run_id)
     const loop = input.loops.find((item) => item.id === run?.loop_id)
     const step = input.steps.find((item) => item.loop_id === loop?.id && item.position === task.stage_index)
-    const systemLabel = task.system_kind === "system_capability_sync" ? "Sync capabilities" : task.system_kind === "system_health_check" ? "Health check" : task.system_kind ? "System task" : null
+    const systemLabel = task.system_kind === "system_capability_sync" ? "Sync capabilities" : task.system_kind === "system_health_check" ? "Health check" : task.system_kind === "design_system_share" ? "Share the design system" : task.system_kind ? "System task" : null
     cards.push({
       id: task.id,
       kind,
