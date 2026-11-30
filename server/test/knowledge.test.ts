@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, test } from "node:test";
 import { estimateTokens, resolveKnowledge, type KnowledgeAssociationInput, type KnowledgeVersionInput } from "../../shared/knowledge.js";
 import { setDbForTests, HubError } from "../src/db.js";
@@ -188,6 +189,17 @@ test("an assistant proposal waits for approval, and claim_task returns the curre
   await assert.rejects(() => promoteFileToKnowledge({ userId: STRANGER, workspaceId: WS, fileId: "file-1" }), (error: unknown) => error instanceof HubError && error.status === 404);
   const visible = await knowledgeForClaim({ workspaceId: OTHER, taskId: "task-1" });
   assert.equal(visible.required.length, 0);
+});
+
+test("the knowledge page offers add document on the library, not only in older notes", () => {
+  const source = readFileSync(new URL("../../web/src/pages/Knowledge.tsx", import.meta.url), "utf8");
+  const library = source.slice(0, source.indexOf("function DocumentsScreen"));
+  assert.match(library, /Add document/);
+  assert.match(library, /Upload a file/);
+  assert.match(library, /Write Markdown/);
+  assert.match(library, /\/knowledge\/upload/);
+  assert.match(library, /\/knowledge`/);
+  assert.equal(library.includes("from(\"artifacts\")"), false);
 });
 
 after(() => setDbForTests(null));
