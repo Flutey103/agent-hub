@@ -67,12 +67,16 @@ test("a capability sync is issued once, reported as JSON, and can be synced agai
   assert.equal(stored.status, "done");
   assert.equal(memory.rows("agent_capability_snapshots").length, 1);
   assert.equal(memory.rows("tasks").find((row) => row.id === first.task.id)?.status, "done");
+  assert.equal(memory.rows("tasks").find((row) => row.id === first.task.id)?.completed_by_agent_id, CLAUDE);
+  assert.equal(memory.rows("activity").filter((row) => row.task_id === first.task.id && row.event === "completed" && row.agent_id === CLAUDE).length, 1);
 
   const next = await issueSelfTask({ userId: USER, workspaceId: WS, agentId: CLAUDE, template: "system_capability_sync" });
   assert.equal(next.created, true);
   await hub.claimTask(person(), { task_id: next.task.id });
   await hub.completeTask(person(), { task_id: next.task.id, summary: JSON.stringify(catalogue()) });
   assert.equal(memory.rows("agent_capability_snapshots").length, 2);
+  assert.equal(memory.rows("tasks").find((row) => row.id === next.task.id)?.completed_by_agent_id, CLAUDE);
+  assert.equal(memory.rows("activity").filter((row) => row.task_id === next.task.id && row.event === "completed" && row.agent_id === CLAUDE).length, 1);
 
   assert.throws(() => parseCapabilityReport({ ...catalogue(), notes: "x".repeat(300_000) }), /256KB/);
 });

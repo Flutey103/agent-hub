@@ -8,6 +8,7 @@ import { db, HubError, must } from "./db.js";
 import { env } from "./env.js";
 import { recordCheckIn } from "./check-ins.js";
 import { storeCapabilityReport } from "./capability-sync.js";
+import { recordAgentCompletion } from "./completion.js";
 import { upsertDesignSystem } from "./design-systems.js";
 import { noteLoopPickup } from "./loop-service.js";
 import { advanceLoop, assertLoopTaskClaimable, loopClaimExtras, startDueLoops } from "./loops.js";
@@ -384,12 +385,12 @@ export async function completeTask(
           .eq("workspace_id", workspaceId);
         await logActivity(workspaceId, agent.id, parent.id, "changes_requested", { by: agent.slug });
       } else {
-        await db.from("tasks").update({ status: "done", completed_at: now }).eq("id", parent.id).eq("workspace_id", workspaceId);
+        await db.from("tasks").update({ status: "done", completed_at: now, completed_by_agent_id: agent.id }).eq("id", parent.id).eq("workspace_id", workspaceId);
         await logActivity(workspaceId, agent.id, parent.id, "approved", { by: agent.slug });
         await advanceLoop({ ...parent, status: "done", result_summary: input.summary });
       }
     }
-    await logActivity(workspaceId, agent.id, task.id, "completed", { verdict: input.verdict ?? null });
+    await recordAgentCompletion({ workspaceId, agentId: agent.id, taskId: task.id, detail: { verdict: input.verdict ?? null } });
     return { ok: true, task_id: task.id, status: "done", parent_task_id: task.parent_task_id };
   }
 
@@ -398,7 +399,7 @@ export async function completeTask(
     .update({ status: "done", completed_at: now, claimed_by: null, lease_expires_at: null, result_summary: input.summary })
     .eq("id", task.id)
     .eq("workspace_id", workspaceId);
-  await logActivity(workspaceId, agent.id, task.id, "completed", { outputs: task.output_artifact_ids.length });
+  await recordAgentCompletion({ workspaceId, agentId: agent.id, taskId: task.id, detail: { outputs: task.output_artifact_ids.length } });
   await advanceLoop({ ...task, status: "done", result_summary: input.summary });
   return { ok: true, task_id: task.id, status: "done" };
 }

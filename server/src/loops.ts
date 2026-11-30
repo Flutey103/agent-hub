@@ -440,7 +440,7 @@ export async function completeHumanTask(taskId: string, summary: string, user: {
   const now = new Date().toISOString();
   await db
     .from("tasks")
-    .update({ status: "done", completed_at: now, claimed_by: null, lease_expires_at: null, result_summary: summary })
+    .update({ status: "done", completed_at: now, claimed_by: null, lease_expires_at: null, result_summary: summary, completed_by_agent_id: null })
     .eq("id", task.id)
     .eq("workspace_id", task.workspace_id);
   await db.from("handoff_notes").insert({ workspace_id: task.workspace_id, task_id: task.id, summary, decisions: [], open_questions: [] });

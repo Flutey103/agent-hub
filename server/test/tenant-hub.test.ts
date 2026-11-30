@@ -127,6 +127,10 @@ test("server queries refuse another workspace", async () => {
 
   await assert.rejects(() => completeHumanTask("task-a", "done", { id: USER_B, email: "b@example.com" }), (error: unknown) => error instanceof HubError && error.status === 404);
   assert.equal(memory.rows("tasks").find((row) => row.id === "task-a")?.status, "queued");
+  await completeHumanTask("task-a", "done", { id: USER_A, email: "a@example.com" });
+  assert.equal(memory.rows("tasks").find((row) => row.id === "task-a")?.status, "done");
+  assert.equal(memory.rows("tasks").find((row) => row.id === "task-a")?.completed_by_agent_id ?? null, null);
+  assert.equal(memory.rows("activity").find((row) => row.task_id === "task-a" && row.event === "completed")?.agent_id ?? null, null);
   await assert.rejects(() => startLoop("loop-a", { userId: USER_B }), (error: unknown) => error instanceof HubError && error.status === 404);
   assert.equal(memory.rows("loop_runs").length, 0);
 

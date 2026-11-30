@@ -6,6 +6,7 @@ import {
   tokenDiff,
   type DesignTokens,
 } from "../../shared/design-tokens.js";
+import { recordAgentCompletion } from "./completion.js";
 import { db, HubError } from "./db.js";
 import { assertLoopFileInput, signLoopObject, storeLoopObject } from "./loop-files.js";
 import { requireMembership } from "./tenant.js";
@@ -205,6 +206,7 @@ export async function upsertDesignSystem(agent: Agent, input: { taskId?: string 
   const saved = await writeVersion({ workspaceId, system, tokens, source: "agent", agentId: agent.id, taskId: task?.id ?? null });
   if (task) {
     await db.from("tasks").update({ status: "done", completed_at: new Date().toISOString(), claimed_by: null, lease_expires_at: null, result_summary: `${system.name} v${saved.version}` }).eq("id", task.id).eq("workspace_id", workspaceId);
+    await recordAgentCompletion({ workspaceId, agentId: agent.id, taskId: task.id, detail: { source: "upsert_design_system" } });
   }
   return { ok: true, design_system_id: system.id, version: saved.version, status: task ? "done" as const : "saved" as const };
 }

@@ -3,8 +3,8 @@ import { Check, CircleCheck, MessageSquare, Paperclip, Plus } from "lucide-react
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
-import { BOARD_COLUMNS, EMPTY_FILTERS, boardTaskIsOpen, columnForBoard, columnForHub, countFor, hubKind, matchesFilters, statusChoices, type BoardColumnId, type BoardFilters, type StatusChoice, type WorkCard } from "../../../shared/board-columns"
-import { handedToAiTrend, summarizeBoardWeeks } from "../../../shared/board-metrics"
+import { BOARD_COLUMNS, EMPTY_FILTERS, boardTaskIsOpen, columnForBoard, columnForHub, countFor, doneByLabel, hubKind, matchesFilters, statusChoices, type BoardColumnId, type BoardFilters, type StatusChoice, type WorkCard } from "../../../shared/board-columns"
+import { completionEventsFromActivity, handedToAiTrend, summarizeBoardWeeks } from "../../../shared/board-metrics"
 import { productName } from "../../../shared/brand"
 import { AgentAvatar, AgentIdentity } from "@/components/agent-avatar"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
@@ -14,7 +14,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverSend } from "@/lib/api"
 import { demoBoardFiles } from "@/lib/demo-data"
-import { useAgents, useBoardEvents, useBoardTasks, useLoopRuns, useLoopSteps, useLoops, useOpenApprovals, useSystemTasks, useTasks, useWorkSignals, type WorkSignals } from "@/lib/queries"
+import { useActivity, useAgents, useBoardEvents, useBoardTasks, useLoopRuns, useLoopSteps, useLoops, useOpenApprovals, useSystemTasks, useTasks, useWorkSignals, type WorkSignals } from "@/lib/queries"
 import { approveTask, cancelTask, refreshWork, requestTaskChanges, usePreviewLock } from "@/lib/task-actions"
 import { PRIORITY_LABEL, type Agent, type BoardTask, type BoardTaskSource, type Task } from "@/lib/types"
 import { cn, usePageTitle } from "@/lib/utils"
@@ -53,6 +53,7 @@ export default function BoardPage() {
   const runs = useLoopRuns()
   const steps = useLoopSteps()
   const eventsQuery = useBoardEvents()
+  const activity = useActivity(500)
   const signals = useWorkSignals()
   const agents = useAgents()
   const [params, setParams] = useSearchParams()
@@ -61,7 +62,10 @@ export default function BoardPage() {
   const [creating, setCreating] = useState(false)
   const [selected, setSelected] = useState<BoardTask | null>(null)
   const tasks = tasksQuery.data ?? []
-  const weeks = useMemo(() => summarizeBoardWeeks(eventsQuery.data ?? []), [eventsQuery.data])
+  const weeks = useMemo(
+    () => summarizeBoardWeeks([...(eventsQuery.data ?? []), ...completionEventsFromActivity(activity.data ?? [])]),
+    [eventsQuery.data, activity.data],
+  )
   const filters = useMemo(() => filtersFromParams(params), [params])
   const mine = (agents.data ?? []).filter((agent) => agent.is_active && agent.created_by === userId)
   const cards = useMemo(
@@ -115,7 +119,7 @@ export default function BoardPage() {
     try {
       if (card.kind === "board" && task) {
         if (choice.id === "complete") {
-          qc.setQueryData<BoardTask[]>(boardKey, (current) => current?.map((item) => (item.id === task.id ? { ...item, status: "done", updated_at: now } : item)))
+          qc.setQueryData<BoardTask[]>(boardKey, (current) => current?.map((item) => (item.id === task.id ? { ...item, status: "done", completed_by: "human", updated_at: now } : item)))
           await serverSend("POST", `/workspaces/${workspaceId}/board/${task.id}/complete`, { result_note: "" })
           toast("Marked done")
         } else if (choice.id === "todo") {
@@ -147,7 +151,7 @@ export default function BoardPage() {
         return
       }
       if (choice.id === "complete") {
-        qc.setQueryData<Task[]>(taskKey, (current) => current?.map((item) => (item.id === card.id ? { ...item, status: "done", updated_at: now } : item)))
+        qc.setQueryData<Task[]>(taskKey, (current) => current?.map((item) => (item.id === card.id ? { ...item, status: "done", completed_by_agent_id: null, updated_at: now } : item)))
         await approveTask(card.id, "Marked done")
         toast("Marked done")
       } else if (choice.id === "changes") {
@@ -370,6 +374,12 @@ function WorkCardView({
   const fileIds = new Set(files.map((file) => file.id))
   const comments = (signals?.comments ?? []).filter((comment) => comment.root && fileIds.has(comment.fileId)).length
   const choices = statusChoices(card)
+  const finishingAgent = roster.find((agent) => agent.id === (card.kind === "board" ? task?.assignee_agent_id : card.completedByAgentId))
+  const finishedBy = doneByLabel({
+    rawStatus: card.kind === "board" ? (task?.status === "done" ? "done" : card.rawStatus) : card.rawStatus,
+    completedBy: card.kind === "board" ? (task?.completed_by ?? null) : card.completedByAgentId ? "agent" : null,
+    agentName: card.kind === "board" && task?.completed_by !== "agent" ? null : (finishingAgent?.name ?? null),
+  })
   return (
     <article className="relative min-w-0 rounded-lg border">
       {card.movable && task && userId ? <QuickAssign task={task} agents={agents} roster={roster} email={email} userId={userId} onAssign={onAssign} /> : null}
@@ -391,6 +401,7 @@ function WorkCardView({
               Me
             </span>
           ) : null}
+          {finishedBy ? <span className="text-xs text-muted-foreground">Done by {finishedBy}</span> : null}
           {comments > 0 ? (
             <Tooltip label={`${comments} comment${comments === 1 ? "" : "s"}`}>
               <button type="button" className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-full bg-muted px-2 text-xs" aria-label={`${comments} comments`} onClick={onOpen}>
@@ -573,6 +584,7 @@ function buildCards(input: {
       rawStatus: task.status,
       loopRunId: null,
       stepPosition: null,
+      completedByAgentId: null,
     })
   }
   const seen = new Set(input.hub.map((task) => task.id))
@@ -618,6 +630,7 @@ function buildCards(input: {
       rawStatus: task.status,
       loopRunId: task.loop_run_id,
       stepPosition: task.stage_index,
+      completedByAgentId: task.completed_by_agent_id ?? null,
     })
   }
   for (const approval of input.approvals) {
@@ -639,6 +652,7 @@ function buildCards(input: {
       rawStatus: approval.status,
       loopRunId: approval.loop_run_id ?? null,
       stepPosition: approval.step_position ?? null,
+      completedByAgentId: null,
     })
   }
   return cards.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))

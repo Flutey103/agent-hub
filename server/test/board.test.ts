@@ -8,7 +8,7 @@ import { HubError } from "../src/db.js";
 import * as hub from "../src/hub.js";
 import { runTool, toolByName } from "../src/tools.js";
 import type { Agent } from "../src/types.js";
-import { handedToAiTrend, summarizeBoardWeeks } from "../../shared/board-metrics.js";
+import { completionEventsFromActivity, handedToAiTrend, summarizeBoardWeeks } from "../../shared/board-metrics.js";
 import { MemoryDb } from "./memory-db.js";
 
 const WS_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -64,6 +64,19 @@ test("board weeks count created, handed to AI, and who finished the work", () =>
   assert.equal(handedToAiTrend(3, 1), "+2 tasks vs last week");
   assert.equal(handedToAiTrend(1, 1), "Same as last week");
   assert.equal(handedToAiTrend(0, 1), "−1 task vs last week");
+  const withHub = summarizeBoardWeeks(
+    [
+      { event: "agent_completed", created_at: new Date(2026, 10, 25, 9).toISOString() },
+      ...completionEventsFromActivity([
+        { event: "completed", agent_id: "claude", created_at: new Date(2026, 10, 25, 10).toISOString() },
+        { event: "completed", agent_id: null, created_at: new Date(2026, 10, 25, 11).toISOString() },
+        { event: "claimed", agent_id: "claude", created_at: new Date(2026, 10, 25, 8).toISOString() },
+      ]),
+    ],
+    now,
+  );
+  assert.equal(withHub.thisWeek.agentCompleted, 2);
+  assert.equal(withHub.thisWeek.humanCompleted, 1);
 });
 
 test("scanning agents file one person's board and assigned agents finish it", async () => {
