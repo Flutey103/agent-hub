@@ -4,7 +4,8 @@ import { productName } from "../../../shared/brand"
 import { agentMetrics, firstAgentByLoop, formatDuration, formatRate, loadMismatch, trend, type RangeDays } from "../../../shared/analytics"
 import { Button } from "@/components/ui/button"
 import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
-import { useActivity, useAgents, useApprovalHistory, useLoopRuns, useLoopSteps, useLoops, useReworkHistory, useServiceEvents, useTasks, useToolCalls } from "@/lib/queries"
+import { useActivity, useAgentCheckIns, useAgents, useApprovalHistory, useLoopRuns, useLoopSteps, useLoops, useReworkHistory, useServiceEvents, useTasks, useToolCalls } from "@/lib/queries"
+import { usualCheckIn } from "../../../shared/usual-check-in"
 import { cn, usePageTitle } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
 
@@ -20,6 +21,7 @@ export default function AnalyticsPage() {
   const tasks = useTasks()
   const activity = useActivity(800)
   const calls = useToolCalls()
+  const checkIns = useAgentCheckIns()
   const runs = useLoopRuns()
   const slots = useServiceEvents()
   const loops = useLoops()
@@ -46,6 +48,7 @@ export default function AnalyticsPage() {
         reworks: reworks.data ?? [],
       }
       const metrics = agentMetrics(input)
+      const usual = usualCheckIn((checkIns.data ?? []).filter((visit) => visit.agent_id === agent.id).map((visit) => visit.checked_in_at), agent.last_check_in_at)
       const advice = loadMismatch({
         agent,
         loops: loops.data ?? [],
@@ -53,9 +56,9 @@ export default function AnalyticsPage() {
         queueDepth: metrics.queueDepth,
         observedPerCheckIn: metrics.tasksPerCheckIn,
       })
-      return { agent, metrics, advice, points: trend(input) }
+      return { agent, metrics, usual, advice, points: trend(input) }
     }).sort((left, right) => (right.metrics.completionRate ?? -1) - (left.metrics.completionRate ?? -1) || right.metrics.completed - left.metrics.completed)
-  }, [agents.data, owners, days, tasks.data, activity.data, calls.data, runs.data, slots.data, approvals.data, reworks.data, loops.data, steps.data])
+  }, [agents.data, owners, days, tasks.data, activity.data, calls.data, checkIns.data, runs.data, slots.data, approvals.data, reworks.data, loops.data, steps.data])
 
   if (agents.isLoading || tasks.isLoading) return <LoadingBlock />
   if (agents.error) return <ErrorText message={agents.error.message} />
@@ -116,6 +119,7 @@ export default function AnalyticsPage() {
             <Link key={row.agent.id} to={paths.agentAnalytics(row.agent.id)} className={cn("block rounded-lg border p-3", row.agent.id === agentId && "border-foreground")}>
               <p className="font-medium">{row.agent.name}</p>
               <p className="mt-1 text-sm text-muted-foreground">{row.metrics.completed} done · {formatRate(row.metrics.completionRate)} · pickup {formatDuration(row.metrics.pickupMedianMs)} · {row.metrics.missed} missed</p>
+              <p className="mt-1 text-sm text-muted-foreground">Usual interval {row.usual.short}. Check-ins counted here are still every list_my_tasks call.</p>
             </Link>
           ))}
         </div>
@@ -130,6 +134,7 @@ export default function AnalyticsPage() {
                 <th className="py-2 pr-3 font-medium">Finish</th>
                 <th className="py-2 pr-3 font-medium">On time</th>
                 <th className="py-2 pr-3 font-medium">Missed</th>
+                <th className="py-2 pr-3 font-medium">Usual interval</th>
                 <th className="py-2 pr-3 font-medium">Per check-in</th>
               </tr>
             </thead>
@@ -143,6 +148,7 @@ export default function AnalyticsPage() {
                   <td className="py-2 pr-3">{formatDuration(row.metrics.completeMedianMs)}</td>
                   <td className="py-2 pr-3">{row.metrics.onTime}</td>
                   <td className="py-2 pr-3">{row.metrics.missed}</td>
+                  <td className="py-2 pr-3">{row.usual.short}</td>
                   <td className="py-2 pr-3">{row.metrics.tasksPerCheckIn ?? "—"}</td>
                 </tr>
               ))}
@@ -155,7 +161,7 @@ export default function AnalyticsPage() {
   )
 }
 
-function AgentDetail({ row }: { row: { metrics: ReturnType<typeof agentMetrics>; points: ReturnType<typeof trend> } }) {
+function AgentDetail({ row }: { row: { metrics: ReturnType<typeof agentMetrics>; usual: ReturnType<typeof usualCheckIn>; points: ReturnType<typeof trend> } }) {
   const metrics = row.metrics
   const max = Math.max(1, ...row.points.map((point) => point.completed))
   return (
@@ -166,6 +172,7 @@ function AgentDetail({ row }: { row: { metrics: ReturnType<typeof agentMetrics>;
         <Stat label="Failed" value={String(metrics.failed)} />
         <Stat label="Pickup p90" value={formatDuration(metrics.pickupP90Ms)} />
         <Stat label="Finish p90" value={formatDuration(metrics.completeP90Ms)} />
+        <Stat label="Usual interval" value={row.usual.short} />
         <Stat label="Check-ins" value={metrics.expectedCheckIns == null ? String(metrics.actualCheckIns) : `${metrics.actualCheckIns} of ${metrics.expectedCheckIns}`} />
         <Stat label="Adherence" value={formatRate(metrics.adherence)} />
         <Stat label="Tasks per check-in" value={metrics.tasksPerCheckIn == null ? "—" : String(metrics.tasksPerCheckIn)} />

@@ -10,6 +10,7 @@ import { storeCapabilityReport } from "./capability-sync.js";
 import { getDesignLogo, getDesignSystemForAgent, listDesignLogos, listDesignSystemsForAgent, saveDesignLogo, uploadDesignAsset, upsertDesignSystem } from "./design-systems.js";
 import { createKnowledgeForAgent, readKnowledge, searchKnowledgeDocuments, updateKnowledgeForAgent, listKnowledge } from "./knowledge.js";
 import { recordCheckIn } from "./check-ins.js";
+import { recordListMyTasksVisit } from "./check-in-visits.js";
 import { agentAddFileComment, replyToComment, setCommentResolved, listFileComments } from "./file-comments.js";
 import { attachHeldFile, submitLoopForApproval } from "./loops.js";
 import { setMyAvatar } from "./avatar.js";
@@ -506,9 +507,11 @@ export async function runTool(agent: Agent, name: string, rawInput: unknown): Pr
   try {
     const out = await tool.run(agent, parsed.data as Record<string, unknown>);
     ledger({ workspace_id: agent.workspace_id, agent_id: agent.id, task_id: taskId, tool: name, ok: true, duration_ms: Date.now() - started });
+    if (name === "list_my_tasks") await recordListMyTasksVisit(agent);
     return out;
   } catch (e) {
     ledger({ workspace_id: agent.workspace_id, agent_id: agent.id, task_id: taskId, tool: name, ok: false, duration_ms: Date.now() - started });
+    if (name === "list_my_tasks") await recordListMyTasksVisit(agent);
     throw e;
   }
 }
