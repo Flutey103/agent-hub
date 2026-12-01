@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQueryClient } from "@tanstack/react-query"
 import { useMemo, useState, type FormEvent } from "react"
 import { Link } from "react-router-dom"
 import { AgentAvatar } from "@/components/agent-avatar"
@@ -24,7 +24,6 @@ import { loadMismatch } from "../../../shared/analytics"
 import { cadenceHours, serviceSuggestion, serviceWindow } from "../../../shared/service-flag"
 import { checkInLabel, checkInSummary, hasCheckInSchedule, lastSeenLabel } from "@/lib/check-in"
 import { usualCheckIn } from "../../../shared/usual-check-in"
-import { demoPendingAssistants } from "@/lib/demo-data"
 import { timeAgo, type Agent, type ToolCall } from "@/lib/types"
 import { usePageTitle } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
@@ -58,22 +57,6 @@ export default function AgentsPage() {
   const qc = useQueryClient()
   const locked = usePreviewLock()
   const agents = useAgents()
-  const pendingAccess = useQuery({
-    queryKey: ["agent-access", workspaceId, demo],
-    queryFn: async () => {
-      if (demo) return demoPendingAssistants
-      const { data, error: accessError } = await supabase
-        .from("agent_workspace_access")
-        .select("id, agent_identities(name)")
-        .eq("workspace_id", workspaceId)
-        .eq("status", "pending")
-      if (accessError) throw new Error(accessError.message)
-      return ((data ?? []) as { id: string; agent_identities: { name: string } | { name: string }[] | null }[]).map((row) => {
-        const identity = Array.isArray(row.agent_identities) ? row.agent_identities[0] : row.agent_identities
-        return { id: row.id, name: identity?.name ?? "Assistant" }
-      })
-    },
-  })
   const catalogues = useCapabilitySnapshots()
   const systemTasks = useSystemTasks()
   const calls = useToolCalls()
@@ -94,19 +77,6 @@ export default function AgentsPage() {
   const [removeAgent, setRemoveAgent] = useState<Agent | null>(null)
   const canAdmin = workspace.role === "owner" || workspace.role === "admin"
   const canBackfill = canAdmin
-
-  async function approveAccess(accessId: string) {
-    if (locked("Approving")) return
-    setError(null)
-    try {
-      await serverSend("POST", `/workspaces/${workspaceId}/agent-access/${accessId}/approve`)
-      await qc.invalidateQueries({ queryKey: ["agent-access"] })
-      await qc.invalidateQueries({ queryKey: ["agents"] })
-      toast("Approved. This assistant can use this workspace.")
-    } catch (approveError) {
-      setError((approveError as Error).message)
-    }
-  }
 
   async function disconnect(agent: Agent) {
     if (locked("Disconnecting from the product")) return
@@ -237,31 +207,6 @@ export default function AgentsPage() {
           ) : null
         }
       />
-      {(pendingAccess.data ?? []).length > 0 ? (
-        <section className="space-y-3 rounded-lg border p-4">
-          <h2 className="font-medium">Waiting for approval</h2>
-          <p className="text-sm text-muted-foreground">
-            Connected to the product, not approved in this workspace. Other members cannot see them until an owner or admin approves.
-          </p>
-          <ul className="space-y-2">
-            {(pendingAccess.data ?? []).map((item) => (
-              <li key={item.id} className="flex flex-col gap-3 rounded-md border p-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="min-w-0">
-                  <p className="font-medium">{item.name}</p>
-                  <p className="text-sm text-muted-foreground">Connected to the product · Not approved in this workspace</p>
-                </div>
-                {canAdmin ? (
-                  <Button className="w-full sm:w-auto" onClick={() => void approveAccess(item.id)}>
-                    Approve
-                  </Button>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-      {pendingAccess.error ? <ErrorText message={pendingAccess.error.message} /> : null}
-
       <section className="space-y-3 rounded-lg border p-4">
         <h2 className="font-medium">MCP URL</h2>
         <p className="text-sm text-muted-foreground">Paste this into the client. You'll approve the assistant and choose the workspace.</p>

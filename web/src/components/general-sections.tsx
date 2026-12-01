@@ -8,7 +8,7 @@ import { EmptyState, ErrorText, LoadingBlock } from "@/components/ui-bits"
 import { serverPost, serverSend } from "@/lib/api"
 import { useFacts, useKnowledgeLibrary } from "@/lib/queries"
 import { usePreviewLock } from "@/lib/task-actions"
-import { useWorkspace } from "@/lib/workspace"
+import { useCanAdmin, useWorkspace } from "@/lib/workspace"
 
 interface Section {
   id: string
@@ -21,6 +21,7 @@ interface Section {
 
 export function GeneralSections() {
   const { workspaceId } = useWorkspace()
+  const canAdmin = useCanAdmin()
   const locked = usePreviewLock()
   const library = useKnowledgeLibrary()
   const facts = useFacts()
@@ -126,7 +127,8 @@ export function GeneralSections() {
 
   return (
     <div className="space-y-4">
-      {factCount > 0 && !imported ? (
+      {!canAdmin ? <p className="text-sm text-muted-foreground">Only an admin can change General sections.</p> : null}
+      {canAdmin && factCount > 0 && !imported ? (
         <div className="rounded-lg border p-3">
           <p className="text-sm">Recorded facts are still stored. Copy them into a General section. This does not delete them.</p>
           <Button className="mt-3 w-full sm:w-auto" disabled={busy} onClick={() => void copyFacts()}>Move recorded facts into General</Button>
@@ -144,23 +146,25 @@ export function GeneralSections() {
                   <h2 className="text-sm font-medium">{section.title}</h2>
                   <p className="mt-1 line-clamp-3 text-sm whitespace-pre-wrap text-muted-foreground">{section.markdown}</p>
                 </div>
-                <div className="flex flex-wrap gap-1">
+                {canAdmin ? <div className="flex flex-wrap gap-1">
                   <Button variant="outline" className="px-3" disabled={index === 0} onClick={() => void move(index, -1)} aria-label={`Move ${section.title} up`}>Up</Button>
                   <Button variant="outline" className="px-3" disabled={index === sections.length - 1} onClick={() => void move(index, 1)} aria-label={`Move ${section.title} down`}>Down</Button>
                   <Button variant="outline" onClick={() => { setError(null); setEditing({ ...section, markdown: section.markdown ?? "" }) }}>Edit</Button>
                   <Button variant="ghost" onClick={() => { setError(null); setRemoving(section) }}>Delete</Button>
-                </div>
+                </div> : null}
               </div>
             </li>
           ))}
         </ul>
       )}
+      {canAdmin ? (
       <div className="flex flex-wrap gap-2">
         <Button onClick={() => { setError(null); setAdding({ title: "", markdown: "" }) }}>Add section</Button>
         {GENERAL_TEMPLATES.map((template) => (
           <Button key={template.title} variant="outline" onClick={() => { setError(null); setAdding({ title: template.title, markdown: template.body }) }}>{template.title}</Button>
         ))}
       </div>
+      ) : null}
       <ResponsiveDialog open={Boolean(adding)} onOpenChange={(open) => !open && setAdding(null)} title={adding?.title ? adding.title : "Add section"} description="A title and a short piece of text. Assistants include it when they claim work.">
         <div className="space-y-3">
           <Field label="Title">

@@ -10,7 +10,7 @@ import {
 import { db, HubError } from "./db.js";
 import { extractMarkdown } from "./ingest.js";
 import { readLoopObject, storeLoopObject } from "./loop-files.js";
-import { requireMembership } from "./tenant.js";
+import { requireWorkspaceAdmin } from "./tenant.js";
 import type { Agent } from "./types.js";
 
 const ENTITIES = new Set(["workspace", "board", "loop", "loop_step", "task"]);
@@ -213,6 +213,7 @@ export async function createKnowledge(input: {
   sectionKey?: string | null;
   sortOrder?: number;
 }) {
+  if (input.userId && !input.agentId) await requireWorkspaceAdmin(input.userId, input.workspaceId);
   const title = input.title.trim();
   if (title.length < 1 || title.length > 200) throw new HubError("Title must be 1-200 characters.", 400);
   const now = new Date().toISOString();
@@ -261,6 +262,7 @@ export async function addKnowledgeVersion(input: {
   userId?: string | null;
   agentId?: string | null;
 }) {
+  if (input.userId && !input.agentId) await requireWorkspaceAdmin(input.userId, input.workspaceId);
   const documents = await documentsIn(input.workspaceId);
   const document = documents.find((item) => item.id === input.documentId);
   if (!document) throw new HubError("Not found", 404);
@@ -286,7 +288,7 @@ export async function addKnowledgeVersion(input: {
 }
 
 export async function approveKnowledgeVersion(userId: string, workspaceId: string, versionId: string) {
-  await requireMembership(userId, workspaceId);
+  await requireWorkspaceAdmin(userId, workspaceId);
   const versions = await versionsIn(workspaceId);
   const version = versions.find((item) => item.id === versionId);
   if (!version || version.status !== "pending") throw new HubError("Not found", 404);
@@ -296,7 +298,7 @@ export async function approveKnowledgeVersion(userId: string, workspaceId: strin
 }
 
 export async function rejectKnowledgeVersion(userId: string, workspaceId: string, versionId: string) {
-  await requireMembership(userId, workspaceId);
+  await requireWorkspaceAdmin(userId, workspaceId);
   const updated = await db.from("knowledge_versions").update({ status: "rejected" }).eq("id", versionId).eq("workspace_id", workspaceId).eq("status", "pending").select("id").maybeSingle();
   if (updated.error) throw new HubError(updated.error.message, 500);
   if (!updated.data) throw new HubError("Not found", 404);
@@ -378,7 +380,7 @@ export async function removeAssociation(workspaceId: string, associationId: stri
 }
 
 export async function uploadKnowledge(input: { userId: string; workspaceId: string; title: string; filename: string; mime: string; bytes: Uint8Array }) {
-  await requireMembership(input.userId, input.workspaceId);
+  await requireWorkspaceAdmin(input.userId, input.workspaceId);
   const markdown = await extractMarkdown(input.bytes, input.mime);
   const path = `${input.workspaceId}/knowledge/${crypto.randomUUID()}/${input.filename.replace(/[^\w.\- ()]+/g, "").slice(0, 120) || "file"}`;
   await storeLoopObject(path, input.bytes, input.mime);
@@ -394,7 +396,7 @@ export async function uploadKnowledge(input: { userId: string; workspaceId: stri
 }
 
 export async function promoteFileToKnowledge(input: { userId: string; workspaceId: string; fileId: string; title?: string; documentId?: string | null }) {
-  await requireMembership(input.userId, input.workspaceId);
+  await requireWorkspaceAdmin(input.userId, input.workspaceId);
   const loop = await db.from("loop_files").select("*").eq("id", input.fileId).eq("workspace_id", input.workspaceId).maybeSingle();
   if (loop.error) throw new HubError(loop.error.message, 500);
   const board = loop.data ? { data: null, error: null } : await db.from("board_files").select("*").eq("id", input.fileId).eq("workspace_id", input.workspaceId).maybeSingle();
@@ -493,6 +495,7 @@ async function attachToWorkspace(workspaceId: string, documentId: string) {
 }
 
 export async function createGeneralSection(input: { userId?: string | null; agentId?: string | null; workspaceId: string; title: string; markdown: string; sectionKey?: string | null; autoAccept?: boolean }) {
+  if (input.userId && !input.agentId) await requireWorkspaceAdmin(input.userId, input.workspaceId);
   const documents = await documentsIn(input.workspaceId);
   const sortOrder = documents.filter((document) => (document.kind ?? "document") === "general").reduce((max, document) => Math.max(max, document.sort_order ?? 0), -1) + 1;
   const created = await createKnowledge({
@@ -512,7 +515,7 @@ export async function createGeneralSection(input: { userId?: string | null; agen
 }
 
 export async function updateGeneralSection(input: { userId: string; workspaceId: string; documentId: string; title: string; markdown: string }) {
-  await requireMembership(input.userId, input.workspaceId);
+  await requireWorkspaceAdmin(input.userId, input.workspaceId);
   const documents = await documentsIn(input.workspaceId);
   const document = documents.find((item) => item.id === input.documentId && (item.kind ?? "document") === "general");
   if (!document) throw new HubError("Not found", 404);
@@ -524,7 +527,7 @@ export async function updateGeneralSection(input: { userId: string; workspaceId:
 }
 
 export async function deleteGeneralSection(userId: string, workspaceId: string, documentId: string) {
-  await requireMembership(userId, workspaceId);
+  await requireWorkspaceAdmin(userId, workspaceId);
   const documents = await documentsIn(workspaceId);
   const document = documents.find((item) => item.id === documentId && (item.kind ?? "document") === "general");
   if (!document) throw new HubError("Not found", 404);
@@ -537,7 +540,7 @@ export async function deleteGeneralSection(userId: string, workspaceId: string, 
 }
 
 export async function reorderGeneralSections(userId: string, workspaceId: string, ids: string[]) {
-  await requireMembership(userId, workspaceId);
+  await requireWorkspaceAdmin(userId, workspaceId);
   const documents = await documentsIn(workspaceId);
   const allowed = new Set(documents.filter((document) => (document.kind ?? "document") === "general").map((document) => document.id));
   let index = 0;
@@ -552,7 +555,7 @@ export async function reorderGeneralSections(userId: string, workspaceId: string
 
 /** Copy facts into one General section. The facts table is left as it is. */
 export async function importFactsToGeneral(userId: string, workspaceId: string) {
-  await requireMembership(userId, workspaceId);
+  await requireWorkspaceAdmin(userId, workspaceId);
   const documents = await documentsIn(workspaceId);
   const existing = documents.find((document) => document.section_key === "recorded-facts");
   if (existing) return { created: false, id: existing.id };

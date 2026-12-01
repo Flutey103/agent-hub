@@ -6,7 +6,7 @@ import { connectionKey } from "./connection.js";
 import { db, HubError } from "./db.js";
 import { requireMembership, requireWorkspaceAdmin } from "./tenant.js";
 import { AGENT_COLUMNS, type Agent, type LoopStage } from "./types.js";
-import { ensureIdentity, grantWorkspaceAccess, homeAgent, memberRole, setHomeIfEmpty } from "./workspace-access.js";
+import { ensureIdentity, grantWorkspaceAccess, memberRole, setHomeIfEmpty } from "./workspace-access.js";
 
 const PROVIDERS = new Set(["anthropic", "openai", "xai", "other"]);
 const MODES = new Set(["connected", "headless"]);
@@ -170,21 +170,6 @@ export async function registerConnectedAgent(input: ConnectedAgentInput): Promis
     websiteUrl: sources.website_url,
     capabilities,
   });
-  const role = await memberRole(input.userId, input.workspaceId);
-  if (role === "member") {
-    await grantWorkspaceAccess({
-      identityId: identity.id,
-      workspaceId: input.workspaceId,
-      status: "pending",
-      userId: input.userId,
-      agentId: null,
-    });
-    const home = await homeAgent(identity.id);
-    if (!home) {
-      throw new HubError("An owner of this workspace has to approve the assistant before it can be used here.", 403);
-    }
-    return { agent: home, reconnected: true, identityId: identity.id, homeWorkspaceId: home.workspace_id };
-  }
   const existing = key ? await findConnection(input.workspaceId, input.userId, key) : null;
   const linked = existing ?? (await findIdentityAgent(input.workspaceId, identity.id));
   if (linked) {

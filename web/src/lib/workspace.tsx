@@ -26,28 +26,38 @@ interface WorkspaceContextValue {
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null)
 const STORAGE_KEY = "agent-hub.workspaceId"
 
+export function InviteOnlyScreen({ message }: { message?: string }) {
+  return (
+    <div className="flex min-h-dvh items-center justify-center px-4">
+      <div className="w-full max-w-md space-y-3 rounded-lg border p-6">
+        <h1 className="text-lg font-semibold">Invite only</h1>
+        <p className="text-sm text-muted-foreground">This product has one workspace. Ask an admin for an invite link. Signing up without one does not show any data.</p>
+        {message ? <p className="text-sm text-destructive">{message}</p> : null}
+      </div>
+    </div>
+  )
+}
+
 async function loadWorkspaces(): Promise<Workspace[]> {
-  const { error: ensuredError } = await supabase.rpc("ensure_personal_workspace")
-  if (ensuredError) throw new Error(ensuredError.message)
   const { data: userData, error: userError } = await supabase.auth.getUser()
   if (userError || !userData.user) throw new Error(userError?.message ?? "Not signed in")
-  const { data, error } = await supabase.from("workspace_members").select("role, workspaces(id, name, slug)").eq("user_id", userData.user.id)
+  const { data, error } = await supabase.from("workspace_members").select("role, workspaces(id, name, slug, archived_at)").eq("user_id", userData.user.id)
   if (error) throw new Error(error.message)
   const rows = (data ?? []) as {
     role: Workspace["role"]
-    workspaces: { id: string; name: string; slug: string } | { id: string; name: string; slug: string }[] | null
+    workspaces: { id: string; name: string; slug: string; archived_at?: string | null } | { id: string; name: string; slug: string; archived_at?: string | null }[] | null
   }[]
   return rows
     .flatMap((row) => {
       const workspace = Array.isArray(row.workspaces) ? row.workspaces[0] : row.workspaces
-      if (!workspace) return []
-      return [{ ...workspace, role: row.role }]
+      if (!workspace || workspace.archived_at) return []
+      return [{ id: workspace.id, name: workspace.name, slug: workspace.slug, role: row.role }]
     })
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
-function DemoWorkspace({ children }: { children: ReactNode }) {
-  const [workspaces, setWorkspaces] = useState<Workspace[]>(demoWorkspaces)
+function DemoWorkspace({ children, role = "owner" }: { children: ReactNode; role?: Workspace["role"] }) {
+  const [workspaces, setWorkspaces] = useState<Workspace[]>(demoWorkspaces.map((item) => ({ ...item, role })))
   const [workspaceId, setWorkspaceIdState] = useState(demoWorkspaces[0].id)
   const workspace = workspaces.find((item) => item.id === workspaceId) ?? workspaces[0]
 
@@ -86,8 +96,8 @@ function DemoWorkspace({ children }: { children: ReactNode }) {
   )
 }
 
-export function WorkspaceProvider({ session, demo = false, children }: { session?: Session | null; demo?: boolean; children: ReactNode }) {
-  if (demo) return <DemoWorkspace>{children}</DemoWorkspace>
+export function WorkspaceProvider({ session, demo = false, role = "owner", children }: { session?: Session | null; demo?: boolean; role?: Workspace["role"]; children: ReactNode }) {
+  if (demo) return <DemoWorkspace role={role}>{children}</DemoWorkspace>
   return <LiveWorkspace session={session ?? null}>{children}</LiveWorkspace>
 }
 
@@ -102,8 +112,8 @@ function LiveWorkspace({ session, children }: { session: Session | null; childre
       .then((next) => {
         if (cancelled) return
         if (!next.length) {
-          setError("No workspace is available for this account.")
           setWorkspaces([])
+          setWorkspaceIdState(null)
           return
         }
         const stored = localStorage.getItem(STORAGE_KEY)
@@ -136,21 +146,13 @@ function LiveWorkspace({ session, children }: { session: Session | null; childre
   async function renameWorkspace(name: string) {
     if (!workspaceId) return
     const trimmed = name.trim()
-    const { error: updateError } = await supabase.from("workspaces").update({ name: trimmed }).eq("id", workspaceId)
-    if (updateError) throw new Error(updateError.message)
-    setWorkspaces((current) => current?.map((item) => (item.id === workspaceId ? { ...item, name: trimmed } : item)) ?? current)
+    const { serverPost } = await import("./api")
+    const saved = await serverPost<{ name: string }>(`/workspaces/${workspaceId}/rename`, { name: trimmed })
+    setWorkspaces((current) => current?.map((item) => (item.id === workspaceId ? { ...item, name: saved.name } : item)) ?? current)
   }
 
-  if (error) {
-    return (
-      <div className="flex min-h-dvh items-center justify-center px-4">
-        <div className="w-full max-w-md space-y-2 rounded-lg border p-6">
-          <h1 className="text-lg font-semibold">Workspace</h1>
-          <p className="text-sm text-destructive">{error}</p>
-        </div>
-      </div>
-    )
-  }
+  if (error) return <InviteOnlyScreen message={error} />
+  if (workspaces && workspaces.length === 0) return <InviteOnlyScreen />
   if (!workspaces || !workspaceId) {
     return (
       <div className="flex min-h-dvh items-center justify-center" aria-busy="true">
@@ -184,6 +186,11 @@ export function useWorkspace(): WorkspaceContextValue {
   const value = useContext(WorkspaceContext)
   if (!value) throw new Error("WorkspaceProvider is missing")
   return value
+}
+
+export function useCanAdmin() {
+  const { workspace } = useWorkspace()
+  return workspace.role === "owner" || workspace.role === "admin"
 }
 
 export function usePaths() {
