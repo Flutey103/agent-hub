@@ -57,6 +57,7 @@ async function database(): Promise<PGlite> {
     "supabase/migrations/20261130230000_design_logos.sql",
     "supabase/migrations/20261201120000_agent_messages.sql",
     "supabase/migrations/20261201140000_agent_check_ins.sql",
+    "supabase/migrations/20261201160000_agent_identities.sql",
   ]) {
     await db.exec(readFileSync(resolve(root, file), "utf8"));
   }
@@ -395,5 +396,83 @@ test("personal board rows stay with their owner", { timeout: 120_000 }, async ()
     assert.equal(hidden.rows[0].n, 0);
     await assert.rejects(() => tx.query(`insert into knowledge_documents (workspace_id, title) values ($1, 'Nope')`, [workspaceA.id]));
   });
+  const USER_C = "33333333-3333-4333-8333-333333333333";
+  await db.query(`insert into auth.users (id, email, raw_user_meta_data) values ($1, 'cy@example.com', '{"full_name":"Cy"}')`, [USER_C]);
+  const identA = await db.query<{ id: string }>(
+    `insert into agent_identities (created_by, connection_key, name, provider, is_active, home_workspace_id)
+     values ($1, 'claude@claude.ai', 'Claude', 'anthropic', true, $2) returning id`,
+    [USER_A, workspaceA.id],
+  );
+  const acme = await db.query<{ id: string }>(
+    `insert into workspaces (name, slug, created_by) values ('Acme', 'acme-identity', $1) returning id`,
+    [USER_A],
+  );
+  await db.query(`insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'owner')`, [acme.rows[0].id, USER_A]);
+  const linked = await db.query<{ id: string; workspace_id: string }>(
+    "select id, workspace_id from agents where identity_id = $1 and workspace_id = $2",
+    [identA.rows[0].id, acme.rows[0].id],
+  );
+  assert.equal(linked.rows.length, 1);
+  assert.equal(linked.rows[0].workspace_id, acme.rows[0].id);
+  const approved = await db.query<{ status: string; agent_id: string }>(
+    "select status, agent_id from agent_workspace_access where identity_id = $1 and workspace_id = $2",
+    [identA.rows[0].id, acme.rows[0].id],
+  );
+  assert.equal(approved.rows[0].status, "approved");
+  assert.equal(approved.rows[0].agent_id, linked.rows[0].id);
+  await db.query(`select set_config('request.jwt.claim.sub', $1, false)`, [USER_A]);
+  await db.exec("set role authenticated");
+  const side = await db.query<{ id: string }>("select public.create_workspace('Side') as id");
+  await db.exec("reset role");
+  await db.query(`select set_config('request.jwt.claim.sub', '', false)`);
+  const sideAgent = await db.query<{ n: number }>("select count(*)::int as n from agents where identity_id = $1 and workspace_id = $2", [
+    identA.rows[0].id,
+    side.rows[0].id,
+  ]);
+  assert.equal(sideAgent.rows[0].n, 1);
+  const identB = await db.query<{ id: string }>(
+    `insert into agent_identities (created_by, connection_key, name, provider) values ($1, 'notes@notes.ai', 'Notes', 'other') returning id`,
+    [USER_B],
+  );
+  await db.query(`insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'member')`, [acme.rows[0].id, USER_B]);
+  const notCreated = await db.query<{ n: number }>("select count(*)::int as n from agents where identity_id = $1", [identB.rows[0].id]);
+  assert.equal(notCreated.rows[0].n, 0);
+  await db.query(
+    `insert into agent_workspace_access (identity_id, workspace_id, status, offered_by) values ($1, $2, 'pending', $3)`,
+    [identB.rows[0].id, acme.rows[0].id, USER_B],
+  );
+  await db.query(`insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'member')`, [acme.rows[0].id, USER_C]);
+  await db.transaction(async (tx) => {
+    await tx.query(`select set_config('request.jwt.claim.sub', $1, true)`, [USER_C]);
+    await tx.exec("set local role authenticated");
+    const seen = await tx.query<{ n: number }>("select count(*)::int as n from agent_workspace_access where status = 'pending'");
+    assert.equal(seen.rows[0].n, 0, "a member cannot see a pending assistant they did not connect");
+    const identities = await tx.query<{ n: number }>("select count(*)::int as n from agent_identities where name = 'Notes'");
+    assert.equal(identities.rows[0].n, 0);
+  });
+  await db.transaction(async (tx) => {
+    await tx.query(`select set_config('request.jwt.claim.sub', $1, true)`, [USER_A]);
+    await tx.exec("set local role authenticated");
+    const seen = await tx.query<{ n: number }>("select count(*)::int as n from agent_workspace_access where status = 'pending'");
+    assert.equal(seen.rows[0].n, 1);
+  });
+  await db.transaction(async (tx) => {
+    await tx.query(`select set_config('request.jwt.claim.sub', $1, true)`, [USER_B]);
+    await tx.exec("set local role authenticated");
+    const seen = await tx.query<{ n: number }>("select count(*)::int as n from agent_workspace_access where status = 'pending'");
+    assert.equal(seen.rows[0].n, 1);
+    await assert.rejects(() => tx.query(`insert into agent_identities (name, provider) values ('Nope', 'other')`));
+  });
+  await assert.rejects(() => db.query("update agents set workspace_id = $1 where id = $2", [workspaceB.id, linked.rows[0].id]));
+  const privilege = await db.query<{ select_identity: boolean }>(
+    "select has_column_privilege('authenticated', 'public.agents', 'identity_id', 'SELECT') as select_identity",
+  );
+  assert.equal(privilege.rows[0].select_identity, true);
+  await assert.rejects(() =>
+    db.query(
+      `insert into agent_identities (created_by, connection_key, name, provider) values ($1, 'claude@claude.ai', 'Duplicate', 'anthropic')`,
+      [USER_A],
+    ),
+  );
   await db.close();
 });

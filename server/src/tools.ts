@@ -18,6 +18,7 @@ import { waitUntil } from "./context.js";
 import { db, HubError } from "./db.js";
 import * as hub from "./hub.js";
 import type { Agent, BoardTaskSource } from "./types.js";
+import { listAccessibleWorkspaces, resolveToolWorkspace, type WorkspaceEcho } from "./workspace-access.js";
 
 export interface ToolDef {
   name: string;
@@ -51,7 +52,7 @@ export const tools: ToolDef[] = [
   {
     name: "list_my_tasks",
     description:
-      "List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you; claim it, read earlier steps, and finish it so the next step can open. A loop step appears only while that run is in progress and the loop is active. If several runs are stacked, the oldest step is listed first. Claim that one before a newer run. Checking in opens a due loop, and otherwise returns nothing for a loop that is inactive or not yet due. You cannot start a loop yourself. A task with kind system_capability_sync asks you to call report_capabilities. A task with kind system_health_check asks for a short complete_task summary. A task with kind design_system_share asks you to call upsert_design_system with the token JSON in the brief, and upload_design_logo for each logo variant. Before front-end work, call list_design_systems and get_design_system so you use the shared tokens and logos. A kind agent_message is a conversation waiting on you: reply with reply_to_agent_message, do not claim_task. Also includes personal board tasks the person who connected you has assigned to you. Those have kind \"board\" and status \"queued\" until you claim them. A board task is an errand to do on that person's behalf (pay a bill, send a form), not shared hub work. Claim it with claim_task and finish with complete_task. The summary is the note they will read. Do not copy it into the shared hub with create_task. Unassigned board tasks are hidden; they appear here only after that person assigns one to you. claim_task also returns knowledge: required documents are included in full, and available documents are summaries you can open with read_knowledge.",
+      "List work available to you in one workspace. Pass workspace as a slug from list_accessible_workspaces when more than one workspace is approved. If you omit it then, this returns a count per workspace and no task bodies. List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you; claim it, read earlier steps, and finish it so the next step can open. A loop step appears only while that run is in progress and the loop is active. If several runs are stacked, the oldest step is listed first. Claim that one before a newer run. Checking in opens a due loop, and otherwise returns nothing for a loop that is inactive or not yet due. You cannot start a loop yourself. A task with kind system_capability_sync asks you to call report_capabilities. A task with kind system_health_check asks for a short complete_task summary. A task with kind design_system_share asks you to call upsert_design_system with the token JSON in the brief, and upload_design_logo for each logo variant. Before front-end work, call list_design_systems and get_design_system so you use the shared tokens and logos. A kind agent_message is a conversation waiting on you: reply with reply_to_agent_message, do not claim_task. Also includes personal board tasks the person who connected you has assigned to you. Those have kind \"board\" and status \"queued\" until you claim them. A board task is an errand to do on that person's behalf (pay a bill, send a form), not shared hub work. Claim it with claim_task and finish with complete_task. The summary is the note they will read. Do not copy it into the shared hub with create_task. Unassigned board tasks are hidden; they appear here only after that person assigns one to you. claim_task also returns knowledge: required documents are included in full, and available documents are summaries you can open with read_knowledge.",
     shape: { include_claimed: z.boolean().optional().describe("Include tasks you already hold (default true)") },
     run: (agent, input) => hub.listMyTasks(agent, input as never),
   },
@@ -483,7 +484,17 @@ export const tools: ToolDef[] = [
     },
     run: (agent, input) => escalateToHuman(agent, { conversationId: String(input.conversation_id), reason: String(input.reason) }),
   },
+  {
+    name: "list_accessible_workspaces",
+    description:
+      "List workspaces this product connection may use. approved means you can pass that slug as workspace on other tools. pending means the workspace has not approved this assistant yet, so it has no tools there. A workspace you have left is omitted. There is no saved current workspace; pass the slug on each call.",
+    shape: {},
+    run: (agent) => listAccessibleWorkspaces(agent, null),
+  },
 ];
+
+const workspaceField = z.string().min(1).max(80).optional().describe("Slug of an approved workspace from list_accessible_workspaces. Never send a workspace id.");
+for (const tool of tools) tool.shape.workspace = workspaceField;
 
 export const toolByName = new Map(tools.map((t) => [t.name, t]));
 
@@ -493,25 +504,47 @@ export function jsonSchemaFor(tool: ToolDef): Record<string, unknown> {
   return schema;
 }
 
-/** Validates, runs and ledgers one tool call. */
+function echoWorkspace(result: unknown, workspace: WorkspaceEcho | null): unknown {
+  if (!workspace) return result;
+  const marker = { id: workspace.id, slug: workspace.slug, name: workspace.name };
+  if (result && typeof result === "object" && !Array.isArray(result)) return { ...result, workspace: marker };
+  return { items: result, workspace: marker };
+}
+
+/** Validates, runs and ledgers one tool call. The workspace slug is not part of the handler input. */
 export async function runTool(agent: Agent, name: string, rawInput: unknown): Promise<unknown> {
   const tool = toolByName.get(name);
   if (!tool) throw new Error(`Unknown tool ${name}`);
-  const parsed = z.object(tool.shape).safeParse(rawInput ?? {});
+  const source: Record<string, unknown> | unknown = rawInput && typeof rawInput === "object" && !Array.isArray(rawInput) ? { ...(rawInput as Record<string, unknown>) } : rawInput;
+  let requested = "";
+  if (source && typeof source === "object" && !Array.isArray(source) && typeof (source as Record<string, unknown>).workspace === "string") {
+    const record = source as Record<string, unknown>;
+    requested = (record.workspace as string).trim();
+    delete record.workspace;
+  }
+  const resolved = await resolveToolWorkspace(agent, name, requested);
+  if (resolved.kind === "counts") {
+    return { workspace: null, needs_workspace: true, workspaces: resolved.workspaces };
+  }
+  const acting = resolved.kind === "ready" ? resolved.agent : agent;
+  const workspace = resolved.kind === "ready" ? resolved.workspace : null;
+  const parsed = z.object(tool.shape).safeParse(source ?? {});
   if (!parsed.success) throw new Error(`Invalid input for ${name}: ${parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`);
-  if (!agent.workspace_id) throw new Error("Agent is not bound to a workspace");
-  await recordCheckIn(agent);
+  if (!acting.workspace_id) throw new Error("Agent is not bound to a workspace");
+  await recordCheckIn(acting);
   const started = Date.now();
   const rawTaskId = typeof (parsed.data as { task_id?: unknown }).task_id === "string" ? (parsed.data as { task_id: string }).task_id : null;
-  const taskId = await queueTaskId(agent.workspace_id, rawTaskId);
+  const taskId = await queueTaskId(acting.workspace_id, rawTaskId);
   try {
-    const out = await tool.run(agent, parsed.data as Record<string, unknown>);
-    ledger({ workspace_id: agent.workspace_id, agent_id: agent.id, task_id: taskId, tool: name, ok: true, duration_ms: Date.now() - started });
-    if (name === "list_my_tasks") await recordListMyTasksVisit(agent);
-    return out;
+    const out = name === "list_accessible_workspaces" && requested
+      ? await listAccessibleWorkspaces(acting, requested)
+      : await tool.run(acting, parsed.data as Record<string, unknown>);
+    ledger({ workspace_id: acting.workspace_id, agent_id: acting.id, task_id: taskId, tool: name, ok: true, duration_ms: Date.now() - started });
+    if (name === "list_my_tasks") await recordListMyTasksVisit(acting);
+    return echoWorkspace(out, workspace);
   } catch (e) {
-    ledger({ workspace_id: agent.workspace_id, agent_id: agent.id, task_id: taskId, tool: name, ok: false, duration_ms: Date.now() - started });
-    if (name === "list_my_tasks") await recordListMyTasksVisit(agent);
+    ledger({ workspace_id: acting.workspace_id, agent_id: acting.id, task_id: taskId, tool: name, ok: false, duration_ms: Date.now() - started });
+    if (name === "list_my_tasks") await recordListMyTasksVisit(acting);
     throw e;
   }
 }

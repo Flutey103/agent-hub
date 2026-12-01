@@ -27,6 +27,7 @@ export interface Agent {
   logo_uri?: string | null;
   website_url?: string | null;
   connection_key?: string | null;
+  identity_id?: string | null;
 }
 
 export type BoardTaskStatus = "inbox" | "assigned" | "in_progress" | "done" | "dismissed"

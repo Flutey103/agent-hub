@@ -308,8 +308,9 @@ async function submitConsent(request: Request, oauth: OAuthHelpers): Promise<Res
       redirectUris: [...(client?.redirectUris ?? []), approved.request.redirectUri],
     });
     const agent = registered.agent;
+    const homeWorkspaceId = registered.homeWorkspaceId;
     if (!registered.reconnected) createdId = agent.id;
-    scheduleAvatar(agent.id, workspaceId, {
+    scheduleAvatar(agent.id, agent.workspace_id, {
       clientId: approved.request.clientId,
       clientUri: agent.client_uri,
       logoUri: agent.logo_uri,
@@ -319,9 +320,9 @@ async function submitConsent(request: Request, oauth: OAuthHelpers): Promise<Res
     const { redirectTo } = await oauth.completeAuthorization({
       request: approved.request,
       userId: user.id,
-      metadata: { agentId: agent.id, workspaceId, agentName: agent.name },
+      metadata: { agentId: agent.id, workspaceId: homeWorkspaceId, agentName: agent.name, identityId: registered.identityId },
       scope: approved.request.scope,
-      props: { agentId: agent.id, workspaceId, userId: user.id },
+      props: { agentId: agent.id, workspaceId: homeWorkspaceId, userId: user.id, identityId: registered.identityId },
       // Old grants keep working. A new dynamic client id would not match them,
       // and a CIMD client id is shared, so revoking would sign out other devices.
       revokeExistingGrants: false,
