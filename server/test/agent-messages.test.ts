@@ -129,7 +129,7 @@ test("messages stay inside a grant, a turn, and a cap", async () => {
   assert.equal(memory.rows("agent_conversations").find((row) => row.id === sent.conversation_id)?.status, "expired");
 
   const listed = await hub.listMyTasks(grok);
-  assert.equal(listed.some((item) => (item as { kind?: string }).kind === "agent_message"), true);
+  assert.equal(listed.some((item) => (item as { kind?: string }).kind === "agent_message"), false);
 });
 
 test("a delegation creates a task only when the owners allow it", async () => {

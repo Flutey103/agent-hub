@@ -168,9 +168,10 @@ export default function AgentsPage() {
 
   async function setActive(agent: Agent, isActive: boolean) {
     if (locked(isActive ? "Reactivating" : "Deactivating")) return
-    const { error: updateError } = await supabase.from("agents").update({ is_active: isActive }).eq("id", agent.id).eq("workspace_id", workspaceId)
-    if (updateError) {
-      setError(updateError.message)
+    try {
+      await serverSend("POST", `/workspaces/${workspaceId}/agents/${agent.id}/settings`, { is_active: isActive })
+    } catch (updateError) {
+      setError((updateError as Error).message)
       return
     }
     await qc.invalidateQueries({ queryKey: ["agents"] })
@@ -424,12 +425,14 @@ function AgentProfile({
     if (!next || next === agent.name) return
     setBusy(true)
     setFormError(null)
-    const { error: updateError } = await supabase.from("agents").update({ name: next }).eq("id", agent.id).eq("workspace_id", workspaceId)
-    setBusy(false)
-    if (updateError) {
-      setFormError(updateError.message)
+    try {
+      await serverSend("POST", `/workspaces/${workspaceId}/agents/${agent.id}/settings`, { name: next })
+    } catch (updateError) {
+      setBusy(false)
+      setFormError((updateError as Error).message)
       return
     }
+    setBusy(false)
     await qc.invalidateQueries({ queryKey: ["agents"] })
     toast("Name saved")
   }

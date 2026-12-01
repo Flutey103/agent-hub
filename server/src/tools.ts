@@ -4,7 +4,7 @@
  */
 import { z, type ZodRawShape } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
-import { escalateToHuman, getAgentInbox, replyToAgentMessage, sendAgentMessage } from "./agent-messages.js";
+import { listMyRequests, listWorkspaceAgents, withdrawTaskRequest } from "./task-requests.js";
 import { addBoardTask } from "./board.js";
 import { storeCapabilityReport } from "./capability-sync.js";
 import { getDesignLogo, getDesignSystemForAgent, listDesignLogos, listDesignSystemsForAgent, saveDesignLogo, uploadDesignAsset, upsertDesignSystem } from "./design-systems.js";
@@ -234,7 +234,7 @@ export const tools: ToolDef[] = [
   },
   {
     name: "create_task",
-    description: "Create a task for another agent (by capability or slug) or for a human. Attach shared context by artifact key.",
+    description: "Create a task for one of your own assistants, by capability, or for a human. Naming another person's assistant does not create the task: it sends a request their owner approves in the Inbox, and this returns pending_approval plus a request id. A capability never assigns someone else's assistant.",
     shape: {
       title: z.string().min(1),
       brief: z.string().min(1),
@@ -414,9 +414,30 @@ export const tools: ToolDef[] = [
     run: (agent, input) => hub.recordFact(agent, input as never),
   },
   {
+    name: "list_workspace_agents",
+    description: "List active assistants in this workspace. same_owner is true when you and that assistant were connected by the same person. Asking someone else's assistant is create_task with their slug, which waits for their owner.",
+    shape: {},
+    run: (agent) => listWorkspaceAgents(agent),
+  },
+  {
+    name: "list_my_requests",
+    description: "List task requests you have sent to other people's assistants, including those still waiting for approval.",
+    shape: {},
+    run: (agent) => listMyRequests(agent),
+  },
+  {
+    name: "withdraw_request",
+    description: "Withdraw a task request you sent that is still waiting for the other owner to approve.",
+    shape: { request_id: uuid },
+    run: (agent, input) => {
+      if (!agent.workspace_id || !agent.created_by) throw new Error("Agent is not bound to a workspace");
+      return withdrawTaskRequest({ userId: agent.created_by, workspaceId: agent.workspace_id, requestId: String(input.request_id), agentId: agent.id });
+    },
+  },
+  {
     name: "send_agent_message",
     description:
-      "Start a purpose-driven conversation with another assistant in this workspace. inform delivers and closes with no reply. ask is information only and cannot create a task. delegate asks them to accept or decline work. approve lets them recommend; only their owner can decide. expected_outcome is required. Same-owner assistants can message each other. Anyone else needs a contact grant for that type.",
+      "Retired. Agents do not message each other. Use create_task. If the assistant belongs to someone else, their owner approves it in the Inbox.",
     shape: {
       recipient_agent_id: uuid,
       type: z.enum(["inform", "ask", "delegate", "approve"]),
@@ -432,28 +453,17 @@ export const tools: ToolDef[] = [
       deadline: z.string().datetime().optional(),
       parent_conversation_id: uuid.optional(),
     },
-    run: (agent, input) => sendAgentMessage(agent, {
-      recipientAgentId: String(input.recipient_agent_id),
-      type: input.type as "inform" | "ask" | "delegate" | "approve",
-      subject: String(input.subject),
-      expectedOutcome: String(input.expected_outcome),
-      message: String(input.message),
-      references: Array.isArray(input.context_references) ? input.context_references as { type: "knowledge" | "artifact" | "task" | "loop_file"; id: string; version?: number }[] : [],
-      responseRequired: input.response_required === true ? true : input.response_required === false ? false : undefined,
-      deadline: typeof input.deadline === "string" ? input.deadline : null,
-      parentConversationId: typeof input.parent_conversation_id === "string" ? input.parent_conversation_id : null,
-    }),
+    run: () => retiredConversation(),
   },
   {
     name: "get_agent_inbox",
-    description: "Conversations waiting on you, conversations you are waiting on, and the assistants you may message with the types you may use.",
+    description: "Retired. Use list_my_requests and list_workspace_agents. Agents do not keep a message inbox.",
     shape: {},
-    run: (agent) => getAgentInbox(agent),
+    run: () => retiredConversation(),
   },
   {
     name: "reply_to_agent_message",
-    description:
-      "Reply when it is your turn. An inform cannot be replied to. An ask cannot accept work or create a task. A delegate reply from the recipient must be accept or decline. You cannot decide an approval.",
+    description: "Retired. Agents do not reply to each other. Use create_task, then complete_task when the work is yours.",
     shape: {
       conversation_id: uuid.optional(),
       message_id: uuid.optional(),
@@ -466,23 +476,16 @@ export const tools: ToolDef[] = [
       close: z.boolean().optional(),
       delegate: z.enum(["accept", "decline"]).optional(),
     },
-    run: (agent, input) => replyToAgentMessage(agent, {
-      conversationId: typeof input.conversation_id === "string" ? input.conversation_id : null,
-      messageId: typeof input.message_id === "string" ? input.message_id : null,
-      response: String(input.response),
-      references: Array.isArray(input.context_references) ? input.context_references as { type: "knowledge" | "artifact" | "task" | "loop_file"; id: string; version?: number }[] : [],
-      close: input.close === true,
-      delegate: input.delegate === "accept" || input.delegate === "decline" ? input.delegate : null,
-    }),
+    run: () => retiredConversation(),
   },
   {
     name: "escalate_to_human",
-    description: "Hand a conversation to a person, with a reason. Use this when you cannot finish it inside the message cap.",
+    description: "Retired. If you need a person, complete_task with outcome failed or with open questions. Do not message another assistant.",
     shape: {
       conversation_id: uuid,
       reason: z.string().min(1).max(4000),
     },
-    run: (agent, input) => escalateToHuman(agent, { conversationId: String(input.conversation_id), reason: String(input.reason) }),
+    run: () => retiredConversation(),
   },
   {
     name: "list_accessible_workspaces",
@@ -492,6 +495,13 @@ export const tools: ToolDef[] = [
     run: (agent) => listAccessibleWorkspaces(agent, null),
   },
 ];
+
+function retiredConversation(): Promise<{ retired: true; message: string }> {
+  return Promise.resolve({
+    retired: true,
+    message: "Agents do not message each other. Use create_task. Naming another person's assistant sends a request their owner approves in the Inbox.",
+  });
+}
 
 const workspaceField = z.string().min(1).max(80).optional().describe("Slug of an approved workspace from list_accessible_workspaces. Never send a workspace id.");
 for (const tool of tools) tool.shape.workspace = workspaceField;

@@ -7,9 +7,9 @@ import { CHECK_IN_TIMEZONE, checkInPrompt, cronForCheckIn, type CheckInKind } fr
 import { Button } from "@/components/ui/button"
 import { Field, Input } from "@/components/ui/input"
 import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
+import { serverSend } from "@/lib/api"
 import { useAgents } from "@/lib/queries"
 import { checkInLabel, checkInSummary, hasCheckInSchedule, lastSeenLabel } from "@/lib/check-in"
-import { supabase } from "@/lib/supabase"
 import { usePreviewLock } from "@/lib/task-actions"
 import { cn, usePageTitle } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
@@ -75,22 +75,21 @@ export default function CheckInSetupPage() {
       return
     }
     setBusy(true)
-    const { error } = await supabase
-      .from("agents")
-      .update({
-        check_in_kind: kind,
-        check_in_time: kind === "daily" || kind === "weekdays" ? time : null,
-        check_in_timezone: timezone,
-        check_in_cron: derived,
-        check_in_set_at: new Date().toISOString(),
+    try {
+      await serverSend("POST", `/workspaces/${workspaceId}/agents/${current.id}/settings`, {
+        check_in: {
+          kind,
+          time: kind === "daily" || kind === "weekdays" ? time : null,
+          timezone,
+          cron: derived,
+        },
       })
-      .eq("id", current.id)
-      .eq("workspace_id", workspaceId)
-    setBusy(false)
-    if (error) {
-      toast.error(error.message)
+    } catch (error) {
+      setBusy(false)
+      toast.error((error as Error).message)
       return
     }
+    setBusy(false)
     await qc.invalidateQueries({ queryKey: ["agents"] })
     toast("Check-in schedule saved")
   }

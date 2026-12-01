@@ -83,6 +83,11 @@ export interface Task {
   updated_at: string;
   completed_at: string | null;
   completed_by_agent_id?: string | null;
+  request_id?: string | null;
+  requested_by_user_id?: string | null;
+  requested_by_agent_id?: string | null;
+  owner_scope_user_id?: string | null;
+  review_round?: number;
 }
 
 export interface Artifact {

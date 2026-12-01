@@ -13,7 +13,6 @@ import AgentsPage from "@/pages/Agents"
 import CheckInSetupPage from "@/pages/CheckInSetup"
 import ForgotPasswordPage from "@/pages/ForgotPassword"
 import HomePage from "@/pages/Home"
-import ConversationsPage from "@/pages/Conversations"
 import InboxPage from "@/pages/Inbox"
 import KnowledgePage from "@/pages/Knowledge"
 import KnowledgeDocumentPage from "@/pages/KnowledgeDocument"
@@ -39,6 +38,11 @@ function FactsRedirect() {
   return <Navigate to={paths.general} replace />
 }
 
+function ConversationsRedirect() {
+  const paths = usePaths()
+  return <Navigate to={paths.inbox} replace />
+}
+
 function TasksRedirect() {
   const paths = usePaths()
   const { search } = useLocation()
@@ -50,8 +54,8 @@ function appRoutes() {
     <>
       <Route path="home" element={<HomePage />} />
       <Route path="inbox" element={<InboxPage />} />
-      <Route path="conversations/:id" element={<ConversationsPage />} />
-      <Route path="conversations" element={<ConversationsPage />} />
+      <Route path="conversations/:id" element={<ConversationsRedirect />} />
+      <Route path="conversations" element={<ConversationsRedirect />} />
       <Route path="tasks/new" element={<NewTaskPage />} />
       <Route path="tasks/:id" element={<TaskDetailPage />} />
       <Route path="tasks" element={<TasksRedirect />} />

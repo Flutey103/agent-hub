@@ -58,6 +58,7 @@ async function database(): Promise<PGlite> {
     "supabase/migrations/20261201120000_agent_messages.sql",
     "supabase/migrations/20261201140000_agent_check_ins.sql",
     "supabase/migrations/20261201160000_agent_identities.sql",
+    "supabase/migrations/20261201180000_task_requests.sql",
   ]) {
     await db.exec(readFileSync(resolve(root, file), "utf8"));
   }
@@ -135,7 +136,7 @@ test("RLS and hub functions refuse cross-tenant access", { timeout: 120_000 }, a
       has_column_privilege('authenticated', 'public.agents', 'last_check_in_at', 'UPDATE') as update_last`,
   );
   assert.equal(checkIn.rows[0].select_last, true);
-  assert.equal(checkIn.rows[0].update_kind, true);
+  assert.equal(checkIn.rows[0].update_kind, false);
   assert.equal(checkIn.rows[0].update_last, false);
   const forced = await db.query<{ forced: boolean }>("select relforcerowsecurity as forced from pg_class where relname = 'agents'");
   assert.equal(forced.rows[0].forced, true);
@@ -166,8 +167,7 @@ test("RLS and hub functions refuse cross-tenant access", { timeout: 120_000 }, a
     }
     const ownTask = await tx.query<{ n: number }>("select count(*)::int as n from tasks where id = $1", [taskB.rows[0].id]);
     assert.equal(ownTask.rows[0].n, 1);
-    const updated = await tx.query("update tasks set title = 'hacked' where id = $1", [taskA.rows[0].id]);
-    assert.equal(updated.affectedRows ?? 0, 0);
+    await assert.rejects(() => tx.query("update tasks set title = 'hacked' where id = $1", [taskA.rows[0].id]));
     await assert.rejects(() => tx.query(`insert into tasks (workspace_id, title, brief) values ($1, 'intrusion', 'no')`, [workspaceA.id]));
     await assert.rejects(() => tx.query("select api_key_hash from agents"));
   });
@@ -180,11 +180,6 @@ test("RLS and hub functions refuse cross-tenant access", { timeout: 120_000 }, a
     await tx.exec("set local role authenticated");
     const seen = await tx.query<{ n: number }>("select count(*)::int as n from tasks");
     assert.equal(seen.rows[0].n, 1);
-    const inserted = await tx.query<{ id: string }>(
-      `insert into tasks (workspace_id, title, brief) values ($1, 'mine', 'yes') returning id`,
-      [workspaceA.id],
-    );
-    assert.ok(inserted.rows[0].id);
     const hidden = await tx.query<{ n: number }>("select count(*)::int as n from workspaces where id = $1", [workspaceB.id]);
     assert.equal(hidden.rows[0].n, 0);
     const members = await tx.query<{ n: number }>("select count(*)::int as n from workspace_members where user_id = $1", [USER_B]);
@@ -268,6 +263,29 @@ test("RLS and hub functions refuse cross-tenant access", { timeout: 120_000 }, a
     [workspaceA.id, USER_B],
   );
 
+  const writes = await db.query<{ tasks_insert: boolean; tasks_update: boolean; tasks_delete: boolean; tasks_select: boolean; agent_name: boolean; loops_insert: boolean; steps_update: boolean }>(
+    `select
+      has_table_privilege('authenticated', 'public.tasks', 'INSERT') as tasks_insert,
+      has_table_privilege('authenticated', 'public.tasks', 'UPDATE') as tasks_update,
+      has_table_privilege('authenticated', 'public.tasks', 'DELETE') as tasks_delete,
+      has_table_privilege('authenticated', 'public.tasks', 'SELECT') as tasks_select,
+      has_column_privilege('authenticated', 'public.agents', 'name', 'UPDATE') as agent_name,
+      has_table_privilege('authenticated', 'public.loops', 'INSERT') as loops_insert,
+      has_table_privilege('authenticated', 'public.loop_steps', 'UPDATE') as steps_update`,
+  );
+  assert.equal(writes.rows[0].tasks_insert, false);
+  assert.equal(writes.rows[0].tasks_update, false);
+  assert.equal(writes.rows[0].tasks_delete, false);
+  assert.equal(writes.rows[0].tasks_select, true);
+  assert.equal(writes.rows[0].agent_name, false);
+  assert.equal(writes.rows[0].loops_insert, false);
+  assert.equal(writes.rows[0].steps_update, false);
+  await db.transaction(async (tx) => {
+    await tx.query(`select set_config('request.jwt.claim.sub', $1, true)`, [USER_A]);
+    await tx.exec("set local role authenticated");
+    await assert.rejects(() => tx.query(`insert into tasks (workspace_id, title, brief) values ($1, 'Direct', 'no')`, [workspaceA.id]));
+    await assert.rejects(() => tx.query(`insert into loops (workspace_id, slug, name) values ($1, 'sneak', 'Sneak')`, [workspaceA.id]));
+  });
   await db.close();
 });
 

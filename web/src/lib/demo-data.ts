@@ -173,7 +173,63 @@ export const demoAgents: Agent[] = [
     avatar_source: "upload",
     connection_key: null,
   },
+  {
+    id: "agent-sam",
+    slug: "sam-researcher",
+    name: "Sam's researcher",
+    provider: "openai",
+    model: null,
+    mode: "connected",
+    capabilities: ["editing"],
+    system_prompt: null,
+    is_active: true,
+    last_seen_at: ago(2 * 60 * minute),
+    workspace_id: "ws-north",
+    has_api_key: false,
+    oauth_client_id: "https://chatgpt.example/oauth",
+    created_by: "user-sam",
+    avatar_url: previewAvatar("S", "#0f766e", "#f0fdfa"),
+    avatar_source: "upload",
+    connection_key: "chatgpt@chatgpt.example",
+  },
 ]
+
+export const demoTaskRequests = {
+  incoming: [
+    {
+      id: "req-incoming",
+      title: "Check the vendor questionnaire",
+      brief: "Sam asked Claude to fill the security questionnaire before Friday.",
+      requester_name: "Sam",
+      target_name: "Claude",
+    },
+  ],
+  waiting: [
+    {
+      id: "req-waiting",
+      title: "Summarise the field notes",
+      brief: "You asked Sam's researcher to summarise this week's notes.",
+      owner_name: "Sam",
+      target_name: "Sam's researcher",
+    },
+  ],
+  results: [
+    {
+      id: "req-result",
+      title: "List the open invoices",
+      target_name: "Sam's researcher",
+      result: "Northwind Freight is still unpaid. The other two invoices are under £100.",
+    },
+  ],
+  notices: [
+    {
+      id: "req-review",
+      title: "Rewrite the homepage",
+      target_name: "Sam's researcher",
+      detail: "Two review rounds came back. This now needs you.",
+    },
+  ],
+}
 
 export const demoRunAttachments = [
   { id: "file-pdf", loop_id: "loop-weekly", loop_run_id: "run-done", name: "brief-sample.pdf", content_type: "application/pdf", size_bytes: 184320, step_position: 2 },

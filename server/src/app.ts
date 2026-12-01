@@ -14,6 +14,7 @@ import { db, HubError } from "./db.js";
 import { ConfigError } from "./env.js";
 import { addFileComment, listFileComments, setCommentResolved } from "./file-comments.js";
 import { approveLoopApproval, completeHumanTask, createNamedLoop, dismissLoopDelivery, listLoopDetail, listOpenApprovals, requestLoopDeliveryChanges, requestRework, respondToLoopApproval, saveLoopSchedule, saveLoopSteps, setLoopPaused, startLoop } from "./loops.js";
+import { approveTaskRequest, cancelHumanTask, createHumanTask, declineTaskRequest, listTaskRequestsForUser, markTaskRequestSeen, requestHumanChanges, updateAgentFields, withdrawTaskRequest } from "./task-requests.js";
 import type { ScheduleKind } from "../../shared/loop-schedule.js";
 import { handleMcp } from "./mcp.js";
 import { handleAuthorize } from "./oauth.js";
@@ -166,6 +167,178 @@ api.post("/human/tasks/:id/complete", async (c) => {
   const summary = typeof body.summary === "string" && body.summary.trim() ? body.summary : "Completed in the hub UI";
   try {
     return c.json(await completeHumanTask(c.req.param("id"), summary, { id: user.id, email: user.email }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/task-requests", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await listTaskRequestsForUser(user.id, c.req.param("workspaceId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/task-requests", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    return c.json(await createHumanTask({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      title: typeof body.title === "string" ? body.title : "",
+      brief: typeof body.brief === "string" ? body.brief : "",
+      acceptanceCriteria: typeof body.acceptance_criteria === "string" ? body.acceptance_criteria : null,
+      priority: typeof body.priority === "number" ? body.priority : 3,
+      capability: typeof body.capability === "string" ? body.capability : null,
+      agentId: typeof body.agent_id === "string" ? body.agent_id : null,
+      forHuman: body.for_human === true,
+      reviewBy: typeof body.review_by === "string" ? body.review_by : null,
+      inputArtifactIds: Array.isArray(body.input_artifact_ids) ? body.input_artifact_ids.filter((id: unknown): id is string => typeof id === "string") : [],
+    }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/task-requests/:requestId/approve", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    return c.json(await approveTaskRequest({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      requestId: c.req.param("requestId"),
+      note: typeof body.note === "string" ? body.note : null,
+    }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/task-requests/:requestId/decline", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    return c.json(await declineTaskRequest({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      requestId: c.req.param("requestId"),
+      note: typeof body.note === "string" ? body.note : null,
+    }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/task-requests/:requestId/withdraw", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await withdrawTaskRequest({ userId: user.id, workspaceId: c.req.param("workspaceId"), requestId: c.req.param("requestId") }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/task-requests/:requestId/seen", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    await markTaskRequestSeen({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      requestId: c.req.param("requestId"),
+      part: body.part === "result" ? "result" : "notice",
+    });
+    return c.json({ ok: true });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/tasks", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    return c.json(await createHumanTask({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      title: typeof body.title === "string" ? body.title : "",
+      brief: typeof body.brief === "string" ? body.brief : "",
+      acceptanceCriteria: typeof body.acceptance_criteria === "string" ? body.acceptance_criteria : null,
+      priority: typeof body.priority === "number" ? body.priority : 3,
+      capability: typeof body.capability === "string" ? body.capability : null,
+      agentId: typeof body.agent_id === "string" ? body.agent_id : null,
+      forHuman: body.for_human === true,
+      reviewBy: typeof body.review_by === "string" ? body.review_by : null,
+      inputArtifactIds: Array.isArray(body.input_artifact_ids) ? body.input_artifact_ids.filter((id: unknown): id is string => typeof id === "string") : [],
+    }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/tasks/:taskId/cancel", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    await cancelHumanTask(user.id, c.req.param("workspaceId"), c.req.param("taskId"));
+    return c.json({ ok: true });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/tasks/:taskId/changes", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    await requestHumanChanges(user.id, c.req.param("workspaceId"), c.req.param("taskId"), typeof body.note === "string" ? body.note : "");
+    return c.json({ ok: true });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/agents/:agentId/settings", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    await updateAgentFields({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      agentId: c.req.param("agentId"),
+      isActive: typeof body.is_active === "boolean" ? body.is_active : undefined,
+      name: typeof body.name === "string" ? body.name : undefined,
+      checkIn: body.check_in && typeof body.check_in === "object"
+        ? {
+            kind: typeof (body.check_in as { kind?: unknown }).kind === "string" ? (body.check_in as { kind: string }).kind : null,
+            time: typeof (body.check_in as { time?: unknown }).time === "string" ? (body.check_in as { time: string }).time : null,
+            timezone: typeof (body.check_in as { timezone?: unknown }).timezone === "string" ? (body.check_in as { timezone: string }).timezone : "Europe/London",
+            cron: typeof (body.check_in as { cron?: unknown }).cron === "string" ? (body.check_in as { cron: string }).cron : "",
+            setAt: new Date().toISOString(),
+          }
+        : undefined,
+    });
+    return c.json({ ok: true });
   } catch (error) {
     return toolError(c, error);
   }

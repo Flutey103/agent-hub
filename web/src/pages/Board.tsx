@@ -69,7 +69,8 @@ export default function BoardPage() {
     [eventsQuery.data, activity.data],
   )
   const filters = useMemo(() => filtersFromParams(params), [params])
-  const mine = (agents.data ?? []).filter((agent) => agent.is_active && agent.created_by === userId)
+  const activeAgents = (agents.data ?? []).filter((agent) => agent.is_active)
+  const mine = activeAgents.filter((agent) => !agent.created_by || agent.created_by === userId)
   const cards = useMemo(
     () => buildCards({
       board: tasks,
@@ -180,6 +181,21 @@ export default function BoardPage() {
 
   async function quickAssign(task: BoardTask, choice: "me" | "unassigned" | string) {
     if (!userId || locked("Assigning a task")) return
+    const other = activeAgents.find((agent) => agent.id === choice && agent.created_by && agent.created_by !== userId)
+    if (other) {
+      try {
+        await serverSend("POST", `/workspaces/${workspaceId}/task-requests`, {
+          title: task.title,
+          brief: task.details || task.title,
+          agent_id: other.id,
+        })
+        toast(`Request sent. Waiting on ${other.name}'s owner.`)
+        await qc.invalidateQueries({ queryKey: ["task-requests"] })
+      } catch (error) {
+        toast.error((error as Error).message)
+      }
+      return
+    }
     const key = ["board", workspaceId, demo, userId] as const
     const snapshot = qc.getQueryData<BoardTask[]>(key)
     qc.setQueryData<BoardTask[]>(key, (current) => current?.map((item) => (item.id === task.id ? { ...item, ...assignmentPatch(choice, userId), updated_at: new Date().toISOString() } : item)))
@@ -266,7 +282,7 @@ export default function BoardPage() {
                           card={card}
                           task={task}
                           signals={signals.data}
-                          agents={mine}
+                          agents={activeAgents}
                           roster={agents.data ?? []}
                           email={email}
                           userId={userId}
@@ -716,11 +732,21 @@ function QuickAssign({
             <span className="min-w-0 flex-1 truncate">Me</span>
             {mine ? <Check className="size-4" /> : null}
           </DropdownMenuItem>
-          {agents.map((agent) => (
+          {agents.filter((agent) => !agent.created_by || agent.created_by === userId).map((agent) => (
             <DropdownMenuItem key={agent.id} className="gap-2" onSelect={() => onAssign(agent.id)}>
               <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="sm" />
               <span className="min-w-0 flex-1 truncate">{agent.name}</span>
               {assignee?.id === agent.id ? <Check className="size-4" /> : null}
+            </DropdownMenuItem>
+          ))}
+          {agents.some((agent) => agent.created_by && agent.created_by !== userId) ? <p className="px-3 pt-2 text-xs text-muted-foreground">Other members. Their owner approves first.</p> : null}
+          {agents.filter((agent) => agent.created_by && agent.created_by !== userId).map((agent) => (
+            <DropdownMenuItem key={agent.id} className="gap-2" onSelect={() => onAssign(agent.id)}>
+              <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="sm" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate">{agent.name}</span>
+                <span className="block text-xs text-muted-foreground">Needs their owner's approval</span>
+              </span>
             </DropdownMenuItem>
           ))}
           {agents.length === 0 ? <p className="px-3 py-2 text-xs text-muted-foreground">Connect an assistant to hand work over.</p> : null}
