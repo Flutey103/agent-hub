@@ -9,6 +9,7 @@ import { env } from "./env.js";
 import { recordCheckIn } from "./check-ins.js";
 import { storeCapabilityReport } from "./capability-sync.js";
 import { recordAgentCompletion } from "./completion.js";
+import { messageTasksFor } from "./agent-messages.js";
 import { logosForClaim } from "./design-systems.js";
 import { appendRecordedFact, knowledgeForClaim } from "./knowledge.js";
 import { upsertDesignSystem } from "./design-systems.js";
@@ -110,7 +111,8 @@ export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolea
   });
   const board = await listAssignedBoardTasks(agent);
   const boardItems = opts.include_claimed === false ? board.filter((task) => task.status === "queued") : board;
-  return [...queue, ...boardItems];
+  const messages = await messageTasksFor(agent);
+  return [...queue, ...boardItems, ...messages];
 }
 
 async function assertOldestLoopStep(agent: Agent, taskId: string) {

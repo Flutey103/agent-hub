@@ -13,6 +13,7 @@ import AgentsPage from "@/pages/Agents"
 import CheckInSetupPage from "@/pages/CheckInSetup"
 import ForgotPasswordPage from "@/pages/ForgotPassword"
 import HomePage from "@/pages/Home"
+import ConversationsPage from "@/pages/Conversations"
 import InboxPage from "@/pages/Inbox"
 import KnowledgePage from "@/pages/Knowledge"
 import KnowledgeDocumentPage from "@/pages/KnowledgeDocument"
@@ -49,6 +50,8 @@ function appRoutes() {
     <>
       <Route path="home" element={<HomePage />} />
       <Route path="inbox" element={<InboxPage />} />
+      <Route path="conversations/:id" element={<ConversationsPage />} />
+      <Route path="conversations" element={<ConversationsPage />} />
       <Route path="tasks/new" element={<NewTaskPage />} />
       <Route path="tasks/:id" element={<TaskDetailPage />} />
       <Route path="tasks" element={<TasksRedirect />} />

@@ -33,6 +33,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   const jumps = [
     ["Home", paths.home],
     ["Inbox", paths.inbox],
+    ["Conversations", paths.conversations],
     ["Board", paths.board],
     ["New task", paths.newTask],
     ["Loops", paths.loops],

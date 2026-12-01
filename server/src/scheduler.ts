@@ -1,3 +1,4 @@
+import { expireDueConversations } from "./agent-messages.js";
 import { expireBoardLeases } from "./board.js";
 import { db } from "./db.js";
 import { env } from "./env.js";
@@ -22,6 +23,8 @@ export async function tick(): Promise<void> {
     const { data: expired, error } = await db.rpc("expire_leases");
     if (error) throw new Error(error.message);
     if (expired) console.log(JSON.stringify({ message: "leases expired", count: expired }));
+    const expiredMessages = await expireDueConversations();
+    if (expiredMessages) console.log(JSON.stringify({ message: "conversations expired", count: expiredMessages }));
     const expiredBoard = await expireBoardLeases();
     if (expiredBoard) console.log(JSON.stringify({ message: "board leases expired", count: expiredBoard }));
     await startDueLoops();
