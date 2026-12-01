@@ -19,6 +19,16 @@ export const demoWorkspaces = [
   { id: "ws-field", name: "Field Notes", slug: "field-notes", role: "owner" as const },
 ]
 
+function hoursAgo(count: number, stepHours: number) {
+  return Array.from({ length: count }, (_, index) => ago((count - 1 - index) * stepHours * 60 * minute))
+}
+
+export const demoCheckIns: { id: string; agent_id: string; checked_in_at: string }[] = [
+  ...hoursAgo(8, 4).map((checked_in_at, index) => ({ id: `check-claude-${index}`, agent_id: "agent-claude", checked_in_at })),
+  ...hoursAgo(2, 3).map((checked_in_at, index) => ({ id: `check-grok-${index}`, agent_id: "agent-grok", checked_in_at })),
+  ...hoursAgo(8, 4).map((checked_in_at, index) => ({ id: `check-notes-${index}`, agent_id: "agent-notes", checked_in_at })),
+]
+
 export const demoMembers: Member[] = [
   { user_id: demoUserId, role: "owner" },
   { user_id: "user-sam", role: "member" },

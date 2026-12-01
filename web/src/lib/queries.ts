@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect } from "react"
-import { demoActivity, demoAgents, demoApprovals, demoArtifacts, demoBoardEvents, demoBoardFiles, demoBoardTasks, demoCapabilitySnapshots, demoDesignSystems, demoFacts, demoFileComments, demoKnowledgeAssociations, demoKnowledgeBodies, demoKnowledgeDocuments, demoLoopSteps, demoLoops, demoMembers, demoNotes, demoReworks, demoRuns, demoServiceEvents, demoServiceNotices, demoSystemTasks, demoTasks, demoToolCalls } from "./demo-data"
+import { demoActivity, demoAgents, demoApprovals, demoArtifacts, demoBoardEvents, demoBoardFiles, demoBoardTasks, demoCapabilitySnapshots, demoCheckIns, demoDesignSystems, demoFacts, demoFileComments, demoKnowledgeAssociations, demoKnowledgeBodies, demoKnowledgeDocuments, demoLoopSteps, demoLoops, demoMembers, demoNotes, demoReworks, demoRuns, demoServiceEvents, demoServiceNotices, demoSystemTasks, demoTasks, demoToolCalls } from "./demo-data"
 import { serverSend } from "./api"
 import { supabase } from "./supabase"
 import type { ServiceEvent } from "../../../shared/service-flag"
@@ -374,6 +374,19 @@ export function useActivity(limit = 100) {
           ? demoActivity.slice(0, limit)
           : []
         : rows<ActivityRow>(supabase.from("activity").select("*").eq("workspace_id", workspaceId).order("created_at", { ascending: false }).limit(limit)),
+  })
+}
+
+export function useAgentCheckIns() {
+  const { workspaceId, demo } = useWorkspace()
+  return useQuery({
+    queryKey: ["agent-check-ins", workspaceId, demo],
+    queryFn: async () => {
+      if (demo) return inDemoWorkspace(workspaceId) ? demoCheckIns : []
+      return rows<{ id: string; agent_id: string; checked_in_at: string }>(
+        supabase.from("agent_check_ins").select("id, agent_id, checked_in_at").eq("workspace_id", workspaceId).order("checked_in_at", { ascending: true }).limit(2000),
+      )
+    },
   })
 }
 

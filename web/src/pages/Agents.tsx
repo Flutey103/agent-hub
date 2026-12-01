@@ -17,12 +17,13 @@ import { Select } from "@/components/ui/menu"
 import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverPost, serverSend } from "@/lib/api"
 import type { SelfTaskId } from "../../../shared/capability-report"
-import { useActivity, useAgents, useCapabilitySnapshots, useLoopSteps, useLoops, useServiceEvents, useSystemTasks, useToolCalls } from "@/lib/queries"
+import { useActivity, useAgentCheckIns, useAgents, useCapabilitySnapshots, useLoopSteps, useLoops, useServiceEvents, useSystemTasks, useToolCalls } from "@/lib/queries"
 import { SERVER_URL, supabase } from "@/lib/supabase"
 import { usePreviewLock } from "@/lib/task-actions"
 import { loadMismatch } from "../../../shared/analytics"
 import { cadenceHours, serviceSuggestion, serviceWindow } from "../../../shared/service-flag"
-import { checkInSummary } from "@/lib/check-in"
+import { checkInLabel, checkInSummary, hasCheckInSchedule, lastSeenLabel } from "@/lib/check-in"
+import { usualCheckIn } from "../../../shared/usual-check-in"
 import { timeAgo, type Agent, type ToolCall } from "@/lib/types"
 import { usePageTitle } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
@@ -59,6 +60,7 @@ export default function AgentsPage() {
   const catalogues = useCapabilitySnapshots()
   const systemTasks = useSystemTasks()
   const calls = useToolCalls()
+  const checkIns = useAgentCheckIns()
   const activity = useActivity(80)
   const endpoint = mcpEndpoint()
   const [copied, setCopied] = useState(false)
@@ -249,6 +251,7 @@ export default function AgentsPage() {
             pending={systemTasks.data ?? []}
             calls={calls.data ?? []}
             activity={activity.data ?? []}
+            checkIns={(checkIns.data ?? []).filter((row) => row.agent_id === liveProfile.id).map((row) => row.checked_in_at)}
             onRevoke={() => setRevoke(liveProfile)}
             onToggle={() => void setActive(liveProfile, !liveProfile.is_active)}
             onAsk={() => void askForAvatar(liveProfile)}
@@ -282,6 +285,7 @@ function AgentProfile({
   pending,
   calls,
   activity,
+  checkIns,
   onRevoke,
   onToggle,
   onAsk,
@@ -293,6 +297,7 @@ function AgentProfile({
   pending: { id: string; assignee_agent_id: string; system_kind: SelfTaskId; status: string; title: string }[]
   calls: ToolCall[]
   activity: { id: number; agent_id: string | null; event: string; created_at: string }[]
+  checkIns: string[]
   onRevoke: () => void
   onToggle: () => void
   onAsk: () => void
@@ -314,6 +319,8 @@ function AgentProfile({
   const bars = useMemo(() => spark(calls, agent.id), [calls, agent.id])
   const recent = activity.filter((row) => row.agent_id === agent.id).slice(0, 6)
   const pickup = checkInSummary(agent)
+  const usual = usualCheckIn(checkIns, agent.last_check_in_at)
+  const expected = hasCheckInSchedule(agent) ? `Expected: ${checkInLabel(agent)}${pickup.next ? `. Next check-in ${pickup.next}.` : "."}` : null
   const client = connectorFor({ ...agent, platform: snapshots.find((item) => item.agent_id === agent.id)?.payload.agent.platform })
   const setup = CONNECTOR_CARDS.find((card) => card.id === client)
   const flagged = serviceWindow(service.data ?? [], agent.id).flagged
@@ -377,7 +384,9 @@ function AgentProfile({
       <div className="flex items-start gap-3">
         <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="lg" />
         <div className="min-w-0 flex-1 text-sm text-muted-foreground">
-          <p>{pickup.line}</p>
+          <p>{usual.label}</p>
+          <p>{lastSeenLabel(agent.last_seen_at)}</p>
+          {expected ? <p>{expected}</p> : null}
           <div className="mt-2 flex flex-wrap gap-1">
             <span className="rounded-full border px-2 py-0.5 text-xs">{agent.is_active ? "Connected" : "Deactivated"}</span>
             {agent.mode === "headless" ? <span className="rounded-full border px-2 py-0.5 text-xs">Headless</span> : null}
