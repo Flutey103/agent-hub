@@ -2,7 +2,8 @@ import { useState } from "react"
 import { CONNECTOR_CARDS, groupConnectors, type ConnectorId } from "../../../shared/connectors"
 import { AgentAvatar } from "@/components/agent-avatar"
 import { Button } from "@/components/ui/button"
-import { timeAgo, type Agent } from "@/lib/types"
+import { lastSeenLabel } from "@/lib/check-in"
+import type { Agent } from "@/lib/types"
 import { useCapabilitySnapshots } from "@/lib/queries"
 
 export function ConnectorCards({ agents, onOpen }: { agents: Agent[]; onOpen: (agent: Agent) => void }) {
@@ -84,7 +85,7 @@ function CompactAgent({ agent, onOpen, plain = false }: { agent: Agent; onOpen: 
           <p className="text-xs text-muted-foreground">
             {agent.is_active ? "Connected" : "Deactivated"}
             {" · "}
-            {agent.last_seen_at ? `Seen ${timeAgo(agent.last_seen_at)}` : "Not seen yet"}
+            {lastSeenLabel(agent.last_seen_at)}
           </p>
         </div>
       </div>
