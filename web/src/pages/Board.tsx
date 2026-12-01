@@ -7,6 +7,7 @@ import { BOARD_COLUMNS, EMPTY_FILTERS, boardTaskIsOpen, columnForBoard, columnFo
 import { completionEventsFromActivity, handedToAiTrend, summarizeBoardWeeks } from "../../../shared/board-metrics"
 import { productName } from "../../../shared/brand"
 import { AgentAvatar, AgentIdentity } from "@/components/agent-avatar"
+import { ColumnScroller, scrollBoardColumn } from "@/components/column-scroller"
 import { KnowledgeLinks } from "@/components/knowledge-links"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { Button } from "@/components/ui/button"
@@ -227,27 +228,29 @@ export default function BoardPage() {
         onOpenChange={setFiltersOpen}
         onChange={setFilters}
       />
-      <div className="mb-3 flex gap-2 overflow-x-auto md:hidden">
+      <ColumnScroller controls={false} className="mb-3 md:hidden" contentClassName="flex gap-2">
         {(filters.status === "any" ? BOARD_COLUMNS : columns).map((column) => (
           <button
             key={column.id}
             type="button"
             className={cn("min-h-11 shrink-0 rounded-full border px-3 text-sm", mobileColumn === column.id && "border-foreground bg-accent")}
-            onClick={() => setMobileColumn(column.id)}
+            onClick={() => {
+              setMobileColumn(column.id)
+              scrollBoardColumn(column.id)
+            }}
           >
             {column.label} · {visibleCards.filter((card) => card.column === column.id).length}
           </button>
         ))}
-      </div>
+      </ColumnScroller>
       {visibleCards.length === 0 ? (
         <EmptyState title="Nothing matches" body="Add a personal task, or clear a filter. Loop steps and reviews appear here on their own as they move." action={{ label: "New task", onClick: () => setCreating(true) }} />
       ) : (
-        <div className="flex gap-3 overflow-x-auto pb-2">
+        <ColumnScroller contentClassName="flex gap-3">
           {columns.map((column) => {
             const columnCards = visibleCards.filter((card) => card.column === column.id)
-            const hiddenOnMobile = filters.status === "any" && mobileColumn !== column.id
             return (
-              <section key={column.id} className={cn("w-[min(100%,18rem)] shrink-0", hiddenOnMobile && "max-md:hidden")}>
+              <section id={`board-column-${column.id}`} key={column.id} className="w-[min(18rem,calc(100cqi-3rem))] shrink-0">
                 <h2 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">
                   {column.label} · {columnCards.length}
                 </h2>
@@ -282,7 +285,7 @@ export default function BoardPage() {
               </section>
             )
           })}
-        </div>
+        </ColumnScroller>
       )}
       <CreateDialog
         open={creating}
