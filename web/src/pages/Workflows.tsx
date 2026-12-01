@@ -10,7 +10,7 @@ import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui
 import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { cadenceHours, serviceSuggestion, serviceWindow } from "../../../shared/service-flag"
 import { useAgents, useLoopRuns, useLoopSteps, useLoops, useServiceEvents } from "@/lib/queries"
-import { checkInSummary } from "@/lib/check-in"
+import { checkInSummary, hasCheckInSchedule } from "@/lib/check-in"
 import { serverPost } from "@/lib/api"
 import { usePreviewLock } from "@/lib/task-actions"
 import { loopCard } from "@/lib/loop-status"
@@ -95,7 +95,7 @@ export default function WorkflowsPage() {
             const agent = (agents.data ?? []).find((item) => item.id === step?.agent_id)
             const card = loopCard(loop, runs.data ?? [], agent?.name)
             const pickup = agent ? checkInSummary(agent) : null
-            const warning = !agent ? null : !agent.check_in_kind ? `${agent.name} has no check-in schedule.` : pickup?.overdue ? `${agent.name} is overdue for a check-in.` : null
+            const warning = !agent ? null : !hasCheckInSchedule(agent) ? `${agent.name} has no check-in schedule.` : pickup?.overdue ? `${agent.name} is overdue for a check-in.` : null
             const queued = (runs.data ?? []).filter((run) => run.loop_id === loop.id && run.status === "running").length
             const flag = agent ? serviceWindow(service.data ?? [], agent.id) : null
             const suggestion = agent && flag?.flagged

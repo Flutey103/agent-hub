@@ -19,7 +19,7 @@ import { useAgents, useLoopSteps, useLoops } from "@/lib/queries"
 import { usePreviewLock } from "@/lib/task-actions"
 import { cn, usePageTitle } from "@/lib/utils"
 import { loadMismatch } from "../../../shared/analytics"
-import { checkInSummary } from "@/lib/check-in"
+import { checkInSummary, hasCheckInSchedule } from "@/lib/check-in"
 import { usePaths, useWorkspace } from "@/lib/workspace"
 
 interface DraftStep {
@@ -258,7 +258,7 @@ export default function WorkflowEditorPage() {
             onChange={(active) => {
               const owner = agents.find((agent) => agent.id === steps.find((step) => step.kind === "agent")?.agent_id)
               const summary = owner ? checkInSummary(owner) : null
-              const warning = !owner ? null : !owner.check_in_kind ? `${owner.name} has no check-in schedule.` : summary?.overdue ? `${owner.name} is overdue for a check-in.` : null
+              const warning = !owner ? null : !hasCheckInSchedule(owner) ? `${owner.name} has no check-in schedule.` : summary?.overdue ? `${owner.name} is overdue for a check-in.` : null
               if (sample || locked(active ? "Activating a loop" : "Deactivating a loop")) {
                 if (active && warning) toast(warning)
                 return
@@ -284,7 +284,7 @@ export default function WorkflowEditorPage() {
         const owner = focus?.kind === "agent" ? agents.find((agent) => agent.id === focus.agent_id) : undefined
         if (!owner) return null
         const summary = checkInSummary(owner)
-        if (!owner.check_in_kind) return <p className="mb-3 text-sm text-amber-800 dark:text-amber-200">{owner.name} has no check-in schedule. This step waits until they call in.</p>
+        if (!hasCheckInSchedule(owner)) return <p className="mb-3 text-sm text-amber-800 dark:text-amber-200">{owner.name} has no check-in schedule. This step waits until they call in.</p>
         if (summary.overdue) return <p className="mb-3 text-sm text-amber-800 dark:text-amber-200">{owner.name} is overdue for a check-in. {summary.line}</p>
         return null
       })()}
@@ -385,7 +385,7 @@ export default function WorkflowEditorPage() {
                       <p className="mt-2 text-xs text-muted-foreground">
                         Responsible: {owner.name}. {checkInSummary(owner).line}
                         {checkInSummary(owner).overdue ? " Overdue." : ""}
-                        {!owner.check_in_kind ? " This step waits until you set a check-in schedule." : ""}
+                        {!hasCheckInSchedule(owner) ? " This step waits until you set a check-in schedule." : ""}
                       </p>
                     ) : null}
                   </div>

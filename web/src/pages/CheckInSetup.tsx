@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Field, Input } from "@/components/ui/input"
 import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { useAgents } from "@/lib/queries"
-import { checkInSummary } from "@/lib/check-in"
+import { checkInLabel, checkInSummary, hasCheckInSchedule, lastSeenLabel } from "@/lib/check-in"
 import { supabase } from "@/lib/supabase"
 import { usePreviewLock } from "@/lib/task-actions"
 import { cn, usePageTitle } from "@/lib/utils"
@@ -64,6 +64,7 @@ export default function CheckInSetupPage() {
   const cadence = kind === "hourly" ? "hourly" : kind === "daily" ? `daily at ${time} ${timezone}` : kind === "weekdays" ? `on weekdays at ${time} ${timezone}` : `on the cron ${cron} (${timezone})`
   const prompt = checkInPrompt(cadence)
   const summary = checkInSummary(current)
+  const savedSchedule = hasCheckInSchedule(current)
   const complete = Boolean(current.last_check_in_at)
 
   async function save() {
@@ -138,6 +139,7 @@ export default function CheckInSetupPage() {
               ))}
             </select>
           </Field>
+          <p className="text-sm text-muted-foreground">{savedSchedule ? `Saved: ${checkInLabel(current)}. ${lastSeenLabel(current.last_seen_at)}.` : "No check-in schedule is saved yet. Loops that wait on this assistant will say so until you save a cadence."}</p>
           <Button className="w-full sm:w-auto" disabled={busy} onClick={() => void save()}>
             {busy ? "Saving…" : "Save cadence"}
           </Button>
