@@ -1,5 +1,4 @@
-import { useState } from "react"
-import { CONNECTOR_CARDS, groupConnectors, type ConnectorId } from "../../../shared/connectors"
+import { CONNECTOR_CARDS, groupConnectors } from "../../../shared/connectors"
 import { AgentAvatar } from "@/components/agent-avatar"
 import { Button } from "@/components/ui/button"
 import { timeAgo, type Agent } from "@/lib/types"
@@ -16,7 +15,7 @@ export function ConnectorCards({ agents, onOpen }: { agents: Agent[]; onOpen: (a
     <div className="space-y-3">
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
         {CONNECTOR_CARDS.map((card) => (
-          <ClientCard key={card.id} id={card.id} name={card.name} steps={card.steps} agents={groups[card.id]} onOpen={onOpen} />
+          <ClientCard key={card.id} name={card.name} steps={card.steps} agents={groups[card.id]} onOpen={onOpen} />
         ))}
       </div>
       {groups.other.length > 0 ? (
@@ -35,13 +34,11 @@ export function ConnectorCards({ agents, onOpen }: { agents: Agent[]; onOpen: (a
 }
 
 function ClientCard({
-  id,
   name,
   steps,
   agents,
   onOpen,
 }: {
-  id: ConnectorId
   name: string
   steps: string[]
   agents: Agent[]
@@ -50,8 +47,7 @@ function ClientCard({
   const linked = agents.length > 0
   return (
     <article className="flex flex-col rounded-lg border p-3">
-      <div className="flex items-center gap-2">
-        <ConnectorMark id={id} />
+      <div className="flex min-h-8 items-center gap-2">
         <h3 className="font-medium">{name}</h3>
         {agents.length > 1 ? <span className="ml-auto shrink-0 text-xs text-muted-foreground">{agents.length}</span> : null}
       </div>
@@ -93,14 +89,4 @@ function CompactAgent({ agent, onOpen, plain = false }: { agent: Agent; onOpen: 
       </Button>
     </div>
   )
-}
-
-function ConnectorMark({ id }: { id: ConnectorId }) {
-  const [fallback, setFallback] = useState(false)
-  if (id === "grok-bot" && fallback) return <img src="/icons/grok.svg" alt="" className="size-8 shrink-0 rounded-md" />
-  const src = id === "grok-bot" ? "/icons/grok-bot.svg" : id === "grok" ? "/icons/grok.svg" : null
-  if (src) return <img src={src} alt="" className="size-8 shrink-0 rounded-md" onError={() => setFallback(true)} />
-  const letter = id === "claude" ? "C" : "AI"
-  const tone = id === "claude" ? "bg-[#d97757] text-white" : "bg-[#10a37f] text-white"
-  return <span className={`inline-flex size-8 shrink-0 items-center justify-center rounded-md text-xs font-semibold ${tone}`}>{letter}</span>
 }
