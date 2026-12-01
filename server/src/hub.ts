@@ -9,7 +9,7 @@ import { env } from "./env.js";
 import { recordCheckIn } from "./check-ins.js";
 import { storeCapabilityReport } from "./capability-sync.js";
 import { recordAgentCompletion } from "./completion.js";
-import { messageTasksFor } from "./agent-messages.js";
+import { requestAssistantWork } from "./task-requests.js";
 import { logosForClaim } from "./design-systems.js";
 import { appendRecordedFact, knowledgeForClaim } from "./knowledge.js";
 import { upsertDesignSystem } from "./design-systems.js";
@@ -92,9 +92,10 @@ export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolea
       due_at: t.due_at,
       lease_expires_at: t.lease_expires_at,
       brief_preview: t.brief.slice(0, 240),
-      kind: t.system_kind ? t.system_kind : t.loop_run_id ? ("loop_step" as const) : ("queue" as const),
+      kind: t.system_kind ? t.system_kind : t.loop_run_id ? ("loop_step" as const) : t.parent_task_id && t.request_id ? ("review" as const) : ("queue" as const),
       step_index: t.stage_index,
       loop_run_id: t.loop_run_id,
+      requested_by: t.requested_by_user_id || t.requested_by_agent_id ? { user_id: t.requested_by_user_id ?? null, agent_id: t.requested_by_agent_id ?? null } : null,
     };
     if (!t.loop_run_id) {
       queue.push(item);
@@ -111,8 +112,7 @@ export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolea
   });
   const board = await listAssignedBoardTasks(agent);
   const boardItems = opts.include_claimed === false ? board.filter((task) => task.status === "queued") : board;
-  const messages = await messageTasksFor(agent);
-  return [...queue, ...boardItems, ...messages];
+  return [...queue, ...boardItems];
 }
 
 async function assertOldestLoopStep(agent: Agent, taskId: string) {
@@ -354,6 +354,8 @@ export async function completeTask(
 
   const outcome = input.outcome ?? "done";
   const now = new Date().toISOString();
+  const questions = (input.open_questions ?? []).map((question) => question.trim()).filter(Boolean);
+  const resultText = questions.length ? `${input.summary}\n\nOpen questions:\n${questions.map((question) => `- ${question}`).join("\n")}` : input.summary;
 
   if (outcome === "failed") {
     if (task.loop_run_id && (await failLastLoopStep(task, input.summary))) {
@@ -361,14 +363,40 @@ export async function completeTask(
     }
     await db
       .from("tasks")
-      .update({ status: "awaiting_human", claimed_by: null, lease_expires_at: null, result_summary: input.summary })
+      .update({ status: "awaiting_human", claimed_by: null, lease_expires_at: null, result_summary: resultText })
       .eq("id", task.id)
       .eq("workspace_id", workspaceId);
     await logActivity(workspaceId, agent.id, task.id, "failed", { summary: input.summary });
     return { ok: true, task_id: task.id, status: "awaiting_human" };
   }
 
-  if (task.review_by_capability && !task.parent_task_id) {
+  if (task.request_id && task.requested_by_agent_id && !task.parent_task_id) {
+    await db
+      .from("tasks")
+      .update({ status: "in_review", claimed_by: null, lease_expires_at: null, result_summary: resultText })
+      .eq("id", task.id)
+      .eq("workspace_id", workspaceId);
+    await db.from("tasks").insert({
+      workspace_id: workspaceId,
+      title: `Review: ${task.title}`,
+      brief: `Review this work for the person who asked you to request it.\n\nBrief:\n${task.brief}\n\nResult:\n${resultText}\n\nComplete this task with verdict "approved" or "changes_requested". After two rounds of changes, it goes to your owner.`,
+      acceptance_criteria: "A clear verdict.",
+      priority: task.priority,
+      assignee_agent_id: task.requested_by_agent_id,
+      parent_task_id: task.id,
+      request_id: task.request_id,
+      requested_by_user_id: task.requested_by_user_id ?? null,
+      requested_by_agent_id: task.requested_by_agent_id,
+      input_artifact_ids: task.output_artifact_ids,
+      created_by_agent: agent.id,
+      status: "queued",
+      is_human: false,
+    });
+    await logActivity(workspaceId, agent.id, task.id, "sent_for_review", { requested_by_agent_id: task.requested_by_agent_id });
+    return { ok: true, task_id: task.id, status: "in_review" };
+  }
+
+  if (task.review_by_capability && !task.parent_task_id && !task.request_id) {
     await db
       .from("tasks")
       .update({ status: "in_review", claimed_by: null, lease_expires_at: null, result_summary: input.summary })
@@ -396,17 +424,29 @@ export async function completeTask(
     ).data as Task | null;
     await db
       .from("tasks")
-      .update({ status: "done", completed_at: now, claimed_by: null, lease_expires_at: null, result_summary: input.summary })
+      .update({ status: "done", completed_at: now, claimed_by: null, lease_expires_at: null, result_summary: resultText })
       .eq("id", task.id)
       .eq("workspace_id", workspaceId);
     if (parent && parent.status === "in_review") {
       if (input.verdict === "changes_requested") {
+        const round = parent.review_round ?? 0;
+        if (parent.request_id && round >= 2) {
+          await db
+            .from("tasks")
+            .update({ status: "awaiting_human", claimed_by: null, lease_expires_at: null, result_summary: resultText })
+            .eq("id", parent.id)
+            .eq("workspace_id", workspaceId);
+          await logActivity(workspaceId, agent.id, parent.id, "escalated", { reason: "review cap", by: agent.slug });
+          await recordAgentCompletion({ workspaceId, agentId: agent.id, taskId: task.id, detail: { verdict: input.verdict } });
+          return { ok: true, task_id: task.id, status: "done", parent_task_id: task.parent_task_id, parent_status: "awaiting_human" };
+        }
         await db
           .from("tasks")
           .update({
             status: "queued",
+            review_round: round + 1,
             input_artifact_ids: Array.from(new Set([...parent.input_artifact_ids, ...task.output_artifact_ids])),
-            brief: `${parent.brief}\n\n--- Reviewer requested changes ---\n${input.summary}`,
+            brief: `${parent.brief}\n\n--- Reviewer requested changes ---\n${resultText}`,
           })
           .eq("id", parent.id)
           .eq("workspace_id", workspaceId);
@@ -423,7 +463,7 @@ export async function completeTask(
 
   await db
     .from("tasks")
-    .update({ status: "done", completed_at: now, claimed_by: null, lease_expires_at: null, result_summary: input.summary })
+    .update({ status: "done", completed_at: now, claimed_by: null, lease_expires_at: null, result_summary: resultText })
     .eq("id", task.id)
     .eq("workspace_id", workspaceId);
   await recordAgentCompletion({ workspaceId, agentId: agent.id, taskId: task.id, detail: { outputs: task.output_artifact_ids.length } });
@@ -451,9 +491,23 @@ export async function createTask(
   const workspaceId = workspaceOf(agent);
   let assigneeAgentId: string | null = null;
   if (input.agent_slug) {
-    const a = (await db.from("agents").select("id").eq("workspace_id", workspaceId).eq("slug", input.agent_slug).maybeSingle()).data;
-    if (!a) throw new HubError(`No agent with slug ${input.agent_slug}`, 404);
-    assigneeAgentId = a.id;
+    const found = await db.from("agents").select("id, created_by, is_active").eq("workspace_id", workspaceId).eq("slug", input.agent_slug).maybeSingle();
+    if (found.error) throw new HubError(found.error.message, 500);
+    const target = found.data as { id: string; created_by: string | null; is_active: boolean } | null;
+    if (!target) throw new HubError(`No agent with slug ${input.agent_slug}`, 404);
+    if (target.created_by && agent.created_by && target.created_by !== agent.created_by) {
+      return requestAssistantWork({
+        workspaceId,
+        requesterUserId: agent.created_by,
+        requesterAgentId: agent.id,
+        targetAgentId: target.id,
+        title: input.title,
+        brief: input.brief,
+        acceptanceCriteria: input.acceptance_criteria,
+        dueAt: input.due_at,
+      });
+    }
+    assigneeAgentId = target.id;
   }
   if (input.parent_task_id) await taskInWorkspace(input.parent_task_id, workspaceId);
   const inputIds: string[] = [];
@@ -467,8 +521,9 @@ export async function createTask(
     brief: input.brief,
     acceptance_criteria: input.acceptance_criteria ?? null,
     priority: input.priority ?? 3,
-    assignee_capability: input.capability ?? null,
+    assignee_capability: assigneeAgentId ? null : input.capability ?? null,
     assignee_agent_id: assigneeAgentId,
+    owner_scope_user_id: assigneeAgentId || input.for_human ? null : agent.created_by,
     is_human: input.for_human ?? false,
     status: input.for_human ? "awaiting_human" : "queued",
     due_at: input.due_at ?? null,

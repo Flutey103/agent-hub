@@ -12,8 +12,7 @@ import { AgentAvatar, AgentIdentity, approvalAgent } from "@/components/agent-av
 import { lineDiff } from "../../../shared/knowledge"
 import { useAgents, useOpenApprovals, usePendingKnowledge, useServiceNotices, useTasks } from "@/lib/queries"
 import { serverPost, serverSend } from "@/lib/api"
-import { demoConversations } from "@/lib/demo-conversations"
-import { demoRunAttachments, demoRuns } from "@/lib/demo-data"
+import { demoRunAttachments, demoRuns, demoTaskRequests } from "@/lib/demo-data"
 import { supabase } from "@/lib/supabase"
 import { approveTask, refreshWork, requestTaskChanges, usePreviewLock } from "@/lib/task-actions"
 import { PRIORITY_LABEL, timeAgo, type Task } from "@/lib/types"
@@ -129,7 +128,7 @@ export default function InboxPage() {
   return (
     <div>
       <PageHeader title="Inbox" description="Approvals and questions. On a keyboard, J and K move, A approves, R requests changes." />
-      <AgentEscalations />
+      <TaskRequests />
       {deliveries.length > 0 ? (
         <section className="mb-6 space-y-3">
           <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Finished loops</h2>
@@ -242,30 +241,127 @@ export default function InboxPage() {
   )
 }
 
-function AgentEscalations() {
-  const paths = usePaths()
+function TaskRequests() {
   const { workspaceId, demo } = useWorkspace()
+  const qc = useQueryClient()
+  const locked = usePreviewLock()
+  const [noteFor, setNoteFor] = useState<string | null>(null)
+  const [note, setNote] = useState("")
+  const [busy, setBusy] = useState(false)
   const listed = useQuery({
-    queryKey: ["conversations", workspaceId, demo],
+    queryKey: ["task-requests", workspaceId, demo],
     queryFn: async () => {
-      if (demo) return { needs_person: demoConversations.filter((row) => row.needs_person) }
-      return serverSend<{ needs_person: { id: string; subject: string; type: string; escalation_reason: string | null; initiator_name: string; recipient_name: string }[] }>("GET", `/workspaces/${workspaceId}/conversations`)
+      if (demo) return demoTaskRequests
+      const data = await serverSend<{
+        incoming: { id: string; title: string; brief: string; target_name: string; requester_agent_name: string | null }[]
+        waiting: { id: string; title: string; brief: string; target_name: string }[]
+        results: { id: string; title: string; target_name: string; result_summary: string | null }[]
+        notices: { id: string; title: string; target_name: string; status: string; note: string | null }[]
+      }>("GET", `/workspaces/${workspaceId}/task-requests`)
+      return {
+        incoming: data.incoming.map((row) => ({ id: row.id, title: row.title, brief: row.brief, requester_name: row.requester_agent_name ?? "A member", target_name: row.target_name })),
+        waiting: data.waiting.map((row) => ({ id: row.id, title: row.title, brief: row.brief, owner_name: "their owner", target_name: row.target_name })),
+        results: data.results.map((row) => ({ id: row.id, title: row.title, target_name: row.target_name, result: row.result_summary })),
+        notices: data.notices.map((row) => ({
+          id: row.id,
+          title: row.title,
+          target_name: row.target_name,
+          detail: row.status === "declined" ? row.note || "The owner declined this request." : row.status === "expired" ? "The request expired after 7 days." : "This request was withdrawn.",
+        })),
+      }
     },
   })
-  const rows = listed.data?.needs_person ?? []
-  if (!rows.length) return null
+  const data = listed.data
+  if (!data) return null
+  const empty = !data.incoming.length && !data.waiting.length && !data.results.length && !data.notices.length
+  if (empty) return null
+
+  async function decide(id: string, action: "approve" | "decline") {
+    if (locked(action === "approve" ? "Approving" : "Declining")) return
+    setBusy(true)
+    try {
+      await serverSend("POST", `/workspaces/${workspaceId}/task-requests/${id}/${action}`, { note })
+      await qc.invalidateQueries({ queryKey: ["task-requests"] })
+      await qc.invalidateQueries({ queryKey: ["tasks"] })
+      setNoteFor(null)
+      setNote("")
+      toast(action === "approve" ? "Approved. It is on the shared queue." : "Declined")
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function seen(id: string, part: "result" | "notice") {
+    if (locked("Marking that seen")) return
+    await serverSend("POST", `/workspaces/${workspaceId}/task-requests/${id}/seen`, { part })
+    await qc.invalidateQueries({ queryKey: ["task-requests"] })
+  }
+
   return (
-    <section className="mb-6 space-y-3">
-      <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Agent escalations</h2>
-      {rows.map((row) => (
-        <article key={row.id} className="rounded-lg border p-3">
-          <h3 className="text-sm font-medium">{row.subject}</h3>
-          <p className="mt-1 text-sm text-muted-foreground">{row.initiator_name} to {row.recipient_name} · {row.type}</p>
-          {row.escalation_reason ? <p className="mt-2 text-sm">{row.escalation_reason}</p> : <p className="mt-2 text-sm">A person needs to decide.</p>}
-          <Link className="mt-2 inline-flex min-h-11 items-center text-sm underline" to={paths.conversation(row.id)}>Open the conversation</Link>
-        </article>
-      ))}
-    </section>
+    <div className="mb-6 space-y-6">
+      {data.incoming.length ? (
+        <section className="space-y-3">
+          <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Requests for your assistants</h2>
+          {data.incoming.map((row) => (
+            <article key={row.id} className="space-y-3 rounded-lg border p-3">
+              <div>
+                <h3 className="text-sm font-medium">{row.title}</h3>
+                <p className="mt-1 text-sm text-muted-foreground">{row.requester_name} asked {row.target_name}</p>
+                <p className="mt-2 text-sm whitespace-pre-wrap">{row.brief}</p>
+              </div>
+              {noteFor === row.id ? (
+                <Textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="Optional note" />
+              ) : null}
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Button className="w-full sm:w-auto" disabled={busy} onClick={() => void decide(row.id, "approve")}>Approve</Button>
+                <Button className="w-full sm:w-auto" variant="outline" disabled={busy} onClick={() => noteFor === row.id ? void decide(row.id, "decline") : setNoteFor(row.id)}>
+                  {noteFor === row.id ? "Decline with note" : "Decline"}
+                </Button>
+              </div>
+            </article>
+          ))}
+        </section>
+      ) : null}
+      {data.waiting.length ? (
+        <section className="space-y-3">
+          <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Waiting on an owner</h2>
+          {data.waiting.map((row) => (
+            <article key={row.id} className="rounded-lg border p-3">
+              <h3 className="text-sm font-medium">{row.title}</h3>
+              <p className="mt-1 text-sm text-muted-foreground">Waiting on {row.owner_name}. {row.target_name} has not been asked yet.</p>
+              <p className="mt-2 text-sm whitespace-pre-wrap">{row.brief}</p>
+            </article>
+          ))}
+        </section>
+      ) : null}
+      {data.results.length ? (
+        <section className="space-y-3">
+          <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Result ready</h2>
+          {data.results.map((row) => (
+            <article key={row.id} className="space-y-2 rounded-lg border p-3">
+              <h3 className="text-sm font-medium">{row.title}</h3>
+              <p className="text-sm text-muted-foreground">{row.target_name} finished this.</p>
+              {row.result ? <p className="text-sm whitespace-pre-wrap">{row.result}</p> : null}
+              <Button className="w-full sm:w-auto" variant="outline" onClick={() => void seen(row.id, "result")}>Mark seen</Button>
+            </article>
+          ))}
+        </section>
+      ) : null}
+      {data.notices.length ? (
+        <section className="space-y-3">
+          <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Request updates</h2>
+          {data.notices.map((row) => (
+            <article key={row.id} className="space-y-2 rounded-lg border p-3">
+              <h3 className="text-sm font-medium">{row.title}</h3>
+              <p className="text-sm text-muted-foreground">{row.detail}</p>
+              <Button className="w-full sm:w-auto" variant="outline" onClick={() => void seen(row.id, "notice")}>Mark seen</Button>
+            </article>
+          ))}
+        </section>
+      ) : null}
+    </div>
   )
 }
 

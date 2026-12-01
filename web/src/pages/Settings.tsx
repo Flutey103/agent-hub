@@ -1,7 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
-import { AgentGrants } from "@/components/agent-grants"
 import { pricingEyebrow } from "@/config/pricing"
 import { Button } from "@/components/ui/button"
 import { Field, Input } from "@/components/ui/input"
@@ -78,7 +77,6 @@ export default function SettingsPage() {
           </Button>
         </form>
       </section>
-      <AgentGrants />
       <section className="space-y-3 rounded-lg border p-4">
         <h2 className="font-medium">Members</h2>
         <p className="text-sm text-muted-foreground">Inviting people by email is not available yet. This is who already belongs to the workspace.</p>

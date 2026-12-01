@@ -7,7 +7,7 @@ import { Field, Input, Textarea } from "@/components/ui/input"
 import { Select } from "@/components/ui/menu"
 import { PageHeader } from "@/components/ui-bits"
 import { useAgents, useArtifacts } from "@/lib/queries"
-import { supabase } from "@/lib/supabase"
+import { serverSend } from "@/lib/api"
 import { usePreviewLock } from "@/lib/task-actions"
 import { usePageTitle } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
@@ -17,7 +17,7 @@ export default function NewTaskPage() {
   const navigate = useNavigate()
   const paths = usePaths()
   const qc = useQueryClient()
-  const { workspaceId, userId } = useWorkspace()
+  const { workspaceId } = useWorkspace()
   const locked = usePreviewLock()
   const { data: agents = [] } = useAgents()
   const { data: artifacts = [] } = useArtifacts()
@@ -48,29 +48,29 @@ export default function NewTaskPage() {
     const inputIds = inputs
       .map((key) => artifacts.filter((artifact) => artifact.key === key).sort((a, b) => b.version - a.version)[0]?.id)
       .filter((id): id is string => Boolean(id))
-    const row = {
-      workspace_id: workspaceId,
-      title,
-      brief,
-      acceptance_criteria: acceptance || null,
-      priority: Number(priority),
-      assignee_capability: route.startsWith("cap:") ? route.slice(4) : null,
-      assignee_agent_id: route.startsWith("agent:") ? route.slice(6) : null,
-      is_human: route === "human",
-      status: route === "human" ? "awaiting_human" : "queued",
-      created_by: userId,
-      review_by_capability: reviewBy === "none" ? null : reviewBy,
-      input_artifact_ids: inputIds,
-    }
-    const { data, error: insertError } = await supabase.from("tasks").insert(row).select("id").single()
-    if (insertError || !data) {
-      setError(insertError?.message ?? "Could not create the task")
+    try {
+      const created = await serverSend<{ id?: string; pending_approval?: boolean }>("POST", `/workspaces/${workspaceId}/tasks`, {
+        title,
+        brief,
+        acceptance_criteria: acceptance || null,
+        priority: Number(priority),
+        capability: route.startsWith("cap:") ? route.slice(4) : null,
+        agent_id: route.startsWith("agent:") ? route.slice(6) : null,
+        for_human: route === "human",
+        review_by: reviewBy === "none" ? null : reviewBy,
+        input_artifact_ids: inputIds,
+      })
+      await qc.invalidateQueries({ queryKey: ["tasks"] })
+      await qc.invalidateQueries({ queryKey: ["task-requests"] })
+      if (created.pending_approval) {
+        navigate(paths.inbox)
+        return
+      }
+      navigate(paths.task(created.id ?? ""))
+    } catch (createError) {
+      setError((createError as Error).message)
       setBusy(false)
-      return
     }
-    await supabase.from("activity").insert({ workspace_id: workspaceId, task_id: data.id, event: "created", detail: { by: "human" } })
-    await qc.invalidateQueries({ queryKey: ["tasks"] })
-    navigate(paths.task(data.id as string))
   }
 
   function toggleKey(key: string) {

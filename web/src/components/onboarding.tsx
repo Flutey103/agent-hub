@@ -5,8 +5,8 @@ import { toast } from "sonner"
 import { WORKFLOW_TEMPLATES } from "@/config/workflows"
 import { Button } from "@/components/ui/button"
 import { useAgents, useCapabilitySnapshots, useTasks } from "@/lib/queries"
+import { serverPost } from "@/lib/api"
 import { usePreviewLock } from "@/lib/task-actions"
-import { supabase } from "@/lib/supabase"
 import { cn } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
 
@@ -56,20 +56,14 @@ export function Onboarding() {
     if (locked("Loading a loop")) return
     const template = WORKFLOW_TEMPLATES[0]
     setBusy(true)
-    const { error } = await supabase.from("loops").insert({
-      workspace_id: workspaceId,
-      slug: "draft-and-review",
-      name: template.name,
-      description: template.description,
-      cron: template.cron,
-      is_active: false,
-      stages: template.stages,
-    })
-    setBusy(false)
-    if (error) {
-      toast.error(error.message)
+    try {
+      await serverPost(`/workspaces/${workspaceId}/loops`, { name: template.name })
+    } catch (error) {
+      setBusy(false)
+      toast.error((error as Error).message)
       return
     }
+    setBusy(false)
     await qc.invalidateQueries({ queryKey: ["loops"] })
     toast("Starter loop added")
   }

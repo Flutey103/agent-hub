@@ -1,0 +1,404 @@
+import { db, HubError } from "./db.js";
+import { requireMembership, requireWorkspaceAdmin } from "./tenant.js";
+import type { Agent } from "./types.js";
+
+const PENDING_CAP = 5;
+const REQUEST_DAYS = 7;
+
+export interface TaskRequestRow {
+  id: string;
+  workspace_id: string;
+  requester_user_id: string;
+  requester_agent_id: string | null;
+  target_agent_id: string;
+  target_owner_id: string;
+  title: string;
+  brief: string;
+  acceptance_criteria: string | null;
+  due_at: string | null;
+  status: "pending" | "approved" | "declined" | "expired" | "withdrawn";
+  note: string | null;
+  task_id: string | null;
+  review_round: number;
+  expires_at: string;
+  requester_seen_at: string | null;
+  owner_seen_at: string | null;
+  result_seen_at: string | null;
+  created_at: string;
+}
+
+interface TargetAgent {
+  id: string;
+  name: string;
+  slug: string;
+  created_by: string | null;
+  is_active: boolean;
+  identity_id?: string | null;
+  capabilities?: string[];
+}
+
+function clean(value: string, label: string, max: number): string {
+  const trimmed = value.trim();
+  if (trimmed.length < 1 || trimmed.length > max) throw new HubError(`${label} must be 1-${max} characters`);
+  return trimmed;
+}
+
+async function loadTarget(workspaceId: string, agentId: string): Promise<TargetAgent> {
+  const found = await db
+    .from("agents")
+    .select("id, name, slug, created_by, is_active, identity_id, capabilities")
+    .eq("id", agentId)
+    .eq("workspace_id", workspaceId)
+    .maybeSingle();
+  if (found.error) throw new HubError(found.error.message, 500);
+  const agent = found.data as TargetAgent | null;
+  if (!agent || !agent.is_active) throw new HubError("That assistant is not available", 404);
+  if (agent.identity_id) {
+    const access = await db
+      .from("agent_workspace_access")
+      .select("status")
+      .eq("identity_id", agent.identity_id)
+      .eq("workspace_id", workspaceId)
+      .eq("status", "approved")
+      .maybeSingle();
+    if (access.error) throw new HubError(access.error.message, 500);
+    if (!access.data) throw new HubError("That assistant is not approved in this workspace", 403);
+  }
+  return agent;
+}
+
+async function assertUnderCap(workspaceId: string, requesterUserId: string, requesterAgentId: string | null): Promise<void> {
+  let query = db.from("agent_task_requests").select("id").eq("workspace_id", workspaceId).eq("status", "pending");
+  query = requesterAgentId
+    ? query.eq("requester_agent_id", requesterAgentId)
+    : query.eq("requester_user_id", requesterUserId).eq("requester_agent_id", null);
+  const pending = await query;
+  if (pending.error) throw new HubError(pending.error.message, 500);
+  if (((pending.data ?? []) as unknown[]).length >= PENDING_CAP) {
+    throw new HubError("There are already 5 requests waiting. Withdraw one before sending another.", 429);
+  }
+}
+
+/** Ask another member's assistant to do the work. No task row exists until they approve. */
+export async function requestAssistantWork(input: {
+  workspaceId: string;
+  requesterUserId: string;
+  requesterAgentId: string | null;
+  targetAgentId: string;
+  title: string;
+  brief: string;
+  acceptanceCriteria?: string | null;
+  dueAt?: string | null;
+}): Promise<{ id: string; status: "pending"; pending_approval: true }> {
+  const target = await loadTarget(input.workspaceId, input.targetAgentId);
+  if (!target.created_by) throw new HubError("That assistant has no owner to approve the request", 409);
+  if (target.created_by === input.requesterUserId) throw new HubError("Assign your own assistant directly", 409);
+  await assertUnderCap(input.workspaceId, input.requesterUserId, input.requesterAgentId);
+  const expires = new Date(Date.now() + REQUEST_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  const inserted = await db
+    .from("agent_task_requests")
+    .insert({
+      workspace_id: input.workspaceId,
+      requester_user_id: input.requesterUserId,
+      requester_agent_id: input.requesterAgentId,
+      target_agent_id: target.id,
+      target_owner_id: target.created_by,
+      title: clean(input.title, "Title", 200),
+      brief: clean(input.brief, "Brief", 8000),
+      acceptance_criteria: input.acceptanceCriteria?.trim() || null,
+      due_at: input.dueAt ?? null,
+      status: "pending",
+      expires_at: expires,
+      review_round: 0,
+    })
+    .select("id")
+    .single();
+  if (inserted.error || !inserted.data) throw new HubError(inserted.error?.message ?? "Could not send the request", 500);
+  return { id: (inserted.data as { id: string }).id, status: "pending", pending_approval: true };
+}
+
+export async function approveTaskRequest(input: { userId: string; workspaceId: string; requestId: string; note?: string | null }): Promise<{ request_id: string; task_id: string }> {
+  await requireMembership(input.userId, input.workspaceId);
+  const request = await loadRequest(input.workspaceId, input.requestId);
+  if (request.target_owner_id !== input.userId) throw new HubError("Only the assistant's owner can approve this", 403);
+  if (request.status !== "pending") throw new HubError("This request is no longer waiting", 409);
+  if (new Date(request.expires_at).getTime() < Date.now()) {
+    await db.from("agent_task_requests").update({ status: "expired", updated_at: new Date().toISOString() }).eq("id", request.id);
+    throw new HubError("This request has expired", 409);
+  }
+  const now = new Date().toISOString();
+  const task = await db
+    .from("tasks")
+    .insert({
+      workspace_id: input.workspaceId,
+      title: request.title,
+      brief: request.brief,
+      acceptance_criteria: request.acceptance_criteria,
+      priority: 3,
+      assignee_agent_id: request.target_agent_id,
+      status: "queued",
+      due_at: request.due_at,
+      is_human: false,
+      request_id: request.id,
+      requested_by_user_id: request.requester_user_id,
+      requested_by_agent_id: request.requester_agent_id,
+      review_round: 0,
+      created_by: request.requester_user_id,
+      created_by_agent: request.requester_agent_id,
+    })
+    .select("id")
+    .single();
+  if (task.error || !task.data) throw new HubError(task.error?.message ?? "Could not create the task", 500);
+  const taskId = (task.data as { id: string }).id;
+  const saved = await db
+    .from("agent_task_requests")
+    .update({ status: "approved", task_id: taskId, note: input.note?.trim() || null, owner_seen_at: now, updated_at: now })
+    .eq("id", request.id)
+    .eq("workspace_id", input.workspaceId);
+  if (saved.error) throw new HubError(saved.error.message, 500);
+  await db.from("activity").insert({
+    workspace_id: input.workspaceId,
+    task_id: taskId,
+    event: "created",
+    detail: { by: "request", request_id: request.id },
+  });
+  return { request_id: request.id, task_id: taskId };
+}
+
+export async function declineTaskRequest(input: { userId: string; workspaceId: string; requestId: string; note?: string | null }): Promise<{ id: string; status: "declined" }> {
+  await requireMembership(input.userId, input.workspaceId);
+  const request = await loadRequest(input.workspaceId, input.requestId);
+  if (request.target_owner_id !== input.userId) throw new HubError("Only the assistant's owner can decline this", 403);
+  if (request.status !== "pending") throw new HubError("This request is no longer waiting", 409);
+  const now = new Date().toISOString();
+  const saved = await db
+    .from("agent_task_requests")
+    .update({ status: "declined", note: input.note?.trim() || null, requester_seen_at: null, owner_seen_at: now, updated_at: now })
+    .eq("id", request.id);
+  if (saved.error) throw new HubError(saved.error.message, 500);
+  return { id: request.id, status: "declined" };
+}
+
+export async function withdrawTaskRequest(input: {
+  userId: string;
+  workspaceId: string;
+  requestId: string;
+  agentId?: string | null;
+}): Promise<{ id: string; status: "withdrawn" }> {
+  const request = await loadRequest(input.workspaceId, input.requestId);
+  const byAgent = input.agentId && request.requester_agent_id === input.agentId;
+  const byUser = request.requester_user_id === input.userId;
+  if (!byAgent && !byUser) throw new HubError("Only the person who sent this request can withdraw it", 403);
+  if (request.status !== "pending") throw new HubError("This request is no longer waiting", 409);
+  const now = new Date().toISOString();
+  const saved = await db
+    .from("agent_task_requests")
+    .update({ status: "withdrawn", requester_seen_at: now, updated_at: now })
+    .eq("id", request.id);
+  if (saved.error) throw new HubError(saved.error.message, 500);
+  return { id: request.id, status: "withdrawn" };
+}
+
+export async function expireTaskRequests(): Promise<number> {
+  const now = new Date().toISOString();
+  const due = await db.from("agent_task_requests").select("id, expires_at").eq("status", "pending");
+  if (due.error) throw new HubError(due.error.message, 500);
+  const rows = (due.data ?? []) as { id: string; expires_at?: string }[];
+  const expired = rows.filter((row) => row.expires_at && row.expires_at < now);
+  for (const row of expired) {
+    await db.from("agent_task_requests").update({ status: "expired", requester_seen_at: null, updated_at: now }).eq("id", row.id).eq("status", "pending");
+  }
+  return expired.length;
+}
+
+async function loadRequest(workspaceId: string, requestId: string): Promise<TaskRequestRow> {
+  const found = await db.from("agent_task_requests").select("*").eq("id", requestId).eq("workspace_id", workspaceId).maybeSingle();
+  if (found.error) throw new HubError(found.error.message, 500);
+  if (!found.data) throw new HubError("Not found", 404);
+  return found.data as TaskRequestRow;
+}
+
+export async function listTaskRequestsForUser(userId: string, workspaceId: string) {
+  await requireMembership(userId, workspaceId);
+  await expireTaskRequests().catch(() => 0);
+  const listed = await db.from("agent_task_requests").select("*").eq("workspace_id", workspaceId);
+  if (listed.error) throw new HubError(listed.error.message, 500);
+  const rows = (listed.data ?? []) as TaskRequestRow[];
+  const agents = await db.from("agents").select("id, name").eq("workspace_id", workspaceId);
+  const names = new Map(((agents.data ?? []) as { id: string; name: string }[]).map((agent) => [agent.id, agent.name]));
+  const present = (row: TaskRequestRow) => ({
+    ...row,
+    target_name: names.get(row.target_agent_id) ?? "Assistant",
+    requester_agent_name: row.requester_agent_id ? names.get(row.requester_agent_id) ?? "Assistant" : null,
+  });
+  const taskIds = rows.map((row) => row.task_id).filter((id): id is string => Boolean(id));
+  const tasks = taskIds.length
+    ? await db.from("tasks").select("id, status, result_summary").in("id", taskIds)
+    : { data: [], error: null };
+  if (tasks.error) throw new HubError(tasks.error.message, 500);
+  const taskById = new Map(((tasks.data ?? []) as { id: string; status: string; result_summary: string | null }[]).map((task) => [task.id, task]));
+  const incoming = rows.filter((row) => row.target_owner_id === userId && row.status === "pending").map(present);
+  const waiting = rows.filter((row) => row.requester_user_id === userId && row.status === "pending").map(present);
+  const notices = rows
+    .filter((row) => row.requester_user_id === userId && (row.status === "declined" || row.status === "expired" || row.status === "withdrawn") && !row.requester_seen_at)
+    .map(present);
+  const results = rows
+    .filter((row) => {
+      if (row.requester_user_id !== userId || row.status !== "approved" || !row.task_id || row.result_seen_at) return false;
+      const task = taskById.get(row.task_id);
+      return task?.status === "done" || task?.status === "awaiting_human";
+    })
+    .map((row) => ({ ...present(row), result_summary: taskById.get(row.task_id ?? "")?.result_summary ?? null, task_status: taskById.get(row.task_id ?? "")?.status ?? null }));
+  return { incoming, waiting, notices, results };
+}
+
+export async function markTaskRequestSeen(input: { userId: string; workspaceId: string; requestId: string; part: "result" | "notice" }): Promise<void> {
+  await requireMembership(input.userId, input.workspaceId);
+  const request = await loadRequest(input.workspaceId, input.requestId);
+  if (request.requester_user_id !== input.userId && request.target_owner_id !== input.userId) throw new HubError("Not found", 404);
+  const now = new Date().toISOString();
+  const patch = input.part === "result" ? { result_seen_at: now } : { requester_seen_at: now };
+  const saved = await db.from("agent_task_requests").update({ ...patch, updated_at: now }).eq("id", request.id);
+  if (saved.error) throw new HubError(saved.error.message, 500);
+}
+
+export async function listWorkspaceAgents(agent: Agent) {
+  if (!agent.workspace_id) throw new HubError("Agent is not bound to a workspace");
+  const listed = await db.from("agents").select("id, name, slug, created_by, is_active, identity_id").eq("workspace_id", agent.workspace_id).eq("is_active", true);
+  if (listed.error) throw new HubError(listed.error.message, 500);
+  const rows = (listed.data ?? []) as TargetAgent[];
+  const visible = [];
+  for (const row of rows) {
+    if (row.id === agent.id) continue;
+    if (row.identity_id) {
+      const access = await db
+        .from("agent_workspace_access")
+        .select("status")
+        .eq("identity_id", row.identity_id)
+        .eq("workspace_id", agent.workspace_id)
+        .maybeSingle();
+      if (access.error) throw new HubError(access.error.message, 500);
+      if ((access.data as { status?: string } | null)?.status !== "approved") continue;
+    }
+    visible.push({
+      id: row.id,
+      name: row.name,
+      slug: row.slug,
+      owner_user_id: row.created_by,
+      same_owner: Boolean(row.created_by) && row.created_by === agent.created_by,
+    });
+  }
+  return { agents: visible };
+}
+
+export async function listMyRequests(agent: Agent) {
+  if (!agent.workspace_id) throw new HubError("Agent is not bound to a workspace");
+  const listed = await db.from("agent_task_requests").select("id, title, status, target_agent_id, task_id, expires_at, note").eq("workspace_id", agent.workspace_id).eq("requester_agent_id", agent.id);
+  if (listed.error) throw new HubError(listed.error.message, 500);
+  return { requests: listed.data ?? [] };
+}
+
+export async function createHumanTask(input: {
+  userId: string;
+  workspaceId: string;
+  title: string;
+  brief: string;
+  acceptanceCriteria?: string | null;
+  priority?: number;
+  capability?: string | null;
+  agentId?: string | null;
+  forHuman?: boolean;
+  reviewBy?: string | null;
+  inputArtifactIds?: string[];
+}) {
+  await requireMembership(input.userId, input.workspaceId);
+  const title = clean(input.title, "Title", 200);
+  const brief = clean(input.brief, "Brief", 8000);
+  if (input.agentId) {
+    const target = await loadTarget(input.workspaceId, input.agentId);
+    if (target.created_by && target.created_by !== input.userId) {
+      return requestAssistantWork({
+        workspaceId: input.workspaceId,
+        requesterUserId: input.userId,
+        requesterAgentId: null,
+        targetAgentId: target.id,
+        title,
+        brief,
+        acceptanceCriteria: input.acceptanceCriteria,
+      });
+    }
+  }
+  const row = {
+    workspace_id: input.workspaceId,
+    title,
+    brief,
+    acceptance_criteria: input.acceptanceCriteria?.trim() || null,
+    priority: input.priority ?? 3,
+    assignee_capability: input.agentId ? null : input.capability ?? null,
+    assignee_agent_id: input.agentId ?? null,
+    owner_scope_user_id: input.agentId || input.forHuman ? null : input.userId,
+    is_human: input.forHuman ?? false,
+    status: input.forHuman ? "awaiting_human" : "queued",
+    created_by: input.userId,
+    review_by_capability: input.reviewBy ?? null,
+    input_artifact_ids: input.inputArtifactIds ?? [],
+  };
+  const inserted = await db.from("tasks").insert(row).select("id").single();
+  if (inserted.error || !inserted.data) throw new HubError(inserted.error?.message ?? "Could not create the task", 500);
+  const id = (inserted.data as { id: string }).id;
+  await db.from("activity").insert({ workspace_id: input.workspaceId, task_id: id, event: "created", detail: { by: "human" } });
+  return { id, pending_approval: false as const };
+}
+
+export async function cancelHumanTask(userId: string, workspaceId: string, taskId: string): Promise<void> {
+  await requireMembership(userId, workspaceId);
+  const saved = await db.from("tasks").update({ status: "cancelled" }).eq("id", taskId).eq("workspace_id", workspaceId);
+  if (saved.error) throw new HubError(saved.error.message, 500);
+}
+
+export async function requestHumanChanges(userId: string, workspaceId: string, taskId: string, note: string): Promise<void> {
+  await requireMembership(userId, workspaceId);
+  const summary = note.trim();
+  if (!summary) throw new HubError("Add a note so the assistant knows what to change");
+  const saved = await db
+    .from("tasks")
+    .update({ status: "queued", is_human: false, claimed_by: null, lease_expires_at: null, result_summary: summary })
+    .eq("id", taskId)
+    .eq("workspace_id", workspaceId);
+  if (saved.error) throw new HubError(saved.error.message, 500);
+  await db.from("activity").insert({ workspace_id: workspaceId, task_id: taskId, event: "changes_requested", detail: { note: summary } });
+}
+
+export async function updateAgentFields(input: {
+  userId: string;
+  workspaceId: string;
+  agentId: string;
+  isActive?: boolean;
+  name?: string;
+  checkIn?: { kind: string | null; time: string | null; timezone: string; cron: string; setAt: string };
+}): Promise<void> {
+  await requireMembership(input.userId, input.workspaceId);
+  const found = await db.from("agents").select("id, created_by, identity_id").eq("id", input.agentId).eq("workspace_id", input.workspaceId).maybeSingle();
+  if (found.error) throw new HubError(found.error.message, 500);
+  const agent = found.data as { id: string; created_by: string | null; identity_id?: string | null } | null;
+  if (!agent) throw new HubError("Not found", 404);
+  if (agent.created_by !== input.userId) {
+    await requireWorkspaceAdmin(input.userId, input.workspaceId);
+  }
+  const patch: Record<string, unknown> = {};
+  if (typeof input.isActive === "boolean") patch.is_active = input.isActive;
+  if (typeof input.name === "string") patch.name = clean(input.name, "Name", 80);
+  if (input.checkIn) {
+    patch.check_in_kind = input.checkIn.kind;
+    patch.check_in_time = input.checkIn.time;
+    patch.check_in_timezone = input.checkIn.timezone;
+    patch.check_in_cron = input.checkIn.cron;
+    patch.check_in_set_at = input.checkIn.setAt;
+  }
+  if (!Object.keys(patch).length) return;
+  const saved = await db.from("agents").update(patch).eq("id", agent.id).eq("workspace_id", input.workspaceId);
+  if (saved.error) throw new HubError(saved.error.message, 500);
+  if (agent.identity_id && typeof patch.name === "string") {
+    await db.from("agent_identities").update({ name: patch.name }).eq("id", agent.identity_id);
+  }
+}
