@@ -4,11 +4,14 @@ import { waitUntil } from "./context.js";
 import { db } from "./db.js";
 import { readCookie, SESSION_COOKIE } from "./session-cookie.js";
 import { AGENT_COLUMNS, type Agent } from "./types.js";
+import { touchIdentitySeen } from "./workspace-access.js";
 
 export interface GrantProps {
   agentId: string;
   workspaceId: string;
   userId: string;
+  /** Product connection. Absent on grants issued before identities existed. */
+  identityId?: string;
 }
 
 export function hashKey(key: string): string {
@@ -63,11 +66,33 @@ export async function authenticateAgent(request: Request): Promise<Agent | Respo
   const key = bearerFrom(request);
   if (!key) return Response.json({ error: "Missing API key" }, { status: 401 });
   try {
-    const { data, error } = await db.from("agents").select(AGENT_COLUMNS).eq("api_key_hash", hashKey(key)).eq("is_active", true).maybeSingle();
+    const hash = hashKey(key);
+    const identity = await db.from("agent_identities").select("id, is_active, home_workspace_id").eq("api_key_hash", hash).maybeSingle();
+    if (identity.error) return Response.json({ error: identity.error.message }, { status: 500 });
+    const product = identity.data as { id: string; is_active: boolean; home_workspace_id: string | null } | null;
+    if (product) {
+      if (!product.is_active) return Response.json({ error: "Invalid API key" }, { status: 401 });
+      const home = product.home_workspace_id
+        ? await db.from("agents").select(AGENT_COLUMNS).eq("identity_id", product.id).eq("workspace_id", product.home_workspace_id).maybeSingle()
+        : { data: null, error: null };
+      if (home.error) return Response.json({ error: home.error.message }, { status: 500 });
+      let agent = home.data as Agent | null;
+      if (!agent) {
+        const any = await db.from("agents").select(AGENT_COLUMNS).eq("identity_id", product.id).limit(1);
+        if (any.error) return Response.json({ error: any.error.message }, { status: 500 });
+        agent = ((any.data ?? []) as Agent[])[0] ?? null;
+      }
+      if (!agent?.workspace_id) return Response.json({ error: "Invalid API key" }, { status: 401 });
+      touchIdentitySeen(product.id);
+      if (agent.is_active) touchLastSeen(agent);
+      return agent;
+    }
+    const { data, error } = await db.from("agents").select(AGENT_COLUMNS).eq("api_key_hash", hash).eq("is_active", true).maybeSingle();
     if (error) return Response.json({ error: error.message }, { status: 500 });
     if (!data) return Response.json({ error: "Invalid API key" }, { status: 401 });
     const agent = data as Agent;
     if (!agent.workspace_id) return Response.json({ error: "Invalid API key" }, { status: 401 });
+    if (agent.identity_id) touchIdentitySeen(agent.identity_id);
     touchLastSeen(agent);
     return agent;
   } catch (error) {
@@ -76,22 +101,28 @@ export async function authenticateAgent(request: Request): Promise<Agent | Respo
 }
 
 /**
- * Resolves the agent an OAuth grant was issued for. The workspace in the
- * token must match the agent row; a grant cannot be pointed at another tenant.
+ * Resolves the agent an OAuth grant was issued for. The workspace stored on
+ * the token is the home workspace from the first approval, not a pass to
+ * every workspace. Older grants omit identityId and still load by agent id
+ * plus that workspace. A disconnected identity rejects both.
  */
 export async function loadAgentForGrant(props: GrantProps): Promise<Agent | null> {
   if (!props.agentId || !props.workspaceId) return null;
-  const { data, error } = await db
-    .from("agents")
-    .select(AGENT_COLUMNS)
-    .eq("id", props.agentId)
-    .eq("workspace_id", props.workspaceId)
-    .eq("is_active", true)
-    .maybeSingle();
+  const query = db.from("agents").select(AGENT_COLUMNS).eq("id", props.agentId).eq("workspace_id", props.workspaceId);
+  const { data, error } = props.identityId ? await query.maybeSingle() : await query.eq("is_active", true).maybeSingle();
   if (error || !data) return null;
   const agent = data as Agent;
   if (agent.workspace_id !== props.workspaceId) return null;
-  touchLastSeen(agent);
+  const identityId = props.identityId ?? agent.identity_id ?? null;
+  if (props.identityId && agent.identity_id && agent.identity_id !== props.identityId) return null;
+  if (identityId) {
+    const ident = await db.from("agent_identities").select("is_active, created_by").eq("id", identityId).maybeSingle();
+    if (ident.error || !ident.data) return null;
+    const row = ident.data as { is_active: boolean; created_by: string | null };
+    if (!row.is_active || (row.created_by && row.created_by !== props.userId)) return null;
+    touchIdentitySeen(identityId);
+  }
+  if (agent.is_active) touchLastSeen(agent);
   return agent;
 }
 

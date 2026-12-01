@@ -34,11 +34,15 @@ export const demoMembers: Member[] = [
   { user_id: "user-sam", role: "member" },
 ]
 
+/** Shown on the sample Agents page: connected to the product, not approved in this workspace. */
+export const demoPendingAssistants = [{ id: "pending-atlas", name: "Atlas" }]
+
 export const demoAgents: Agent[] = [
   {
     id: "agent-claude",
     slug: "claude",
     name: "Claude",
+    identity_id: "identity-claude",
     provider: "anthropic",
     model: null,
     mode: "connected",

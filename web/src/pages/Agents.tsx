@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useMemo, useState, type FormEvent } from "react"
 import { Link } from "react-router-dom"
 import { AgentAvatar } from "@/components/agent-avatar"
@@ -24,6 +24,7 @@ import { loadMismatch } from "../../../shared/analytics"
 import { cadenceHours, serviceSuggestion, serviceWindow } from "../../../shared/service-flag"
 import { checkInLabel, checkInSummary, hasCheckInSchedule, lastSeenLabel } from "@/lib/check-in"
 import { usualCheckIn } from "../../../shared/usual-check-in"
+import { demoPendingAssistants } from "@/lib/demo-data"
 import { timeAgo, type Agent, type ToolCall } from "@/lib/types"
 import { usePageTitle } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
@@ -52,11 +53,27 @@ function spark(calls: ToolCall[], agentId: string) {
 
 export default function AgentsPage() {
   usePageTitle(`Agents — ${productName}`)
-  const { workspaceId, workspace, demo } = useWorkspace()
+  const { workspaceId, workspace, demo, userId } = useWorkspace()
   const paths = usePaths()
   const qc = useQueryClient()
   const locked = usePreviewLock()
   const agents = useAgents()
+  const pendingAccess = useQuery({
+    queryKey: ["agent-access", workspaceId, demo],
+    queryFn: async () => {
+      if (demo) return demoPendingAssistants
+      const { data, error: accessError } = await supabase
+        .from("agent_workspace_access")
+        .select("id, agent_identities(name)")
+        .eq("workspace_id", workspaceId)
+        .eq("status", "pending")
+      if (accessError) throw new Error(accessError.message)
+      return ((data ?? []) as { id: string; agent_identities: { name: string } | { name: string }[] | null }[]).map((row) => {
+        const identity = Array.isArray(row.agent_identities) ? row.agent_identities[0] : row.agent_identities
+        return { id: row.id, name: identity?.name ?? "Assistant" }
+      })
+    },
+  })
   const catalogues = useCapabilitySnapshots()
   const systemTasks = useSystemTasks()
   const calls = useToolCalls()
@@ -77,6 +94,33 @@ export default function AgentsPage() {
   const [removeAgent, setRemoveAgent] = useState<Agent | null>(null)
   const canAdmin = workspace.role === "owner" || workspace.role === "admin"
   const canBackfill = canAdmin
+
+  async function approveAccess(accessId: string) {
+    if (locked("Approving")) return
+    setError(null)
+    try {
+      await serverSend("POST", `/workspaces/${workspaceId}/agent-access/${accessId}/approve`)
+      await qc.invalidateQueries({ queryKey: ["agent-access"] })
+      await qc.invalidateQueries({ queryKey: ["agents"] })
+      toast("Approved. This assistant can use this workspace.")
+    } catch (approveError) {
+      setError((approveError as Error).message)
+    }
+  }
+
+  async function disconnect(agent: Agent) {
+    if (locked("Disconnecting from the product")) return
+    setError(null)
+    try {
+      await serverSend("POST", `/workspaces/${workspaceId}/agents/${agent.id}/disconnect`)
+      setProfile(null)
+      await qc.invalidateQueries({ queryKey: ["agents"] })
+      await qc.invalidateQueries({ queryKey: ["agent-access"] })
+      toast("Disconnected from the product")
+    } catch (disconnectError) {
+      setError((disconnectError as Error).message)
+    }
+  }
 
   async function copy(text: string) {
     await navigator.clipboard.writeText(text)
@@ -192,6 +236,31 @@ export default function AgentsPage() {
           ) : null
         }
       />
+      {(pendingAccess.data ?? []).length > 0 ? (
+        <section className="space-y-3 rounded-lg border p-4">
+          <h2 className="font-medium">Waiting for approval</h2>
+          <p className="text-sm text-muted-foreground">
+            Connected to the product, not approved in this workspace. Other members cannot see them until an owner or admin approves.
+          </p>
+          <ul className="space-y-2">
+            {(pendingAccess.data ?? []).map((item) => (
+              <li key={item.id} className="flex flex-col gap-3 rounded-md border p-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <p className="font-medium">{item.name}</p>
+                  <p className="text-sm text-muted-foreground">Connected to the product · Not approved in this workspace</p>
+                </div>
+                {canAdmin ? (
+                  <Button className="w-full sm:w-auto" onClick={() => void approveAccess(item.id)}>
+                    Approve
+                  </Button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {pendingAccess.error ? <ErrorText message={pendingAccess.error.message} /> : null}
+
       <section className="space-y-3 rounded-lg border p-4">
         <h2 className="font-medium">MCP URL</h2>
         <p className="text-sm text-muted-foreground">Paste this into the client. You'll approve the assistant and choose the workspace.</p>
@@ -206,7 +275,8 @@ export default function AgentsPage() {
 
       <section className="space-y-3 rounded-lg border p-4">
         <h2 className="font-medium">API keys</h2>
-        <p className="text-sm text-muted-foreground">A key is shown once and stored only as a hash. Revoking it stops that key immediately.</p>
+        <p className="text-sm text-muted-foreground">A key is shown once and stored only as a hash. Revoking it stops that key immediately. The key belongs to the product connection, not one workspace.</p>
+        {canAdmin ? (
         <form className="grid gap-2 sm:grid-cols-2" onSubmit={createKey}>
           <Field label="Name">
             <Input value={name} onChange={(event) => setName(event.target.value)} required maxLength={80} />
@@ -229,6 +299,9 @@ export default function AgentsPage() {
             {busy ? "Creating…" : "Create API key"}
           </Button>
         </form>
+        ) : (
+          <p className="text-sm text-muted-foreground">Only an owner or admin can add an assistant to this workspace.</p>
+        )}
         {error ? <p className="text-sm text-destructive">{error}</p> : null}
         {issued ? (
           <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-800 dark:bg-amber-950/40">
@@ -254,6 +327,7 @@ export default function AgentsPage() {
             checkIns={(checkIns.data ?? []).filter((row) => row.agent_id === liveProfile.id).map((row) => row.checked_in_at)}
             onRevoke={() => setRevoke(liveProfile)}
             onToggle={() => void setActive(liveProfile, !liveProfile.is_active)}
+            onDisconnect={liveProfile.identity_id && (canAdmin || liveProfile.created_by === userId) ? () => void disconnect(liveProfile) : undefined}
             onAsk={() => void askForAvatar(liveProfile)}
             canDelete={!liveProfile.is_active && canAdmin}
             onDelete={() => setRemoveAgent(liveProfile)}
@@ -291,6 +365,7 @@ function AgentProfile({
   onAsk,
   canDelete,
   onDelete,
+  onDisconnect,
 }: {
   agent: Agent
   snapshots: { id: string; agent_id: string; payload: import("../../../shared/capability-report").CapabilityReport; created_at: string }[]
@@ -303,6 +378,7 @@ function AgentProfile({
   onAsk: () => void
   canDelete: boolean
   onDelete: () => void
+  onDisconnect?: () => void
 }) {
   const { workspaceId } = useWorkspace()
   const paths = usePaths()
@@ -506,7 +582,7 @@ function AgentProfile({
       </Button>
       <div className="grid gap-2 sm:grid-cols-2">
         <Button variant="outline" onClick={onToggle}>
-          {agent.is_active ? "Deactivate" : "Reactivate"}
+          {agent.is_active ? "Deactivate in this workspace" : "Reactivate in this workspace"}
         </Button>
         {agent.has_api_key ? (
           <Button variant="destructive" onClick={onRevoke}>
@@ -514,6 +590,11 @@ function AgentProfile({
           </Button>
         ) : null}
       </div>
+      {onDisconnect ? (
+        <Button variant="destructive" className="w-full" onClick={onDisconnect}>
+          Disconnect from product
+        </Button>
+      ) : null}
     </div>
   )
 }

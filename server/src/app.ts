@@ -6,7 +6,7 @@
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import type { User } from "@supabase/supabase-js";
-import { createAgentWithKey, deleteDeactivatedAgent, mergeDuplicateAgents, publicAgent, revokeAgentKey } from "./agents-admin.js";
+import { approveProductAccess, createAgentWithKey, deleteDeactivatedAgent, disconnectProductAgent, mergeDuplicateAgents, publicAgent, revokeAgentKey } from "./agents-admin.js";
 import { avatarCacheKey } from "./avatar.js";
 import { UPLOAD_MAX_BYTES, backfillAgentAvatars, createAvatarTask, removeCustomAvatar, serveAgentAvatar, updateAgentAvatar, uploadAgentAvatar } from "./avatar.js";
 import { authenticateAgent, authenticateUser, bearerFrom } from "./auth.js";
@@ -1034,6 +1034,35 @@ api.post("/workspaces/:workspaceId/avatars/backfill", async (c) => {
       lookupClient: oauth ? (clientId) => oauth.lookupClient(clientId) : undefined,
     });
     return c.json(result);
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/agent-access/:accessId/approve", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await approveProductAccess({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      accessId: c.req.param("accessId"),
+    }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/agents/:agentId/disconnect", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await disconnectProductAgent({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      agentId: c.req.param("agentId"),
+      revoker: c.env.OAUTH_PROVIDER,
+    }));
   } catch (error) {
     return toolError(c, error);
   }

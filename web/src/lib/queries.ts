@@ -18,7 +18,7 @@ function inDemoWorkspace(workspaceId: string) {
   return workspaceId === "ws-north"
 }
 
-const AGENT_COLUMNS = "id,slug,name,provider,model,mode,capabilities,system_prompt,is_active,last_seen_at,last_check_in_at,check_in_kind,check_in_time,check_in_timezone,check_in_cron,check_in_set_at,workspace_id,has_api_key,oauth_client_id,created_by,avatar_url,avatar_source,client_uri,logo_uri,website_url,connection_key"
+const AGENT_COLUMNS = "id,slug,name,provider,model,mode,capabilities,system_prompt,is_active,last_seen_at,last_check_in_at,check_in_kind,check_in_time,check_in_timezone,check_in_cron,check_in_set_at,workspace_id,has_api_key,oauth_client_id,created_by,avatar_url,avatar_source,client_uri,logo_uri,website_url,connection_key,identity_id"
 
 export function useAgents() {
   const { workspaceId, demo } = useWorkspace()

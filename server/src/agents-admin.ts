@@ -6,6 +6,7 @@ import { connectionKey } from "./connection.js";
 import { db, HubError } from "./db.js";
 import { requireMembership, requireWorkspaceAdmin } from "./tenant.js";
 import { AGENT_COLUMNS, type Agent, type LoopStage } from "./types.js";
+import { ensureIdentity, grantWorkspaceAccess, homeAgent, memberRole, setHomeIfEmpty } from "./workspace-access.js";
 
 const PROVIDERS = new Set(["anthropic", "openai", "xai", "other"]);
 const MODES = new Set(["connected", "headless"]);
@@ -52,13 +53,27 @@ export async function createAgentWithKey(input: {
   model?: string | null;
   systemPrompt?: string | null;
 }): Promise<{ agent: Agent; apiKey: string }> {
-  await requireMembership(input.userId, input.workspaceId);
+  await requireWorkspaceAdmin(input.userId, input.workspaceId);
   const provider = input.provider ?? "other";
   const mode = input.mode ?? "connected";
   if (!PROVIDERS.has(provider)) throw new HubError("Unknown provider");
   if (!MODES.has(mode)) throw new HubError("Unknown mode");
   const name = cleanName(input.name);
+  const capabilities = resolveCapabilities(input.preset, input.capabilities ?? []);
   const apiKey = generateKey();
+  const apiKeyHash = hashKey(apiKey);
+  const identity = await ensureIdentity({
+    userId: input.userId,
+    name,
+    provider: provider as Agent["provider"],
+    connectionKey: null,
+    oauthClientId: null,
+    clientUri: null,
+    logoUri: null,
+    websiteUrl: null,
+    capabilities,
+    apiKeyHash,
+  });
   const agent = await insertAgent({
     workspace_id: input.workspaceId,
     slug: agentSlug(name),
@@ -66,9 +81,9 @@ export async function createAgentWithKey(input: {
     provider,
     model: input.model?.trim() || null,
     mode,
-    capabilities: resolveCapabilities(input.preset, input.capabilities ?? []),
+    capabilities,
     system_prompt: input.systemPrompt?.trim() || null,
-    api_key_hash: hashKey(apiKey),
+    api_key_hash: apiKeyHash,
     is_active: true,
     created_by: input.userId,
     avatar_url: null,
@@ -77,17 +92,32 @@ export async function createAgentWithKey(input: {
     logo_uri: null,
     website_url: null,
     connection_key: null,
+    identity_id: identity.id,
   });
+  await grantWorkspaceAccess({
+    identityId: identity.id,
+    workspaceId: input.workspaceId,
+    status: "approved",
+    userId: input.userId,
+    agentId: agent.id,
+  });
+  await setHomeIfEmpty(identity.id, input.workspaceId);
   return { agent, apiKey };
 }
 
 export async function revokeAgentKey(userId: string, workspaceId: string, agentId: string): Promise<void> {
   await requireMembership(userId, workspaceId);
-  const existing = await db.from("agents").select("id").eq("id", agentId).eq("workspace_id", workspaceId).maybeSingle();
+  const existing = await db.from("agents").select("id, identity_id").eq("id", agentId).eq("workspace_id", workspaceId).maybeSingle();
   if (existing.error) throw new HubError(existing.error.message, 500);
   if (!existing.data) throw new HubError("Not found", 404);
+  const identityId = (existing.data as { identity_id?: string | null }).identity_id ?? null;
   const { error } = await db.from("agents").update({ api_key_hash: null }).eq("id", agentId).eq("workspace_id", workspaceId);
   if (error) throw new HubError(error.message, 500);
+  if (!identityId) return;
+  const identity = await db.from("agent_identities").update({ api_key_hash: null }).eq("id", identityId);
+  if (identity.error) throw new HubError(identity.error.message, 500);
+  const others = await db.from("agents").update({ api_key_hash: null }).eq("identity_id", identityId);
+  if (others.error) throw new HubError(others.error.message, 500);
 }
 
 export interface ConnectedAgentInput {
@@ -104,7 +134,12 @@ export interface ConnectedAgentInput {
 }
 
 /** Registers the agent a connector approval is allowed to act as, or refreshes the existing one. */
-export async function registerConnectedAgent(input: ConnectedAgentInput): Promise<{ agent: Agent; reconnected: boolean }> {
+export async function registerConnectedAgent(input: ConnectedAgentInput): Promise<{
+  agent: Agent;
+  reconnected: boolean;
+  identityId: string;
+  homeWorkspaceId: string;
+}> {
   await requireMembership(input.userId, input.workspaceId);
   const name = cleanName(input.name);
   const hints: AvatarHints = {
@@ -122,16 +157,56 @@ export async function registerConnectedAgent(input: ConnectedAgentInput): Promis
     clientId: input.clientId,
     redirectUris: input.redirectUris,
   });
+  const provider = providerFromClientName(input.clientName);
+  const capabilities = resolveCapabilities(input.preset);
+  const identity = await ensureIdentity({
+    userId: input.userId,
+    name,
+    provider,
+    connectionKey: key,
+    oauthClientId: input.clientId,
+    clientUri: sources.client_uri,
+    logoUri: sources.logo_uri,
+    websiteUrl: sources.website_url,
+    capabilities,
+  });
+  const role = await memberRole(input.userId, input.workspaceId);
+  if (role === "member") {
+    await grantWorkspaceAccess({
+      identityId: identity.id,
+      workspaceId: input.workspaceId,
+      status: "pending",
+      userId: input.userId,
+      agentId: null,
+    });
+    const home = await homeAgent(identity.id);
+    if (!home) {
+      throw new HubError("An owner of this workspace has to approve the assistant before it can be used here.", 403);
+    }
+    return { agent: home, reconnected: true, identityId: identity.id, homeWorkspaceId: home.workspace_id };
+  }
   const existing = key ? await findConnection(input.workspaceId, input.userId, key) : null;
-  if (key && existing) return { agent: await refreshConnection(existing, input, sources, key, name), reconnected: true };
+  const linked = existing ?? (await findIdentityAgent(input.workspaceId, identity.id));
+  if (linked) {
+    const agent = await refreshConnection(linked, input, sources, key, name, identity.id);
+    await grantWorkspaceAccess({
+      identityId: identity.id,
+      workspaceId: input.workspaceId,
+      status: "approved",
+      userId: input.userId,
+      agentId: agent.id,
+    });
+    const homeWorkspaceId = await setHomeIfEmpty(identity.id, input.workspaceId);
+    return { agent, reconnected: true, identityId: identity.id, homeWorkspaceId };
+  }
   try {
     const agent = await insertAgent({
       workspace_id: input.workspaceId,
       slug: agentSlug(name),
       name,
-      provider: providerFromClientName(input.clientName),
+      provider,
       mode: "connected",
-      capabilities: resolveCapabilities(input.preset),
+      capabilities,
       is_active: true,
       created_by: input.userId,
       oauth_client_id: input.clientId,
@@ -141,12 +216,32 @@ export async function registerConnectedAgent(input: ConnectedAgentInput): Promis
       logo_uri: sources.logo_uri,
       website_url: sources.website_url,
       connection_key: key,
+      identity_id: identity.id,
     });
-    return { agent, reconnected: false };
+    await grantWorkspaceAccess({
+      identityId: identity.id,
+      workspaceId: input.workspaceId,
+      status: "approved",
+      userId: input.userId,
+      agentId: agent.id,
+    });
+    const homeWorkspaceId = await setHomeIfEmpty(identity.id, input.workspaceId);
+    return { agent, reconnected: false, identityId: identity.id, homeWorkspaceId };
   } catch (error) {
     if (key && error instanceof HubError && error.status === 409) {
       const raced = await findConnection(input.workspaceId, input.userId, key);
-      if (raced) return { agent: await refreshConnection(raced, input, sources, key, name), reconnected: true };
+      if (raced) {
+        const agent = await refreshConnection(raced, input, sources, key, name, identity.id);
+        await grantWorkspaceAccess({
+          identityId: identity.id,
+          workspaceId: input.workspaceId,
+          status: "approved",
+          userId: input.userId,
+          agentId: agent.id,
+        });
+        const homeWorkspaceId = await setHomeIfEmpty(identity.id, input.workspaceId);
+        return { agent, reconnected: true, identityId: identity.id, homeWorkspaceId };
+      }
     }
     throw error;
   }
@@ -156,6 +251,12 @@ export async function findReconnects(userId: string, key: string): Promise<{ wor
   const { data, error } = await db.from("agents").select("name, workspace_id").eq("created_by", userId).eq("connection_key", key);
   if (error) throw new HubError(error.message, 500);
   return ((data ?? []) as { name: string; workspace_id: string }[]).map((row) => ({ workspaceId: row.workspace_id, agentName: row.name }));
+}
+
+async function findIdentityAgent(workspaceId: string, identityId: string): Promise<Agent | null> {
+  const result = await db.from("agents").select(AGENT_COLUMNS).eq("workspace_id", workspaceId).eq("identity_id", identityId).maybeSingle();
+  if (result.error) throw new HubError(result.error.message, 500);
+  return (result.data as Agent | null) ?? null;
 }
 
 async function findConnection(workspaceId: string, userId: string, key: string): Promise<Agent | null> {
@@ -168,8 +269,9 @@ async function refreshConnection(
   existing: Agent,
   input: ConnectedAgentInput,
   sources: { client_uri: string | null; logo_uri: string | null; website_url: string | null },
-  key: string,
+  key: string | null,
   name: string,
+  identityId: string,
 ): Promise<Agent> {
   const patch: Record<string, unknown> = {
     name,
@@ -179,6 +281,7 @@ async function refreshConnection(
     client_uri: sources.client_uri,
     website_url: sources.website_url,
     connection_key: key,
+    identity_id: identityId,
     is_active: true,
     last_seen_at: new Date().toISOString(),
   };
@@ -323,25 +426,146 @@ function retargetStage(stage: LoopStage, fromSlug: string, toSlug: string | null
 }
 
 export interface GrantRevoker {
-  listUserGrants(userId: string, options?: { cursor?: string; limit?: number }): Promise<{ items: { id: string; metadata?: { agentId?: string } | null }[]; cursor?: string }>;
+  listUserGrants(userId: string, options?: { cursor?: string; limit?: number }): Promise<{ items: { id: string; metadata?: { agentId?: string; identityId?: string } | null }[]; cursor?: string }>;
   revokeGrant(grantId: string, userId: string): Promise<void>;
 }
 
 /** Revoke grants whose metadata names this agent. Shared CIMD clients are not deleted. */
 export async function revokeAgentGrants(revoker: GrantRevoker | undefined, userId: string | null, agentId: string): Promise<number> {
+  return revokeProductGrants(revoker, userId, null, [agentId]);
+}
+
+/** Revoke every grant for this product connection, including older tokens that only name a workspace agents row. */
+export async function revokeProductGrants(
+  revoker: GrantRevoker | undefined,
+  userId: string | null,
+  identityId: string | null,
+  agentIds: string[],
+): Promise<number> {
   if (!revoker || !userId) return 0;
+  const ids = new Set(agentIds);
   let cursor: string | undefined;
   let revoked = 0;
   do {
     const page = await revoker.listUserGrants(userId, { cursor, limit: 100 });
     for (const grant of page.items) {
-      if (grant.metadata?.agentId !== agentId) continue;
+      const meta = grant.metadata;
+      const namedAgent = meta?.agentId && ids.has(meta.agentId);
+      const namedIdentity = identityId && meta?.identityId === identityId;
+      if (!namedAgent && !namedIdentity) continue;
       await revoker.revokeGrant(grant.id, userId);
       revoked += 1;
     }
     cursor = page.cursor;
   } while (cursor);
   return revoked;
+}
+
+/**
+ * An owner or admin approves a product connection in this workspace and
+ * creates the workspace agents row the first time. The API key stays on the
+ * identity. Other members could not see the pending connection.
+ */
+export async function approveProductAccess(input: { userId: string; workspaceId: string; accessId: string }): Promise<{ agent_id: string }> {
+  await requireWorkspaceAdmin(input.userId, input.workspaceId);
+  const existing = await db
+    .from("agent_workspace_access")
+    .select("id, identity_id, status, agent_id")
+    .eq("id", input.accessId)
+    .eq("workspace_id", input.workspaceId)
+    .maybeSingle();
+  if (existing.error) throw new HubError(existing.error.message, 500);
+  const access = existing.data as { id: string; identity_id: string; status: string; agent_id: string | null } | null;
+  if (!access) throw new HubError("Not found", 404);
+  if (access.status === "revoked") throw new HubError("This assistant was disconnected from the product", 409);
+  const ident = await db
+    .from("agent_identities")
+    .select("id, is_active, name, provider, capabilities, connection_key, oauth_client_id, avatar_url, avatar_source, client_uri, logo_uri, website_url, created_by")
+    .eq("id", access.identity_id)
+    .maybeSingle();
+  if (ident.error) throw new HubError(ident.error.message, 500);
+  const identity = ident.data as {
+    id: string;
+    is_active: boolean;
+    name: string;
+    provider: Agent["provider"];
+    capabilities: string[] | null;
+    connection_key: string | null;
+    oauth_client_id: string | null;
+    avatar_url: string | null;
+    avatar_source: "fetch" | "upload" | null;
+    client_uri: string | null;
+    logo_uri: string | null;
+    website_url: string | null;
+    created_by: string | null;
+  } | null;
+  if (!identity?.is_active) throw new HubError("This assistant was disconnected from the product", 409);
+  let agentId = access.agent_id;
+  if (!agentId) {
+    const agent = await insertAgent({
+      workspace_id: input.workspaceId,
+      slug: agentSlug(identity.name),
+      name: identity.name,
+      provider: identity.provider,
+      mode: "connected",
+      capabilities: identity.capabilities ?? [],
+      is_active: true,
+      created_by: identity.created_by,
+      oauth_client_id: identity.oauth_client_id,
+      avatar_url: identity.avatar_url,
+      avatar_source: identity.avatar_source,
+      client_uri: identity.client_uri,
+      logo_uri: identity.logo_uri,
+      website_url: identity.website_url,
+      connection_key: identity.connection_key,
+      identity_id: identity.id,
+    });
+    agentId = agent.id;
+  }
+  await grantWorkspaceAccess({
+    identityId: identity.id,
+    workspaceId: input.workspaceId,
+    status: "approved",
+    userId: input.userId,
+    agentId,
+  });
+  await setHomeIfEmpty(identity.id, input.workspaceId);
+  return { agent_id: agentId };
+}
+
+/**
+ * Signs the product connection out everywhere. Workspace rows, tasks, and
+ * check-in history stay. Deactivating one workspace does not do this.
+ */
+export async function disconnectProductAgent(input: {
+  userId: string;
+  workspaceId: string;
+  agentId: string;
+  revoker?: GrantRevoker;
+}): Promise<{ identity_id: string; grants_revoked: number }> {
+  await requireMembership(input.userId, input.workspaceId);
+  const existing = await db.from("agents").select(AGENT_COLUMNS).eq("id", input.agentId).eq("workspace_id", input.workspaceId).maybeSingle();
+  if (existing.error) throw new HubError(existing.error.message, 500);
+  const agent = existing.data as Agent | null;
+  if (!agent?.identity_id) throw new HubError("This assistant is not a product connection", 404);
+  const ident = await db.from("agent_identities").select("created_by").eq("id", agent.identity_id).maybeSingle();
+  if (ident.error) throw new HubError(ident.error.message, 500);
+  const createdBy = (ident.data as { created_by: string | null } | null)?.created_by ?? agent.created_by;
+  const role = await memberRole(input.userId, input.workspaceId);
+  if (createdBy !== input.userId && role !== "owner" && role !== "admin") {
+    throw new HubError("Only the person who connected this assistant, or an owner or admin, can disconnect it", 403);
+  }
+  const cleared = await db.from("agent_identities").update({ is_active: false, api_key_hash: null }).eq("id", agent.identity_id);
+  if (cleared.error) throw new HubError(cleared.error.message, 500);
+  const keys = await db.from("agents").update({ api_key_hash: null }).eq("identity_id", agent.identity_id);
+  if (keys.error) throw new HubError(keys.error.message, 500);
+  const access = await db.from("agent_workspace_access").update({ status: "revoked" }).eq("identity_id", agent.identity_id);
+  if (access.error) throw new HubError(access.error.message, 500);
+  const linked = await db.from("agents").select("id").eq("identity_id", agent.identity_id);
+  if (linked.error) throw new HubError(linked.error.message, 500);
+  const agentIds = ((linked.data ?? []) as { id: string }[]).map((row) => row.id);
+  const grants = await revokeProductGrants(input.revoker, createdBy, agent.identity_id, agentIds);
+  return { identity_id: agent.identity_id, grants_revoked: grants };
 }
 
 /**
