@@ -191,6 +191,8 @@ export function usePaths() {
   return {
     home: `${basePath}/home`,
     inbox: `${basePath}/inbox`,
+    conversations: `${basePath}/conversations`,
+    conversation: (id: string) => `${basePath}/conversations/${id}`,
     tasks: `${basePath}/tasks`,
     board: `${basePath}/board`,
     newTask: `${basePath}/tasks/new`,

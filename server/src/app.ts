@@ -30,6 +30,7 @@ import {
 } from "./board.js";
 import { deleteWorkspaceTask } from "./tasks-admin.js";
 import { issueSelfTask, selfTaskTemplates } from "./capability-sync.js";
+import { approveCrossOwnerDelegate, closeConversation, conversationForUser, decideApproval, deleteGrant, listConversationsForUser, listGrants, replyAsUser, upsertGrant } from "./agent-messages.js";
 import { deleteDesignLogo, issueDesignShare, listDesignSystems, reorderDesignLogos, saveDesignLogo, saveDesignSystem, updateDesignLogo } from "./design-systems.js";
 import {
   addKnowledgeVersion,
@@ -700,6 +701,109 @@ api.delete("/workspaces/:workspaceId/design-systems/:systemId/logos/:logoId", as
   if (user instanceof Response) return user;
   try {
     return c.json(await deleteDesignLogo({ userId: user.id, workspaceId: c.req.param("workspaceId"), logoId: c.req.param("logoId") }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/conversations", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await listConversationsForUser(user.id, c.req.param("workspaceId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/conversations/:conversationId", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await conversationForUser(user.id, c.req.param("workspaceId"), c.req.param("conversationId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/conversations/:conversationId/reply", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    return c.json(await replyAsUser(user.id, c.req.param("workspaceId"), c.req.param("conversationId"), typeof body.body === "string" ? body.body : ""));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/conversations/:conversationId/close", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await closeConversation(user.id, c.req.param("workspaceId"), c.req.param("conversationId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/conversations/:conversationId/decision", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  const decision = body.decision === "approved" || body.decision === "declined" ? body.decision : null;
+  if (!decision) return c.json({ error: "Choose approved or declined." }, 400);
+  try {
+    return c.json(await decideApproval(user.id, c.req.param("workspaceId"), c.req.param("conversationId"), decision));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/conversations/:conversationId/allow-delegate", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await approveCrossOwnerDelegate(user.id, c.req.param("workspaceId"), c.req.param("conversationId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/contact-grants", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await listGrants(user.id, c.req.param("workspaceId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/contact-grants", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  const allowed = Array.isArray(body.allowed_types) ? body.allowed_types.filter((item): item is "inform" | "ask" | "delegate" | "approve" => item === "inform" || item === "ask" || item === "delegate" || item === "approve") : [];
+  try {
+    return c.json(await upsertGrant(user.id, c.req.param("workspaceId"), {
+      fromAgentId: typeof body.from_agent_id === "string" ? body.from_agent_id : "",
+      toAgentId: typeof body.to_agent_id === "string" ? body.to_agent_id : "",
+      allowedTypes: allowed,
+    }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.delete("/workspaces/:workspaceId/contact-grants/:grantId", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await deleteGrant(user.id, c.req.param("workspaceId"), c.req.param("grantId")));
   } catch (error) {
     return toolError(c, error);
   }

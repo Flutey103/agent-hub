@@ -11,7 +11,8 @@ import { EmptyState, ErrorText, LoadingBlock, PageHeader, StatusLabel } from "@/
 import { AgentAvatar, AgentIdentity, approvalAgent } from "@/components/agent-avatar"
 import { lineDiff } from "../../../shared/knowledge"
 import { useAgents, useOpenApprovals, usePendingKnowledge, useServiceNotices, useTasks } from "@/lib/queries"
-import { serverPost } from "@/lib/api"
+import { serverPost, serverSend } from "@/lib/api"
+import { demoConversations } from "@/lib/demo-conversations"
 import { demoRunAttachments, demoRuns } from "@/lib/demo-data"
 import { supabase } from "@/lib/supabase"
 import { approveTask, refreshWork, requestTaskChanges, usePreviewLock } from "@/lib/task-actions"
@@ -128,6 +129,7 @@ export default function InboxPage() {
   return (
     <div>
       <PageHeader title="Inbox" description="Approvals and questions. On a keyboard, J and K move, A approves, R requests changes." />
+      <AgentEscalations />
       {deliveries.length > 0 ? (
         <section className="mb-6 space-y-3">
           <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Finished loops</h2>
@@ -237,6 +239,33 @@ export default function InboxPage() {
         </Button>
       </ResponsiveDialog>
     </div>
+  )
+}
+
+function AgentEscalations() {
+  const paths = usePaths()
+  const { workspaceId, demo } = useWorkspace()
+  const listed = useQuery({
+    queryKey: ["conversations", workspaceId, demo],
+    queryFn: async () => {
+      if (demo) return { needs_person: demoConversations.filter((row) => row.needs_person) }
+      return serverSend<{ needs_person: { id: string; subject: string; type: string; escalation_reason: string | null; initiator_name: string; recipient_name: string }[] }>("GET", `/workspaces/${workspaceId}/conversations`)
+    },
+  })
+  const rows = listed.data?.needs_person ?? []
+  if (!rows.length) return null
+  return (
+    <section className="mb-6 space-y-3">
+      <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Agent escalations</h2>
+      {rows.map((row) => (
+        <article key={row.id} className="rounded-lg border p-3">
+          <h3 className="text-sm font-medium">{row.subject}</h3>
+          <p className="mt-1 text-sm text-muted-foreground">{row.initiator_name} to {row.recipient_name} · {row.type}</p>
+          {row.escalation_reason ? <p className="mt-2 text-sm">{row.escalation_reason}</p> : <p className="mt-2 text-sm">A person needs to decide.</p>}
+          <Link className="mt-2 inline-flex min-h-11 items-center text-sm underline" to={paths.conversation(row.id)}>Open the conversation</Link>
+        </article>
+      ))}
+    </section>
   )
 }
 

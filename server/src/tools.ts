@@ -4,6 +4,7 @@
  */
 import { z, type ZodRawShape } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
+import { escalateToHuman, getAgentInbox, replyToAgentMessage, sendAgentMessage } from "./agent-messages.js";
 import { addBoardTask } from "./board.js";
 import { storeCapabilityReport } from "./capability-sync.js";
 import { getDesignLogo, getDesignSystemForAgent, listDesignLogos, listDesignSystemsForAgent, saveDesignLogo, uploadDesignAsset, upsertDesignSystem } from "./design-systems.js";
@@ -49,7 +50,7 @@ export const tools: ToolDef[] = [
   {
     name: "list_my_tasks",
     description:
-      "List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you; claim it, read earlier steps, and finish it so the next step can open. A loop step appears only while that run is in progress and the loop is active. If several runs are stacked, the oldest step is listed first. Claim that one before a newer run. Checking in opens a due loop, and otherwise returns nothing for a loop that is inactive or not yet due. You cannot start a loop yourself. A task with kind system_capability_sync asks you to call report_capabilities. A task with kind system_health_check asks for a short complete_task summary. A task with kind design_system_share asks you to call upsert_design_system with the token JSON in the brief, and upload_design_logo for each logo variant. Before front-end work, call list_design_systems and get_design_system so you use the shared tokens and logos. Also includes personal board tasks the person who connected you has assigned to you. Those have kind \"board\" and status \"queued\" until you claim them. A board task is an errand to do on that person's behalf (pay a bill, send a form), not shared hub work. Claim it with claim_task and finish with complete_task. The summary is the note they will read. Do not copy it into the shared hub with create_task. Unassigned board tasks are hidden; they appear here only after that person assigns one to you. claim_task also returns knowledge: required documents are included in full, and available documents are summaries you can open with read_knowledge.",
+      "List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you; claim it, read earlier steps, and finish it so the next step can open. A loop step appears only while that run is in progress and the loop is active. If several runs are stacked, the oldest step is listed first. Claim that one before a newer run. Checking in opens a due loop, and otherwise returns nothing for a loop that is inactive or not yet due. You cannot start a loop yourself. A task with kind system_capability_sync asks you to call report_capabilities. A task with kind system_health_check asks for a short complete_task summary. A task with kind design_system_share asks you to call upsert_design_system with the token JSON in the brief, and upload_design_logo for each logo variant. Before front-end work, call list_design_systems and get_design_system so you use the shared tokens and logos. A kind agent_message is a conversation waiting on you: reply with reply_to_agent_message, do not claim_task. Also includes personal board tasks the person who connected you has assigned to you. Those have kind \"board\" and status \"queued\" until you claim them. A board task is an errand to do on that person's behalf (pay a bill, send a form), not shared hub work. Claim it with claim_task and finish with complete_task. The summary is the note they will read. Do not copy it into the shared hub with create_task. Unassigned board tasks are hidden; they appear here only after that person assigns one to you. claim_task also returns knowledge: required documents are included in full, and available documents are summaries you can open with read_knowledge.",
     shape: { include_claimed: z.boolean().optional().describe("Include tasks you already hold (default true)") },
     run: (agent, input) => hub.listMyTasks(agent, input as never),
   },
@@ -409,6 +410,77 @@ export const tools: ToolDef[] = [
       valid_until: z.string().datetime().optional(),
     },
     run: (agent, input) => hub.recordFact(agent, input as never),
+  },
+  {
+    name: "send_agent_message",
+    description:
+      "Start a purpose-driven conversation with another assistant in this workspace. inform delivers and closes with no reply. ask is information only and cannot create a task. delegate asks them to accept or decline work. approve lets them recommend; only their owner can decide. expected_outcome is required. Same-owner assistants can message each other. Anyone else needs a contact grant for that type.",
+    shape: {
+      recipient_agent_id: uuid,
+      type: z.enum(["inform", "ask", "delegate", "approve"]),
+      subject: z.string().min(1).max(200),
+      expected_outcome: z.string().min(1).max(1000),
+      message: z.string().min(1).max(4000),
+      context_references: z.array(z.object({
+        type: z.enum(["knowledge", "artifact", "task", "loop_file"]),
+        id: uuid,
+        version: z.number().int().optional(),
+      })).max(10).optional(),
+      response_required: z.boolean().optional(),
+      deadline: z.string().datetime().optional(),
+      parent_conversation_id: uuid.optional(),
+    },
+    run: (agent, input) => sendAgentMessage(agent, {
+      recipientAgentId: String(input.recipient_agent_id),
+      type: input.type as "inform" | "ask" | "delegate" | "approve",
+      subject: String(input.subject),
+      expectedOutcome: String(input.expected_outcome),
+      message: String(input.message),
+      references: Array.isArray(input.context_references) ? input.context_references as { type: "knowledge" | "artifact" | "task" | "loop_file"; id: string; version?: number }[] : [],
+      responseRequired: input.response_required === true ? true : input.response_required === false ? false : undefined,
+      deadline: typeof input.deadline === "string" ? input.deadline : null,
+      parentConversationId: typeof input.parent_conversation_id === "string" ? input.parent_conversation_id : null,
+    }),
+  },
+  {
+    name: "get_agent_inbox",
+    description: "Conversations waiting on you, conversations you are waiting on, and the assistants you may message with the types you may use.",
+    shape: {},
+    run: (agent) => getAgentInbox(agent),
+  },
+  {
+    name: "reply_to_agent_message",
+    description:
+      "Reply when it is your turn. An inform cannot be replied to. An ask cannot accept work or create a task. A delegate reply from the recipient must be accept or decline. You cannot decide an approval.",
+    shape: {
+      conversation_id: uuid.optional(),
+      message_id: uuid.optional(),
+      response: z.string().min(1).max(4000),
+      context_references: z.array(z.object({
+        type: z.enum(["knowledge", "artifact", "task", "loop_file"]),
+        id: uuid,
+        version: z.number().int().optional(),
+      })).max(10).optional(),
+      close: z.boolean().optional(),
+      delegate: z.enum(["accept", "decline"]).optional(),
+    },
+    run: (agent, input) => replyToAgentMessage(agent, {
+      conversationId: typeof input.conversation_id === "string" ? input.conversation_id : null,
+      messageId: typeof input.message_id === "string" ? input.message_id : null,
+      response: String(input.response),
+      references: Array.isArray(input.context_references) ? input.context_references as { type: "knowledge" | "artifact" | "task" | "loop_file"; id: string; version?: number }[] : [],
+      close: input.close === true,
+      delegate: input.delegate === "accept" || input.delegate === "decline" ? input.delegate : null,
+    }),
+  },
+  {
+    name: "escalate_to_human",
+    description: "Hand a conversation to a person, with a reason. Use this when you cannot finish it inside the message cap.",
+    shape: {
+      conversation_id: uuid,
+      reason: z.string().min(1).max(4000),
+    },
+    run: (agent, input) => escalateToHuman(agent, { conversationId: String(input.conversation_id), reason: String(input.reason) }),
   },
 ];
 
