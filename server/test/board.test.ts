@@ -109,7 +109,7 @@ test("scanning agents file one person's board and assigned agents finish it", as
   const tool = toolByName.get("add_board_task");
   assert.ok(tool);
   assert.match(tool.description, /Awaiting assignment/);
-  assert.match(toolByName.get("list_my_tasks")?.description ?? "", /kind "board"/);
+  assert.match(toolByName.get("list_my_tasks")?.description ?? "", /same claim and complete tools/);
 
   const added = (await runTool(mine, "add_board_task", {
     title: "Pay the gas bill",
@@ -119,7 +119,7 @@ test("scanning agents file one person's board and assigned agents finish it", as
     due_at: "2026-12-04T15:00:00.000Z",
   })) as { id: string; created: boolean; status: string; dedupe_key: string };
   assert.equal(added.created, true);
-  assert.equal(added.status, "inbox");
+  assert.equal(added.status, "queued");
   assert.equal(added.dedupe_key, "email:https://mail.example/gas");
   const again = (await runTool(mine, "add_board_task", {
     title: "Pay the gas bill again",
@@ -129,11 +129,12 @@ test("scanning agents file one person's board and assigned agents finish it", as
   assert.equal(again.created, false);
   assert.equal(again.id, added.id);
   assert.equal(again.title, "Pay the gas bill");
-  assert.equal(memory.rows("board_tasks").length, 1);
-  assert.equal(memory.rows("board_task_events").filter((row) => row.event === "created").length, 1);
+  assert.equal(memory.rows("board_tasks").length, 0);
+  assert.equal(memory.rows("tasks").find((row) => row.id === added.id)?.created_by, USER_A);
+  assert.equal(memory.rows("activity").filter((row) => row.task_id === added.id && row.event === "created").length, 1);
 
   const forBea = (await runTool(other, "add_board_task", { title: "Bea's own task", source: "slack", source_ref: "m1" })) as { id: string };
-  assert.equal(memory.rows("board_tasks").find((row) => row.id === forBea.id)?.owner_user_id, USER_B);
+  assert.equal(memory.rows("tasks").find((row) => row.id === forBea.id)?.created_by, USER_B);
   const departed = agent("66666666-6666-4666-8666-666666666666", WS_A, "99999999-9999-4999-8999-999999999999", "departed");
   await assert.rejects(
     () => runTool(departed, "add_board_task", { title: "For Ada", source: "slack", source_ref: "m2" }),
@@ -142,8 +143,8 @@ test("scanning agents file one person's board and assigned agents finish it", as
   const orphan = agent("88888888-8888-4888-8888-888888888888", WS_A, null, "orphan");
   await assert.rejects(() => runTool(orphan, "add_board_task", { title: "Nobody", source: "other" }), (error: unknown) => error instanceof HubError && error.status === 403);
   const intruder = (await runTool(foreign, "add_board_task", { title: "Bea's bill", source: "teams", dedupe_key: "teams:1" })) as { id: string };
-  assert.equal(memory.rows("board_tasks").find((row) => row.id === intruder.id)?.workspace_id, WS_B);
-  assert.equal(memory.rows("board_tasks").find((row) => row.id === intruder.id)?.owner_user_id, USER_B);
+  assert.equal(memory.rows("tasks").find((row) => row.id === intruder.id)?.workspace_id, WS_B);
+  assert.equal(memory.rows("tasks").find((row) => row.id === intruder.id)?.created_by, USER_B);
 
   const hidden = await hub.listMyTasks(mine);
   assert.deepEqual(hidden.map((task) => task.id), [QUEUE]);
@@ -156,9 +157,8 @@ test("scanning agents file one person's board and assigned agents finish it", as
     body: JSON.stringify({ title: "Send Stacey the questionnaire", details: "Cyber sec form", due_at: "2026-12-02" }),
   });
   assert.equal(created.status, 200);
-  const createdBody = (await created.json()) as { task: { id: string; status: string; source: string; due_at: string } };
-  assert.equal(createdBody.task.status, "inbox");
-  assert.equal(createdBody.task.source, "manual");
+  const createdBody = (await created.json()) as { task: { id: string; status: string; due_at: string } };
+  assert.equal(createdBody.task.status, "queued");
   assert.equal(createdBody.task.due_at, "2026-12-02T00:00:00.000Z");
 
   const missing = await app.request(`http://localhost/api/workspaces/${WS_B}/board`, {
@@ -194,7 +194,7 @@ test("scanning agents file one person's board and assigned agents finish it", as
     body: JSON.stringify({ agent_id: AGENT_A }),
   });
   assert.equal(assignedAgain.status, 200);
-  assert.equal(memory.rows("board_task_events").filter((row) => row.event === "assigned").length, 1);
+  assert.equal(memory.rows("activity").filter((row) => row.event === "assigned" && row.task_id === createdBody.task.id).length, 1);
 
   const listed = await hub.listMyTasks(mine);
   assert.deepEqual(
@@ -202,14 +202,14 @@ test("scanning agents file one person's board and assigned agents finish it", as
     [QUEUE, createdBody.task.id],
   );
   const boardItem = listed.find((task) => task.id === createdBody.task.id);
-  assert.equal(boardItem?.kind, "board");
+  assert.equal(boardItem?.kind, "queue");
   assert.equal(boardItem?.status, "queued");
   assert.equal(await hub.listMyTasks(other).then((tasks) => tasks.some((task) => task.id === createdBody.task.id)), false);
-  assert.equal(memory.rows("activity").some((row) => row.task_id === createdBody.task.id), false);
+  assert.equal(memory.rows("activity").some((row) => row.task_id === createdBody.task.id && row.event === "created"), true);
 
   const claim = await hub.claimTask(mine, { task_id: createdBody.task.id, lease_minutes: 15 });
-  assert.equal(claim.task.kind, "board");
-  assert.match(claim.instructions, /personal board task/);
+  assert.equal(claim.task.kind, "queue");
+  assert.match(claim.instructions, /complete_task/);
   const held = await hub.listMyTasks(mine, { include_claimed: false });
   assert.equal(held.some((task) => task.id === createdBody.task.id), false);
   const open = await hub.listMyTasks(mine);
@@ -221,15 +221,12 @@ test("scanning agents file one person's board and assigned agents finish it", as
 
   const done = (await runTool(mine, "complete_task", { task_id: createdBody.task.id, summary: "Sent the questionnaire to Stacey." })) as {
     status: string;
-    kind: string;
   };
   assert.equal(done.status, "done");
-  assert.equal(done.kind, "board");
-  assert.equal(memory.rows("board_tasks").find((row) => row.id === createdBody.task.id)?.result_note, "Sent the questionnaire to Stacey.");
-  assert.equal(memory.rows("board_tasks").find((row) => row.id === createdBody.task.id)?.completed_by, "agent");
-  assert.equal(memory.rows("handoff_notes").some((row) => row.task_id === createdBody.task.id), false);
-  assert.equal(memory.rows("board_task_events").filter((row) => row.event === "agent_completed").length, 1);
-  assert.equal(memory.rows("tool_calls").every((row) => row.task_id !== createdBody.task.id), true);
+  assert.equal(memory.rows("tasks").find((row) => row.id === createdBody.task.id)?.result_summary, "Sent the questionnaire to Stacey.");
+  assert.equal(memory.rows("tasks").find((row) => row.id === createdBody.task.id)?.status, "done");
+  assert.equal(memory.rows("handoff_notes").some((row) => row.task_id === createdBody.task.id), true);
+  assert.equal(memory.rows("tool_calls").some((row) => row.task_id === createdBody.task.id), true);
 
   const second = (await runTool(mine, "add_board_task", { title: "Book the dentist", source: "slack", dedupe_key: "slack:dentist" })) as { id: string };
   await app.request(`http://localhost/api/workspaces/${WS_A}/board/${second.id}/assign`, {
@@ -239,12 +236,13 @@ test("scanning agents file one person's board and assigned agents finish it", as
   });
   await hub.claimTask(mine, { task_id: second.id });
   const released = await hub.releaseTask(mine, { task_id: second.id, reason: "Need the next run" });
-  assert.equal(released.status, "assigned");
+  assert.equal(released.status, "queued");
+  assert.equal(memory.rows("tasks").find((row) => row.id === second.id)?.assignee_agent_id, AGENT_A);
+  assert.equal(memory.rows("tasks").find((row) => row.id === second.id)?.last_release_reason, "Need the next run");
   await hub.claimTask(mine, { task_id: second.id });
   const failed = (await runTool(mine, "complete_task", { task_id: second.id, summary: "The office was closed.", outcome: "failed" })) as { status: string };
-  assert.equal(failed.status, "inbox");
-  assert.equal(memory.rows("board_tasks").find((row) => row.id === second.id)?.assignee_agent_id, null);
-  assert.equal(memory.rows("board_task_events").filter((row) => row.event === "agent_completed" && row.board_task_id === second.id).length, 0);
+  assert.equal(failed.status, "awaiting_human");
+  assert.equal(memory.rows("tasks").find((row) => row.id === second.id)?.assignee_agent_id, AGENT_A);
 
   const human = await app.request(`http://localhost/api/workspaces/${WS_A}/board/${added.id}/complete`, {
     method: "POST",
@@ -252,8 +250,9 @@ test("scanning agents file one person's board and assigned agents finish it", as
     body: JSON.stringify({ result_note: "Paid it myself" }),
   });
   assert.equal(human.status, 200);
-  assert.equal(memory.rows("board_tasks").find((row) => row.id === added.id)?.completed_by, "human");
-  assert.equal(memory.rows("board_task_events").filter((row) => row.event === "human_completed").length, 1);
+  assert.equal(memory.rows("tasks").find((row) => row.id === added.id)?.status, "done");
+  assert.equal(memory.rows("tasks").find((row) => row.id === added.id)?.result_summary, "Paid it myself");
+  assert.equal(memory.rows("tasks").find((row) => row.id === added.id)?.completed_by_agent_id ?? null, null);
 
   const third = (await runTool(mine, "add_board_task", { title: "Ignore the newsletter", source: "other", dedupe_key: "other:news" })) as { id: string };
   const dismissed = await app.request(`http://localhost/api/workspaces/${WS_A}/board/${third.id}/dismiss`, {
@@ -261,11 +260,10 @@ test("scanning agents file one person's board and assigned agents finish it", as
     headers: { authorization: "Bearer session", "content-type": "application/json" },
   });
   assert.equal(dismissed.status, 200);
-  assert.equal(memory.rows("board_tasks").find((row) => row.id === third.id)?.status, "dismissed");
+  assert.equal(memory.rows("tasks").find((row) => row.id === third.id)?.status, "cancelled");
   const removed = await app.request(`http://localhost/api/workspaces/${WS_A}/board/${third.id}`, { method: "DELETE", headers: { authorization: "Bearer session" } });
   assert.equal(removed.status, 200);
-  assert.equal(memory.rows("board_tasks").some((row) => row.id === third.id), false);
-  assert.equal(memory.rows("board_task_events").some((row) => row.board_task_id === third.id), true);
+  assert.equal(memory.rows("tasks").some((row) => row.id === third.id), false);
 
   const taken = await app.request(`http://localhost/api/workspaces/${WS_A}/board`, {
     method: "POST",
@@ -274,7 +272,7 @@ test("scanning agents file one person's board and assigned agents finish it", as
   });
   assert.equal(taken.status, 200);
   const takenBody = (await taken.json()) as { task: { id: string } };
-  const assignedEvents = memory.rows("board_task_events").filter((row) => row.event === "assigned").length;
+  const assignedEvents = memory.rows("activity").filter((row) => row.event === "assigned").length;
   const both = await app.request(`http://localhost/api/workspaces/${WS_A}/board/${takenBody.task.id}/assign`, {
     method: "POST",
     headers: { authorization: "Bearer session", "content-type": "application/json" },
@@ -287,11 +285,11 @@ test("scanning agents file one person's board and assigned agents finish it", as
     body: JSON.stringify({ self: true }),
   });
   assert.equal(toMe.status, 200);
-  const mineTask = (await toMe.json()) as { task: { status: string; assignee_user_id: string | null; assignee_agent_id: string | null } };
-  assert.equal(mineTask.task.status, "assigned");
-  assert.equal(mineTask.task.assignee_user_id, USER_A);
+  const mineTask = (await toMe.json()) as { task: { status: string; is_human: boolean; assignee_agent_id: string | null } };
+  assert.equal(mineTask.task.status, "awaiting_human");
+  assert.equal(mineTask.task.is_human, true);
   assert.equal(mineTask.task.assignee_agent_id, null);
-  assert.equal(memory.rows("board_task_events").filter((row) => row.event === "assigned").length, assignedEvents);
+  assert.equal(memory.rows("activity").filter((row) => row.event === "assigned").length, assignedEvents);
   assert.equal((await hub.listMyTasks(mine)).some((task) => task.id === takenBody.task.id), false);
   const doneByMe = await app.request(`http://localhost/api/workspaces/${WS_A}/board/${takenBody.task.id}/complete`, {
     method: "POST",
@@ -299,8 +297,8 @@ test("scanning agents file one person's board and assigned agents finish it", as
     body: JSON.stringify({ result_note: "I did it" }),
   });
   assert.equal(doneByMe.status, 200);
-  assert.equal(memory.rows("board_tasks").find((row) => row.id === takenBody.task.id)?.completed_by, "human");
-  assert.equal(memory.rows("board_task_events").filter((row) => row.event === "human_completed" && row.board_task_id === takenBody.task.id).length, 1);
+  assert.equal(memory.rows("tasks").find((row) => row.id === takenBody.task.id)?.status, "done");
+  assert.equal(memory.rows("tasks").find((row) => row.id === takenBody.task.id)?.result_summary, "I did it");
   const handedOn = await app.request(`http://localhost/api/workspaces/${WS_A}/board`, {
     method: "POST",
     headers: { authorization: "Bearer session", "content-type": "application/json" },
@@ -318,17 +316,18 @@ test("scanning agents file one person's board and assigned agents finish it", as
     body: JSON.stringify({ agent_id: AGENT_A }),
   });
   assert.equal(toAgent.status, 200);
-  const agentTask = memory.rows("board_tasks").find((row) => row.id === handedBody.task.id);
+  const agentTask = memory.rows("tasks").find((row) => row.id === handedBody.task.id);
   assert.equal(agentTask?.assignee_agent_id, AGENT_A);
-  assert.equal(agentTask?.assignee_user_id, null);
-  assert.equal(agentTask?.status, "assigned");
+  assert.equal(agentTask?.is_human, false);
+  assert.equal(agentTask?.status, "queued");
   const cleared = await app.request(`http://localhost/api/workspaces/${WS_A}/board/${handedBody.task.id}/unassign`, {
     method: "POST",
     headers: { authorization: "Bearer session" },
   });
   assert.equal(cleared.status, 200);
-  assert.equal(memory.rows("board_tasks").find((row) => row.id === handedBody.task.id)?.status, "inbox");
-  assert.equal(memory.rows("board_tasks").find((row) => row.id === handedBody.task.id)?.assignee_user_id, null);
+  assert.equal(memory.rows("tasks").find((row) => row.id === handedBody.task.id)?.status, "queued");
+  assert.equal(memory.rows("tasks").find((row) => row.id === handedBody.task.id)?.assignee_agent_id, null);
+  assert.equal(memory.rows("tasks").find((row) => row.id === handedBody.task.id)?.is_human, false);
 
   memory.rows("board_tasks").push({
     id: "99999999-9999-4999-8999-999999999999",

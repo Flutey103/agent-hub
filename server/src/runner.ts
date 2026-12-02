@@ -152,7 +152,7 @@ export async function runHeadlessAgents() {
     const queued = (await listMyTasks(agent, { include_claimed: false })).filter((t) => t.status === "queued");
     const next = queued[0];
     if (!next) continue;
-    const ledgerTaskId = next.kind === "board" ? null : next.id;
+    const ledgerTaskId = next.id;
 
     let claim: unknown;
     try {
@@ -176,7 +176,7 @@ export async function runHeadlessAgents() {
       });
       if (!result.completed) {
         await releaseTask(agent, { task_id: next.id, reason: "Headless run ended without complete_task" }).catch(() => {});
-        if (next.kind !== "board") await logActivity(agent.workspace_id, agent.id, next.id, "runner_incomplete", {});
+        await logActivity(agent.workspace_id, agent.id, next.id, "runner_incomplete", {});
       }
     } catch (e) {
       console.error(JSON.stringify({ message: "headless run failed", agent: agent.slug, error: (e as Error).message }));

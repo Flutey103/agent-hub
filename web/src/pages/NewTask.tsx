@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query"
-import { useState, type FormEvent } from "react"
-import { useNavigate } from "react-router-dom"
+import { useEffect, useState, type FormEvent } from "react"
+import { useNavigate, useSearchParams } from "react-router-dom"
 import { productName } from "../../../shared/brand"
 import { Button } from "@/components/ui/button"
 import { Field, Input, Textarea } from "@/components/ui/input"
@@ -21,6 +21,7 @@ export default function NewTaskPage() {
   const { workspaceId } = useWorkspace()
   const locked = usePreviewLock()
   const { data: agents = [] } = useAgents()
+  const [params] = useSearchParams()
   const [title, setTitle] = useState("")
   const [brief, setBrief] = useState("")
   const [acceptance, setAcceptance] = useState("")
@@ -30,6 +31,12 @@ export default function NewTaskPage() {
   const [documents, setDocuments] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+
+  const preset = params.get("assignee")
+  useEffect(() => {
+    if (preset === "me") setRoute("human")
+    else if (preset && agents.some((agent) => agent.id === preset)) setRoute(`agent:${preset}`)
+  }, [preset, agents])
 
   const routeOptions = [
     { value: "any", label: "Any assistant" },

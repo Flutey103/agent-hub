@@ -16,22 +16,11 @@ import { ConfigError } from "./env.js";
 import { addFileComment, listFileComments, setCommentResolved } from "./file-comments.js";
 import { approveLoopApproval, completeHumanTask, createNamedLoop, dismissLoopDelivery, listLoopDetail, listOpenApprovals, requestLoopDeliveryChanges, requestRework, respondToLoopApproval, saveLoopSchedule, saveLoopSteps, setLoopPaused, startLoop } from "./loops.js";
 import { acceptInviteAsNewUser, acceptInviteAsSignedIn, createInvite, listInvites, listPeople, previewInvite, promoteMember, reissueInvite, removeMember, renameWorkspace, revokeInvite } from "./invites.js";
-import { approveTaskRequest, cancelHumanTask, createHumanTask, declineTaskRequest, listTaskRequestsForUser, markTaskRequestSeen, requestHumanChanges, updateAgentFields, withdrawTaskRequest } from "./task-requests.js";
+import { approveTaskRequest, cancelHumanTask, createHumanTask, declineTaskRequest, dismissHumanTask, editHumanTask, finishHumanTask, listTaskRequestsForUser, markTaskRequestSeen, moveHumanTask, requestHumanChanges, sendHumanTaskBack, updateAgentFields, withdrawTaskRequest } from "./task-requests.js";
 import type { ScheduleKind } from "../../shared/loop-schedule.js";
 import { handleMcp } from "./mcp.js";
 import { handleAuthorize } from "./oauth.js";
 import { clearSessionCookie, sessionCookie } from "./session-cookie.js";
-import {
-  assignBoardTask,
-  assignBoardTaskToSelf,
-  completeBoardTaskByHuman,
-  createBoardTask,
-  requestBoardChanges,
-  deleteBoardTask,
-  dismissBoardTask,
-  unassignBoardTask,
-  updateBoardTask,
-} from "./board.js";
 import { deleteWorkspaceTask } from "./tasks-admin.js";
 import { issueSelfTask, selfTaskTemplates } from "./capability-sync.js";
 import { approveCrossOwnerDelegate, closeConversation, conversationForUser, decideApproval, deleteGrant, listConversationsForUser, listGrants, replyAsUser, upsertGrant } from "./agent-messages.js";
@@ -305,6 +294,32 @@ api.post("/workspaces/:workspaceId/tasks/:taskId/cancel", async (c) => {
   try {
     await cancelHumanTask(user.id, c.req.param("workspaceId"), c.req.param("taskId"));
     return c.json({ ok: true });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/tasks/:taskId/assign", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  const self = body.self === true;
+  const unassigned = body.unassigned === true;
+  const agentId = typeof body.agent_id === "string" ? body.agent_id : "";
+  if ([self, unassigned, Boolean(agentId)].filter(Boolean).length !== 1) {
+    return c.json({ error: "Choose yourself, an assistant, or unassigned" }, 400);
+  }
+  try {
+    const task = await moveHumanTask({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      taskId: c.req.param("taskId"),
+      self,
+      unassigned,
+      agentId: agentId || null,
+    });
+    return c.json({ task });
   } catch (error) {
     return toolError(c, error);
   }
@@ -1406,11 +1421,14 @@ api.post("/workspaces/:workspaceId/board", async (c) => {
   const body = await readJson(c);
   if (body instanceof Response) return body;
   try {
-    const task = await createBoardTask({
+    const title = typeof body.title === "string" ? body.title : "";
+    const details = typeof body.details === "string" ? body.details.trim() : "";
+    const brief = typeof body.brief === "string" && body.brief.trim() ? body.brief : details || title;
+    const task = await createHumanTask({
       userId: user.id,
       workspaceId: c.req.param("workspaceId"),
-      title: typeof body.title === "string" ? body.title : "",
-      details: typeof body.details === "string" ? body.details : undefined,
+      title,
+      brief,
       dueAt: dueInput(body.due_at),
       requiresReview: body.requires_review === true,
     });
@@ -1429,14 +1447,13 @@ api.post("/workspaces/:workspaceId/board/:taskId/assign", async (c) => {
     const self = body.self === true;
     const agentId = typeof body.agent_id === "string" ? body.agent_id : "";
     if (self && agentId) return c.json({ error: "Choose yourself or an assistant, not both" }, 400);
-    const task = self
-      ? await assignBoardTaskToSelf({ userId: user.id, workspaceId: c.req.param("workspaceId"), taskId: c.req.param("taskId") })
-      : await assignBoardTask({
-          userId: user.id,
-          workspaceId: c.req.param("workspaceId"),
-          taskId: c.req.param("taskId"),
-          agentId,
-        });
+    const task = await moveHumanTask({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      taskId: c.req.param("taskId"),
+      self,
+      agentId: self ? null : agentId,
+    });
     return c.json({ task });
   } catch (error) {
     return toolError(c, error);
@@ -1447,7 +1464,12 @@ api.post("/workspaces/:workspaceId/board/:taskId/unassign", async (c) => {
   const user = await authenticateUser(c.req.raw);
   if (user instanceof Response) return user;
   try {
-    const task = await unassignBoardTask({ userId: user.id, workspaceId: c.req.param("workspaceId"), taskId: c.req.param("taskId") });
+    const task = await moveHumanTask({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      taskId: c.req.param("taskId"),
+      unassigned: true,
+    });
     return c.json({ task });
   } catch (error) {
     return toolError(c, error);
@@ -1460,11 +1482,12 @@ api.post("/workspaces/:workspaceId/board/:taskId/complete", async (c) => {
   const body = await readJson(c);
   if (body instanceof Response) return body;
   try {
-    const task = await completeBoardTaskByHuman({
+    const task = await finishHumanTask({
       userId: user.id,
+      email: user.email,
       workspaceId: c.req.param("workspaceId"),
       taskId: c.req.param("taskId"),
-      resultNote: typeof body.result_note === "string" ? body.result_note : undefined,
+      summary: typeof body.result_note === "string" ? body.result_note : typeof body.summary === "string" ? body.summary : undefined,
     });
     return c.json({ task });
   } catch (error) {
@@ -1478,7 +1501,7 @@ api.post("/workspaces/:workspaceId/board/:taskId/changes", async (c) => {
   const body = await readJson(c);
   if (body instanceof Response) return body;
   try {
-    const task = await requestBoardChanges({
+    const task = await sendHumanTaskBack({
       userId: user.id,
       workspaceId: c.req.param("workspaceId"),
       taskId: c.req.param("taskId"),
@@ -1494,7 +1517,7 @@ api.post("/workspaces/:workspaceId/board/:taskId/dismiss", async (c) => {
   const user = await authenticateUser(c.req.raw);
   if (user instanceof Response) return user;
   try {
-    const task = await dismissBoardTask({ userId: user.id, workspaceId: c.req.param("workspaceId"), taskId: c.req.param("taskId") });
+    const task = await dismissHumanTask({ userId: user.id, workspaceId: c.req.param("workspaceId"), taskId: c.req.param("taskId") });
     return c.json({ task });
   } catch (error) {
     return toolError(c, error);
@@ -1507,12 +1530,12 @@ api.post("/workspaces/:workspaceId/board/:taskId", async (c) => {
   const body = await readJson(c);
   if (body instanceof Response) return body;
   try {
-    const task = await updateBoardTask({
+    const task = await editHumanTask({
       userId: user.id,
       workspaceId: c.req.param("workspaceId"),
       taskId: c.req.param("taskId"),
       title: typeof body.title === "string" ? body.title : undefined,
-      details: typeof body.details === "string" ? body.details : undefined,
+      brief: typeof body.details === "string" ? body.details : typeof body.brief === "string" ? body.brief : undefined,
       dueAt: body.due_at === undefined ? undefined : dueInput(body.due_at),
       requiresReview: typeof body.requires_review === "boolean" ? body.requires_review : undefined,
     });
@@ -1526,7 +1549,7 @@ api.delete("/workspaces/:workspaceId/board/:taskId", async (c) => {
   const user = await authenticateUser(c.req.raw);
   if (user instanceof Response) return user;
   try {
-    const result = await deleteBoardTask({ userId: user.id, workspaceId: c.req.param("workspaceId"), taskId: c.req.param("taskId") });
+    const result = await deleteWorkspaceTask({ userId: user.id, workspaceId: c.req.param("workspaceId"), taskId: c.req.param("taskId") });
     return c.json(result);
   } catch (error) {
     return toolError(c, error);

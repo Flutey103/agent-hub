@@ -10,8 +10,13 @@ export async function deleteWorkspaceTask(input: { userId: string; workspaceId: 
   const role = await membershipRole(input.userId, input.workspaceId);
   const existing = await db.from("tasks").select("id, created_by").eq("id", input.taskId).eq("workspace_id", input.workspaceId).maybeSingle();
   if (existing.error) throw new HubError(existing.error.message, 500);
-  const task = existing.data as { id: string; created_by: string | null } | null;
-  if (!task) throw new HubError("Not found", 404);
+  let task = existing.data as { id: string; created_by: string | null } | null;
+  if (!task) {
+    const legacy = await db.from("tasks").select("id, created_by").eq("legacy_board_task_id", input.taskId).eq("workspace_id", input.workspaceId).maybeSingle();
+    if (legacy.error) throw new HubError(legacy.error.message, 500);
+    task = (legacy.data as { id: string; created_by: string | null } | null) ?? null;
+  }
+  if (!task) throw new HubError("Not found. Old board tasks are copied into tasks by the unify migration.", 404);
   const creator = task.created_by !== null && task.created_by === input.userId;
   if (role !== "owner" && role !== "admin" && !creator) throw new HubError("Only an owner, admin, or the person who created the task can delete it", 403);
   await clearTaskDependents(input.workspaceId, task.id);

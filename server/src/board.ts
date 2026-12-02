@@ -1,11 +1,10 @@
 /**
- * Personal life-admin board.
+ * Scans and leftover board rows.
  *
- * Separate from the shared task queue: a board row is visible only to its
- * owner. An agent may file tasks, and later claim ones assigned to it, only
- * for the user who connected that agent (`agents.created_by`) while that user
- * is still a member of the agent's workspace. That user is the OAuth grant
- * (or the person who minted the API key).
+ * add_board_task writes a tasks row for the person who connected the agent.
+ * That row stays off list_my_tasks until someone assigns it. The board_tasks
+ * writers below are unused by HTTP and MCP. expireBoardLeases still updates
+ * leftover in_progress board rows until that table is dropped.
  */
 import type { BoardMetricEventName } from "../../shared/board-metrics.js";
 import { db, HubError } from "./db.js";
@@ -346,59 +345,69 @@ export async function deleteBoardTask(input: { userId: string; workspaceId: stri
 export async function addBoardTask(
   agent: Agent,
   input: { title: string; details?: string; due_at?: string; source: BoardTaskSource; source_ref?: string; dedupe_key?: string },
-): Promise<{ id: string; title: string; status: BoardTask["status"]; created: boolean; dedupe_key: string | null }> {
+): Promise<{ id: string; title: string; status: string; created: boolean; dedupe_key: string | null }> {
   if (!agent.workspace_id) throw new HubError("Agent is not bound to a workspace", 403);
   if (!SOURCES.has(input.source)) throw new HubError("source must be email, slack, teams, or other", 400);
   const owner = await boardOwnerFor(agent);
   const sourceRef = cleanSourceRef(input.source_ref);
   const key = dedupeKey(input.source, sourceRef, input.dedupe_key);
   if (key) {
-    const existing = await findByDedupe(agent.workspace_id, owner, key);
+    const existing = await findScanTask(agent.workspace_id, owner, key);
     if (existing) return { id: existing.id, title: existing.title, status: existing.status, created: false, dedupe_key: key };
   }
+  const title = cleanTitle(input.title);
+  const details = cleanDetails(input.details);
   const now = nowIso();
   const inserted = await db
-    .from("board_tasks")
+    .from("tasks")
     .insert({
       workspace_id: agent.workspace_id,
-      owner_user_id: owner,
-      title: cleanTitle(input.title),
-      details: cleanDetails(input.details),
-      due_at: input.due_at ? parseDue(input.due_at) : null,
-      source: input.source,
-      source_ref: sourceRef,
-      dedupe_key: key,
-      status: "inbox",
+      title,
+      brief: details || title,
+      status: "queued",
+      priority: 3,
       assignee_agent_id: null,
+      assignee_capability: null,
+      is_human: false,
       claimed_by: null,
       lease_expires_at: null,
       claim_count: 0,
-      result_note: null,
-      completed_by: null,
+      due_at: input.due_at ? parseDue(input.due_at) : null,
+      owner_scope_user_id: owner,
+      created_by: owner,
       created_by_agent: agent.id,
-      assigned_at: null,
-      completed_at: null,
+      dedupe_key: key,
+      requires_review: false,
+      input_artifact_ids: [],
+      output_artifact_ids: [],
       created_at: now,
       updated_at: now,
     })
-    .select("*")
+    .select("id, title, status")
     .single();
   if (inserted.error || !inserted.data) {
     if (key && inserted.error && /duplicate|unique/i.test(inserted.error.message)) {
-      const existing = await findByDedupe(agent.workspace_id, owner, key);
+      const existing = await findScanTask(agent.workspace_id, owner, key);
       if (existing) return { id: existing.id, title: existing.title, status: existing.status, created: false, dedupe_key: key };
     }
     throw new HubError(inserted.error?.message ?? "Could not add the task", 500);
   }
-  const task = inserted.data as BoardTask;
-  await recordEvent(task, "created", agent.id);
+  const task = inserted.data as { id: string; title: string; status: string };
+  await db.from("activity").insert({
+    workspace_id: agent.workspace_id,
+    agent_id: agent.id,
+    task_id: task.id,
+    event: "created",
+    detail: { by: "scan", source: input.source, source_ref: sourceRef, dedupe_key: key },
+    created_at: now,
+  });
   return { id: task.id, title: task.title, status: task.status, created: true, dedupe_key: key };
 }
 
-async function findByDedupe(workspaceId: string, ownerId: string, key: string): Promise<BoardTask | null> {
-  const existing = await db.from("board_tasks").select("*").eq("workspace_id", workspaceId).eq("owner_user_id", ownerId).eq("dedupe_key", key).maybeSingle();
+async function findScanTask(workspaceId: string, ownerId: string, key: string): Promise<{ id: string; title: string; status: string } | null> {
+  const existing = await db.from("tasks").select("id, title, status").eq("workspace_id", workspaceId).eq("created_by", ownerId).eq("dedupe_key", key).maybeSingle();
   if (existing.error) throw new HubError(existing.error.message, 500);
-  return (existing.data as BoardTask | null) ?? null;
+  return (existing.data as { id: string; title: string; status: string } | null) ?? null;
 }
 
 function abandonedFields(row: { abandoned_count?: number; last_abandoned_at?: string | null }) {

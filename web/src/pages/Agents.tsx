@@ -17,7 +17,7 @@ import { Select } from "@/components/ui/menu"
 import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverPost, serverSend } from "@/lib/api"
 import type { SelfTaskId } from "../../../shared/capability-report"
-import { useActivity, useAgentCheckIns, useAgents, useCapabilitySnapshots, useLoopSteps, useLoops, useServiceEvents, useSystemTasks, useToolCalls } from "@/lib/queries"
+import { useActivity, useAgentCheckIns, useAgents, useCapabilitySnapshots, useLoopSteps, useLoops, useServiceEvents, useSystemTasks, useTasks, useToolCalls } from "@/lib/queries"
 import { SERVER_URL, supabase } from "@/lib/supabase"
 import { usePreviewLock } from "@/lib/task-actions"
 import { loadMismatch } from "../../../shared/analytics"
@@ -328,6 +328,7 @@ function AgentProfile({
 }) {
   const { workspaceId } = useWorkspace()
   const paths = usePaths()
+  const assigned = useTasks()
   const locked = usePreviewLock()
   const qc = useQueryClient()
   const service = useServiceEvents()
@@ -357,6 +358,7 @@ function AgentProfile({
         overdue: pickup.overdue,
       }).body
     : null
+  const onTheirBoard = (assigned.data ?? []).filter((task) => task.assignee_agent_id === agent.id || task.claimed_by === agent.id)
   const advice = loadMismatch({
     agent,
     loops: loopList.data ?? [],
@@ -450,7 +452,30 @@ function AgentProfile({
         <Button variant="outline" asChild>
           <Link to={paths.agentAnalytics(agent.id)}>Analytics</Link>
         </Button>
+        <Button variant="outline" asChild>
+          <Link to={`${paths.board}?assignee=${agent.id}`}>Their board</Link>
+        </Button>
+        <Button asChild>
+          <Link to={`${paths.newTask}?assignee=${agent.id}`}>New task</Link>
+        </Button>
       </div>
+      <section className="space-y-2">
+        <h3 className="text-sm font-medium">On their board</h3>
+        {onTheirBoard.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Nothing is assigned to {agent.name} yet.</p>
+        ) : (
+          <ul className="space-y-2">
+            {onTheirBoard.slice(0, 6).map((task) => (
+              <li key={task.id}>
+                <Link className="flex min-h-11 items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm hover:bg-accent" to={paths.task(task.id)}>
+                  <span className="min-w-0 truncate">{task.title}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">{task.status === "in_review" ? "In review" : task.status === "claimed" ? "In progress" : task.status === "done" ? "Done" : task.status === "queued" ? "To do" : task.status}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
       <section className="space-y-2">
         <h3 className="text-sm font-medium">{setup ? `Reconnect ${setup.name}` : "Setup"}</h3>
         <ol className="list-decimal space-y-1 pl-4 text-sm text-muted-foreground">

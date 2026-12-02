@@ -28,6 +28,52 @@ export function useAgents() {
   })
 }
 
+function demoBoardAsTasks(rows: BoardTask[]): Task[] {
+  return rows.map((task) => {
+    const kept = Boolean(task.assignee_user_id) && !task.assignee_agent_id
+    const status = (
+      task.status === "inbox" ? "queued"
+      : task.status === "assigned" ? (kept ? "awaiting_human" : "queued")
+      : task.status === "in_progress" ? "claimed"
+      : task.status === "in_review" ? "in_review"
+      : task.status === "done" ? "done"
+      : task.status === "dismissed" ? "cancelled"
+      : "queued"
+    ) as Task["status"]
+    return {
+      id: task.id,
+      title: task.title,
+      brief: task.details || task.title,
+      acceptance_criteria: null,
+      status,
+      priority: 3,
+      assignee_capability: null,
+      assignee_agent_id: kept ? null : task.assignee_agent_id,
+      is_human: kept || (task.status === "done" && task.completed_by === "human"),
+      claimed_by: task.status === "in_progress" ? task.claimed_by : null,
+      lease_expires_at: task.lease_expires_at ?? null,
+      abandoned_count: task.abandoned_count ?? 0,
+      last_abandoned_at: task.last_abandoned_at ?? null,
+      last_abandoned_by: task.last_abandoned_by ?? null,
+      claim_count: task.claim_count ?? 0,
+      scheduled_for: null,
+      due_at: task.due_at,
+      parent_task_id: null,
+      loop_run_id: null,
+      stage_index: null,
+      review_by_capability: null,
+      requires_review: task.requires_review === true || task.status === "in_review",
+      input_artifact_ids: [],
+      output_artifact_ids: [],
+      result_summary: task.result_note,
+      created_at: task.created_at,
+      updated_at: task.updated_at,
+      completed_at: task.completed_at,
+      completed_by_agent_id: task.completed_by === "agent" ? task.assignee_agent_id : null,
+    }
+  })
+}
+
 export function useTasks() {
   const { workspaceId, demo } = useWorkspace()
   return useQuery({
@@ -35,7 +81,7 @@ export function useTasks() {
     queryFn: () =>
       demo
         ? inDemoWorkspace(workspaceId)
-          ? demoTasks
+          ? [...demoTasks, ...demoBoardAsTasks(demoBoardTasks)]
           : []
         : rows<Task>(supabase.from("tasks").select("*").eq("workspace_id", workspaceId).order("priority").order("created_at", { ascending: false }).limit(500)),
   })
