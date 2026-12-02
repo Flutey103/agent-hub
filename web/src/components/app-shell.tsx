@@ -38,7 +38,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [menu, setMenu] = useState(false)
   const [palette, setPalette] = useState(false)
   const needsYou =
-    (tasks?.filter((task) => task.status === "awaiting_human" || (task.status === "in_review" && task.requires_review) || ((task.abandoned_count ?? 0) >= 3 && !["done", "cancelled", "failed"].includes(task.status))).length ?? 0) +
+    (tasks?.filter((task) => !task.archived_at && (task.status === "awaiting_human" || (task.status === "in_review" && task.requires_review) || ((task.abandoned_count ?? 0) >= 3 && !["done", "cancelled", "failed"].includes(task.status)))).length ?? 0) +
     (approvals.data?.length ?? 0)
   const pathFor = (id: string) => paths[id as keyof typeof paths] as string
 

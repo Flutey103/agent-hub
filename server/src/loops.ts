@@ -9,7 +9,7 @@ import { db, HubError, must } from "./db.js";
 import { commentsForFiles } from "./file-comments.js";
 import { assertLoopFileInput, signLoopObject, storeLoopObject, textPreview } from "./loop-files.js";
 import { latestArtifactByKey, logActivity } from "./hub.js";
-import { requireMembership } from "./tenant.js";
+import { requireMembership, requireWorkspaceAdmin } from "./tenant.js";
 import type { Agent, Loop, LoopRun, LoopStage, Task } from "./types.js";
 
 export interface LoopStepRow {
@@ -190,6 +190,7 @@ export async function startLoop(loopId: string, opts?: { userId?: string; slotAt
       throw error;
     }
   }
+  if (loop.archived_at) throw new HubError("This loop was deleted", 404);
   if (!loop.is_active) throw new HubError("This loop is inactive", 409);
   const open = await openRuns(loop.id, loop.workspace_id);
   const policy = loop.overlap_policy ?? "wait";
@@ -257,7 +258,7 @@ async function openDueLoop(loopId: string): Promise<boolean> {
   const loaded = await db.from("loops").select("*").eq("id", loopId).maybeSingle();
   if (loaded.error || !loaded.data) return false;
   const loop = loaded.data as Loop;
-  if (!loop.is_active || !loop.next_run_at || new Date(loop.next_run_at).getTime() > Date.now()) return false;
+  if (loop.archived_at || !loop.is_active || !loop.next_run_at || new Date(loop.next_run_at).getTime() > Date.now()) return false;
   const schedule = scheduleFromLoop(loop);
   if (schedule.kind === "manual" || !cronFor(schedule)) {
     await db.from("loops").update({ next_run_at: null }).eq("id", loop.id).eq("workspace_id", loop.workspace_id);
@@ -305,7 +306,7 @@ async function openActiveManualLoop(loopId: string): Promise<boolean> {
   const loaded = await db.from("loops").select("*").eq("id", loopId).maybeSingle();
   if (loaded.error || !loaded.data) return false;
   const loop = loaded.data as Loop;
-  if (!loop.is_active || !isManualLoop(loop)) return false;
+  if (loop.archived_at || !loop.is_active || !isManualLoop(loop)) return false;
   if (await runningRunId(loop.id, loop.workspace_id)) return false;
   try {
     await startLoop(loop.id);
@@ -319,14 +320,15 @@ async function openActiveManualLoop(loopId: string): Promise<boolean> {
 /** Worker cron, and a lazy fallback when an agent checks in. At most one new run if several windows were missed. */
 export async function startDueLoops(workspaceId?: string) {
   const now = new Date().toISOString();
-  let query = db.from("loops").select("id,slug,workspace_id").eq("is_active", true).lte("next_run_at", now);
+  let query = db.from("loops").select("id,slug,workspace_id,archived_at").eq("is_active", true).lte("next_run_at", now);
   if (workspaceId) query = query.eq("workspace_id", workspaceId);
   const { data, error } = await query;
   if (error) {
     console.error(JSON.stringify({ message: "due loops query failed", error: error.message }));
     return;
   }
-  for (const loop of data ?? []) {
+  for (const loop of (data ?? []) as { id: string; slug?: string; workspace_id?: string; archived_at?: string | null }[]) {
+    if (loop.archived_at) continue;
     try {
       const started = await openDueLoop(loop.id);
       if (started) console.log(JSON.stringify({ message: "loop started", slug: loop.slug, workspaceId: loop.workspace_id }));
@@ -334,14 +336,15 @@ export async function startDueLoops(workspaceId?: string) {
       console.error(JSON.stringify({ message: "loop start failed", slug: loop.slug, error: error instanceof Error ? error.message : String(error) }));
     }
   }
-  let manual = db.from("loops").select("id,slug,workspace_id").eq("is_active", true).eq("schedule_kind", "manual");
+  let manual = db.from("loops").select("id,slug,workspace_id,archived_at").eq("is_active", true).eq("schedule_kind", "manual");
   if (workspaceId) manual = manual.eq("workspace_id", workspaceId);
   const waiting = await manual;
   if (waiting.error) {
     console.error(JSON.stringify({ message: "manual loops query failed", error: waiting.error.message }));
     return;
   }
-  for (const loop of waiting.data ?? []) {
+  for (const loop of (waiting.data ?? []) as { id: string; slug?: string; workspace_id?: string; archived_at?: string | null }[]) {
+    if (loop.archived_at) continue;
     try {
       const started = await openActiveManualLoop(loop.id);
       if (started) console.log(JSON.stringify({ message: "manual loop started", slug: loop.slug, workspaceId: loop.workspace_id }));
@@ -402,13 +405,33 @@ export async function saveLoopSchedule(input: {
   return saved.data;
 }
 
+export async function archiveLoop(input: { userId: string; workspaceId: string; loopId: string }): Promise<{ id: string; archived_at: string }> {
+  await requireWorkspaceAdmin(input.userId, input.workspaceId);
+  const found = await db.from("loops").select("id, archived_at").eq("id", input.loopId).eq("workspace_id", input.workspaceId).maybeSingle();
+  if (found.error) throw new HubError(found.error.message, 500);
+  const loop = found.data as { id: string; archived_at?: string | null } | null;
+  if (!loop) throw new HubError("Not found", 404);
+  if (loop.archived_at) return { id: loop.id, archived_at: loop.archived_at };
+  const archivedAt = new Date().toISOString();
+  const saved = await db
+    .from("loops")
+    .update({ archived_at: archivedAt, is_active: false, next_run_at: null })
+    .eq("id", loop.id)
+    .eq("workspace_id", input.workspaceId)
+    .select("id, archived_at")
+    .single();
+  if (saved.error || !saved.data) throw new HubError(saved.error?.message ?? "Could not delete the loop", 500);
+  return saved.data as { id: string; archived_at: string };
+}
+
 export async function setLoopPaused(input: { userId: string; workspaceId: string; loopId: string; paused: boolean }) {
   await requireMembership(input.userId, input.workspaceId);
+  const loaded = await db.from("loops").select("*").eq("id", input.loopId).eq("workspace_id", input.workspaceId).maybeSingle();
+  if (loaded.error) throw new HubError(loaded.error.message, 500);
+  const loop = loaded.data as Loop | null;
+  if (!loop) throw new HubError("Not found", 404);
+  if (loop.archived_at) throw new HubError("This loop was deleted", 404);
   if (!input.paused) {
-    const loaded = await db.from("loops").select("*").eq("id", input.loopId).eq("workspace_id", input.workspaceId).maybeSingle();
-    if (loaded.error) throw new HubError(loaded.error.message, 500);
-    const loop = loaded.data as Loop | null;
-    if (!loop) throw new HubError("Not found", 404);
     if (isManualLoop(loop) && (loop.overlap_policy ?? "wait") === "wait" && (await runningRunId(loop.id, loop.workspace_id))) {
       throw new HubError("A run is already in progress. This loop waits until that run finishes.", 409);
     }
@@ -752,7 +775,7 @@ export async function listLoopDetail(input: { userId: string; workspaceId: strin
   await requireMembership(input.userId, input.workspaceId);
   const loop = await db.from("loops").select("*").eq("id", input.loopId).eq("workspace_id", input.workspaceId).maybeSingle();
   if (loop.error) throw new HubError(loop.error.message, 500);
-  if (!loop.data) throw new HubError("Not found", 404);
+  if (!loop.data || (loop.data as Loop).archived_at) throw new HubError("Not found", 404);
   const steps = await stepsFor(input.loopId, input.workspaceId);
   const runs = await db.from("loop_runs").select("*").eq("loop_id", input.loopId).eq("workspace_id", input.workspaceId).order("started_at", { ascending: false }).limit(100);
   if (runs.error) throw new HubError(runs.error.message, 500);

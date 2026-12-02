@@ -36,6 +36,7 @@ export interface WorkCard {
   abandonedCount: number
   abandonedAt: string | null
   abandonedBy: string | null
+  archived: boolean
 }
 
 /** Short label for a finished card. Failed work is not "done by" anyone. */
@@ -54,6 +55,7 @@ export interface BoardFilters {
   priority: string
   due: string
   q: string
+  view: string
 }
 
 export const EMPTY_FILTERS: BoardFilters = {
@@ -64,6 +66,7 @@ export const EMPTY_FILTERS: BoardFilters = {
   priority: "any",
   due: "any",
   q: "",
+  view: "active",
 }
 
 const OPEN_BOARD = new Set(["inbox", "assigned", "in_progress", "in_review"])
@@ -100,6 +103,9 @@ export function hubKind(task: { system_kind?: string | null; loop_run_id?: strin
 }
 
 export function matchesFilters(card: WorkCard, filters: BoardFilters, now = Date.now()): boolean {
+  if ((filters.view || "active") === "archived") {
+    if (!card.archived) return false
+  } else if (card.archived) return false
   if (filters.assignee !== "any" && card.assignee !== filters.assignee) return false
   if (filters.kind !== "any" && card.kind !== filters.kind) return false
   if (filters.loop !== "any" && card.loopId !== filters.loop) return false

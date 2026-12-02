@@ -6,6 +6,7 @@ import * as SwitchPrimitive from "@radix-ui/react-switch"
 import * as TooltipPrimitive from "@radix-ui/react-tooltip"
 import { Check, ChevronDown } from "lucide-react"
 import * as React from "react"
+import { AgentAvatar } from "@/components/agent-avatar"
 import { cn } from "@/lib/utils"
 
 interface MenuGuard {
@@ -183,6 +184,7 @@ export interface SelectOption {
   value: string
   label: string
   group?: string
+  avatar?: { name: string; url?: string | null; seed?: string }
 }
 
 export function Select({
@@ -211,6 +213,8 @@ export function Select({
     const key = option.group ?? ""
     groups.set(key, [...(groups.get(key) ?? []), option])
   }
+  const selected = options.find((option) => option.value === value)
+  const showAvatars = options.some((option) => option.avatar)
   return (
     <SelectPrimitive.Root
       value={value}
@@ -246,7 +250,10 @@ export function Select({
           }
         }}
       >
-        <SelectPrimitive.Value placeholder={placeholder} />
+        <span className="flex min-w-0 flex-1 items-center gap-2">
+          {selected?.avatar ? <AgentAvatar name={selected.avatar.name} avatarUrl={selected.avatar.url} seed={selected.avatar.seed} size="sm" /> : null}
+          <SelectPrimitive.Value placeholder={placeholder} />
+        </span>
         <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
       </SelectPrimitive.Trigger>
       <SelectPrimitive.Portal>
@@ -263,9 +270,10 @@ export function Select({
               <SelectPrimitive.Group key={group || "default"}>
                 {group ? <SelectPrimitive.Label className="px-3 py-1 text-xs text-muted-foreground">{group}</SelectPrimitive.Label> : null}
                 {items.map((option) => (
-                  <SelectPrimitive.Item key={option.value} value={option.value} className="flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-sm px-3 text-sm outline-none data-[highlighted]:bg-accent">
+                  <SelectPrimitive.Item key={option.value} value={option.value} className="flex min-h-11 cursor-pointer items-center gap-2 rounded-sm px-3 text-sm outline-none data-[highlighted]:bg-accent">
+                    {option.avatar ? <AgentAvatar name={option.avatar.name} avatarUrl={option.avatar.url} seed={option.avatar.seed} size="sm" /> : showAvatars ? <span className="size-5 shrink-0" /> : null}
                     <SelectPrimitive.ItemText>{option.label}</SelectPrimitive.ItemText>
-                    <SelectPrimitive.ItemIndicator>
+                    <SelectPrimitive.ItemIndicator className="ml-auto">
                       <Check className="size-4" />
                     </SelectPrimitive.ItemIndicator>
                   </SelectPrimitive.Item>

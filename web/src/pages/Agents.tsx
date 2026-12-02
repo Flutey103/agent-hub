@@ -358,7 +358,7 @@ function AgentProfile({
         overdue: pickup.overdue,
       }).body
     : null
-  const onTheirBoard = (assigned.data ?? []).filter((task) => task.assignee_agent_id === agent.id || task.claimed_by === agent.id)
+  const onTheirBoard = (assigned.data ?? []).filter((task) => !task.archived_at && (task.assignee_agent_id === agent.id || task.claimed_by === agent.id))
   const advice = loadMismatch({
     agent,
     loops: loopList.data ?? [],

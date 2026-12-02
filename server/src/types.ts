@@ -101,6 +101,7 @@ export interface Task {
   review_round?: number;
   dedupe_key?: string | null;
   legacy_board_task_id?: string | null;
+  archived_at?: string | null;
 }
 
 export interface Artifact {
@@ -145,6 +146,7 @@ export interface Loop {
   schedule_timezone?: string | null;
   overlap_policy?: "wait" | "stack";
   max_queued?: number;
+  archived_at?: string | null;
   stages: LoopStage[];
 }
 

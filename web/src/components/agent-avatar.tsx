@@ -19,6 +19,12 @@ const SIZES = {
   lg: "size-10 text-sm",
 }
 
+export function personName(email: string | null, fallback = "Me"): string {
+  const local = email?.split("@")[0]?.replace(/[._-]+/g, " ").trim()
+  if (!local) return fallback
+  return local.replace(/\b\w/g, (letter) => letter.toUpperCase())
+}
+
 export function agentInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean)
   if (parts.length === 0) return "?"

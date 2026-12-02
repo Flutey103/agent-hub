@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query"
-import { ArrowLeft } from "lucide-react"
+import { Archive, ArchiveRestore, ArrowLeft } from "lucide-react"
 import { useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { toast } from "sonner"
@@ -7,6 +7,7 @@ import { productName } from "../../../shared/brand"
 import { AgentAvatar, AgentIdentity, findAgent } from "@/components/agent-avatar"
 import { DeleteIconButton } from "@/components/delete-icon-button"
 import { KnowledgeLinks } from "@/components/knowledge-links"
+import { TaskDocuments } from "@/components/task-documents"
 import { MarkdownView } from "@/components/markdown-view"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { Button } from "@/components/ui/button"
@@ -99,6 +100,21 @@ export default function TaskDetailPage() {
     }
   }
 
+  async function archive(archived: boolean) {
+    if (locked(archived ? "Archiving a task" : "Restoring a task")) return
+    setBusy(true)
+    try {
+      await serverSend("POST", `/workspaces/${workspaceId}/tasks/${task!.id}/archive`, { archived })
+      await qc.invalidateQueries({ queryKey: ["task", workspaceId, id] })
+      await refreshWork(qc)
+      toast(archived ? "Archived" : "Restored to the board")
+    } catch (archiveError) {
+      toast.error((archiveError as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function cancel() {
     if (locked("Cancelling")) return
     setBusy(true)
@@ -129,7 +145,19 @@ export default function TaskDetailPage() {
         <div>
           <div className="flex items-start justify-between gap-2">
             <h1 className="text-xl font-semibold tracking-tight">{task.title}</h1>
-            {canDelete ? <DeleteIconButton label="Delete task" onClick={() => setDeleteOpen(true)} /> : null}
+            <div className="flex shrink-0 items-center">
+              {task.status === "done" || task.status === "cancelled" ? (
+                <button
+                  type="button"
+                  className="inline-flex size-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
+                  aria-label={task.archived_at ? "Restore task" : "Archive task"}
+                  onClick={() => void archive(!task.archived_at)}
+                >
+                  {task.archived_at ? <ArchiveRestore className="size-4" /> : <Archive className="size-4" />}
+                </button>
+              ) : null}
+              {canDelete ? <DeleteIconButton label="Delete task" onClick={() => setDeleteOpen(true)} /> : null}
+            </div>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
             <StatusLabel status={task.status} />
@@ -154,6 +182,7 @@ export default function TaskDetailPage() {
           </div>
         </div>
         <KnowledgeLinks entityType="task" entityId={task.id} inherit={["workspace", "board"]} title="Knowledge for this task" />
+        <TaskDocuments task={task} />
         <section className="rounded-lg border p-4">
           <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Brief</h2>
           <p className="mt-2 text-sm whitespace-pre-wrap">{task.brief}</p>

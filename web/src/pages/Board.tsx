@@ -1,12 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { Check, CircleCheck, MessageSquare, Paperclip, Plus } from "lucide-react"
+import { Archive, ArchiveRestore, Check, CircleCheck, MessageSquare, Paperclip, Plus } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
 import { BOARD_COLUMNS, EMPTY_FILTERS, boardTaskIsOpen, columnForBoard, columnForHub, countFor, doneByLabel, hubKind, matchesFilters, statusChoices, type BoardColumnId, type BoardFilters, type StatusChoice, type WorkCard } from "../../../shared/board-columns"
 import { completionEventsFromActivity, handedToAiTrend, summarizeBoardWeeks } from "../../../shared/board-metrics"
 import { productName } from "../../../shared/brand"
-import { AgentAvatar, AgentIdentity } from "@/components/agent-avatar"
+import { AgentAvatar, AgentIdentity, personName } from "@/components/agent-avatar"
 import { ColumnScroller, scrollBoardColumn } from "@/components/column-scroller"
 import { KnowledgeLinks } from "@/components/knowledge-links"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
@@ -41,7 +41,7 @@ const SOURCE_LABEL: Record<BoardTaskSource, string> = {
 
 export default function BoardPage() {
   usePageTitle(`Board — ${productName}`)
-  const { workspaceId, userId, demo, email } = useWorkspace()
+  const { workspaceId, userId, demo, email, displayName, avatarUrl } = useWorkspace()
   const paths = usePaths()
   const navigate = useNavigate()
   const qc = useQueryClient()
@@ -179,6 +179,22 @@ export default function BoardPage() {
 
   async function refresh() {
     await Promise.all([qc.invalidateQueries({ queryKey: ["board"] }), qc.invalidateQueries({ queryKey: ["board-events"] })])
+  }
+
+  async function archiveCard(card: WorkCard, archived: boolean) {
+    if (locked(archived ? "Archiving a task" : "Restoring a task")) return
+    const taskKey = ["tasks", workspaceId, demo] as const
+    const snapshot = qc.getQueryData<Task[]>(taskKey)
+    const stamp = archived ? new Date().toISOString() : null
+    qc.setQueryData<Task[]>(taskKey, (current) => current?.map((item) => (item.id === card.id ? { ...item, archived_at: stamp } : item)))
+    try {
+      await serverSend("POST", `/workspaces/${workspaceId}/tasks/${card.id}/archive`, { archived })
+      await refreshWork(qc)
+      toast(archived ? "Archived" : "Restored to the board")
+    } catch (error) {
+      qc.setQueryData(taskKey, snapshot)
+      toast.error((error as Error).message)
+    }
   }
 
   async function assignHub(card: WorkCard, choice: "me" | "unassigned" | string) {
@@ -332,6 +348,7 @@ export default function BoardPage() {
                             else if (task) void quickAssign(task, choice)
                           }}
                           onStatus={(choice, note) => void changeStatus(card, task, choice, note)}
+                          onArchive={(archived) => void archiveCard(card, archived)}
                         />
                       )
                     })}
@@ -404,6 +421,7 @@ function WorkCardView({
   onOpen,
   onAssign,
   onStatus,
+  onArchive,
 }: {
   card: WorkCard
   task?: BoardTask
@@ -415,6 +433,7 @@ function WorkCardView({
   onOpen: () => void
   onAssign: (choice: "me" | "unassigned" | string) => void
   onStatus: (choice: StatusChoice, note?: string) => void
+  onArchive: (archived: boolean) => void
 }) {
   const paths = usePaths()
   const [noteFor, setNoteFor] = useState<StatusChoice | null>(null)
@@ -425,6 +444,7 @@ function WorkCardView({
   const fileIds = new Set(files.map((file) => file.id))
   const comments = (signals?.comments ?? []).filter((comment) => comment.root && fileIds.has(comment.fileId)).length
   const choices = statusChoices(card)
+  const canArchive = (card.kind === "task" || card.kind === "board") && ["done", "cancelled", "dismissed"].includes(card.rawStatus)
   const finishingAgent = roster.find((agent) => agent.id === (card.kind === "board" ? task?.assignee_agent_id : card.completedByAgentId))
   const finishedBy = doneByLabel({
     rawStatus: card.kind === "board" ? (task?.status === "done" ? "done" : card.rawStatus) : card.rawStatus,
@@ -434,7 +454,20 @@ function WorkCardView({
   return (
     <article className="relative min-w-0 rounded-lg border">
       {card.movable && userId && (card.kind === "task" || task) ? <QuickAssign card={card} agents={agents} roster={roster} email={email} userId={userId} onAssign={onAssign} /> : null}
-      <button type="button" onClick={onOpen} className={cn("block w-full min-w-0 p-3 text-left hover:bg-accent", card.movable && "pr-12")}>
+      {canArchive ? (
+        <button
+          type="button"
+          className="absolute top-1 right-1 z-10 inline-flex size-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
+          aria-label={card.archived ? "Restore task" : "Archive task"}
+          onClick={(event) => {
+            event.stopPropagation()
+            onArchive(!card.archived)
+          }}
+        >
+          {card.archived ? <ArchiveRestore className="size-4" /> : <Archive className="size-4" />}
+        </button>
+      ) : null}
+      <button type="button" onClick={onOpen} className={cn("block w-full min-w-0 p-3 text-left hover:bg-accent", (card.movable || canArchive) && "pr-12")}>
         <div className="text-sm font-medium">{card.title}</div>
         {card.detail ? <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{card.detail}</p> : null}
         <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
@@ -553,15 +586,22 @@ function FilterBar({
   onOpenChange: (open: boolean) => void
   onChange: (filters: BoardFilters) => void
 }) {
+  const { email, userId, displayName, avatarUrl } = useWorkspace()
+  const me = displayName || personName(email)
   const assigneeOptions = [
     { value: "any", label: `Anyone (${countFor(cards, filters, "assignee", "any")})` },
-    { value: "me", label: `Me (${countFor(cards, filters, "assignee", "me")})` },
+    { value: "me", label: `Me (${countFor(cards, filters, "assignee", "me")})`, avatar: { name: me, url: avatarUrl, seed: userId ?? "me" } },
     { value: "unassigned", label: `Unassigned (${countFor(cards, filters, "assignee", "unassigned")})` },
-    ...agents.map((agent) => ({ value: agent.id, label: `${agent.name} (${countFor(cards, filters, "assignee", agent.id)})` })),
+    ...agents.map((agent) => ({ value: agent.id, label: `${agent.name} (${countFor(cards, filters, "assignee", agent.id)})`, avatar: { name: agent.name, url: agent.avatar_url, seed: agent.id } })),
   ]
   const fields = (
     <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-      <Input value={filters.q} onChange={(event) => onChange({ ...filters, q: event.target.value })} placeholder="Search" aria-label="Search the board" />
+      <div className="flex gap-2 sm:col-span-2 lg:col-span-3">
+        <Input className="min-w-0 flex-1" value={filters.q} onChange={(event) => onChange({ ...filters, q: event.target.value })} placeholder="Search" aria-label="Search the board" />
+        <Button type="button" variant={filters.view === "archived" ? "secondary" : "outline"} className="shrink-0" onClick={() => onChange({ ...filters, view: filters.view === "archived" ? "active" : "archived" })}>
+          Archived
+        </Button>
+      </div>
       <Select value={filters.assignee} onValueChange={(assignee) => onChange({ ...filters, assignee })} options={assigneeOptions} />
       <Select value={filters.kind} onValueChange={(kind) => onChange({ ...filters, kind })} options={KIND_OPTIONS.map((option) => ({ ...option, label: `${option.label} (${countFor(cards, filters, "kind", option.value)})` }))} />
       <Select value={filters.loop} onValueChange={(loop) => onChange({ ...filters, loop })} options={[{ value: "any", label: `Any loop (${countFor(cards, filters, "loop", "any")})` }, ...loops.map((loop) => ({ value: loop.id, label: `${loop.name} (${countFor(cards, filters, "loop", loop.id)})` }))]} />
@@ -575,6 +615,7 @@ function FilterBar({
     <div className="mb-4 space-y-2">
       <div className="hidden md:block">{fields}</div>
       <div className="flex flex-wrap gap-2 md:hidden">
+        <Button type="button" variant={filters.view === "archived" ? "secondary" : "outline"} onClick={() => onChange({ ...filters, view: filters.view === "archived" ? "active" : "archived" })}>Archived</Button>
         <Button variant="outline" onClick={() => onOpenChange(true)}>Filters{active.length ? ` (${active.length})` : ""}</Button>
         {active.map((key) => (
           <button key={key} type="button" className="min-h-11 rounded-full border px-3 text-sm" onClick={() => onChange({ ...filters, [key]: EMPTY_FILTERS[key] })}>
@@ -640,6 +681,7 @@ function buildCards(input: {
       abandonedCount: task.abandoned_count ?? 0,
       abandonedAt: task.last_abandoned_at ?? null,
       abandonedBy: task.last_abandoned_by ?? null,
+      archived: false,
     })
   }
   const seen = new Set(input.hub.map((task) => task.id))
@@ -689,6 +731,7 @@ function buildCards(input: {
       abandonedCount: task.abandoned_count ?? 0,
       abandonedAt: task.last_abandoned_at ?? null,
       abandonedBy: task.last_abandoned_by ?? null,
+      archived: Boolean(task.archived_at),
     })
   }
   for (const approval of input.approvals) {
@@ -714,6 +757,7 @@ function buildCards(input: {
       abandonedCount: 0,
       abandonedAt: null,
       abandonedBy: null,
+      archived: false,
     })
   }
   return cards.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
@@ -733,11 +777,6 @@ function assignmentPatch(choice: "me" | "unassigned" | string, userId: string): 
   if (choice === "unassigned") return { status: "inbox", assignee_agent_id: null, assignee_user_id: null, claimed_by: null, lease_expires_at: null }
   if (choice === "me") return { status: "assigned", assignee_agent_id: null, assignee_user_id: userId, claimed_by: null, lease_expires_at: null }
   return { status: "assigned", assignee_agent_id: choice, assignee_user_id: null, claimed_by: null, lease_expires_at: null }
-}
-
-function personName(email: string | null): string {
-  const local = email?.split("@")[0]?.replace(/[._-]+/g, " ").trim()
-  return local || "Me"
 }
 
 function QuickAssign({
@@ -817,7 +856,7 @@ function TaskDialog({
   onDelete: (task: BoardTask) => Promise<void>
 }) {
   const paths = usePaths()
-  const { workspaceId, demo } = useWorkspace()
+  const { workspaceId, demo, email, userId, displayName, avatarUrl } = useWorkspace()
   const attached = useQuery({
     queryKey: ["board-task-files", workspaceId, task?.id, demo],
     enabled: Boolean(task) && !demo,
@@ -833,14 +872,15 @@ function TaskDialog({
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const closed = task === null || task.status === "done" || task.status === "dismissed"
+  const me = displayName || personName(email)
   const options = [
     { value: "unassigned", label: "Unassigned" },
-    { value: "me", label: "Me" },
-    ...agents.map((agent) => ({ value: agent.id, label: agent.name })),
+    { value: "me", label: "Me", avatar: { name: me, url: avatarUrl, seed: userId ?? "me" } },
+    ...agents.map((agent) => ({ value: agent.id, label: agent.name, avatar: { name: agent.name, url: agent.avatar_url, seed: agent.id } })),
   ]
   if (task?.assignee_agent_id && !options.some((option) => option.value === task.assignee_agent_id)) {
     const current = roster.find((agent) => agent.id === task.assignee_agent_id)
-    options.push({ value: task.assignee_agent_id, label: current ? `${current.name} (inactive)` : "Assistant" })
+    options.push({ value: task.assignee_agent_id, label: current ? `${current.name} (inactive)` : "Assistant", avatar: current ? { name: current.name, url: current.avatar_url, seed: current.id } : undefined })
   }
 
   async function run(action: () => Promise<void>) {

@@ -24,9 +24,10 @@ export default function HomePage() {
   if (tasks.isLoading || agents.isLoading) return <LoadingBlock />
   if (tasks.error) return <ErrorText message={tasks.error.message} />
   const all = tasks.data ?? []
-  const needs = all.filter((task) => task.status === "awaiting_human")
-  const running = all.filter((task) => task.status === "claimed" || task.status === "in_review")
-  const done = all.filter((task) => task.status === "done" && isToday(task.completed_at))
+  const visible = all.filter((task) => !task.archived_at)
+  const needs = visible.filter((task) => task.status === "awaiting_human")
+  const running = visible.filter((task) => task.status === "claimed" || task.status === "in_review")
+  const done = visible.filter((task) => task.status === "done" && isToday(task.completed_at))
   const agentRows = agents.data ?? []
 
   return (

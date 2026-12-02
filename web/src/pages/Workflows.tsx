@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query"
+import { MoreHorizontal } from "lucide-react"
 import { useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
 import { toast } from "sonner"
@@ -6,6 +7,7 @@ import { productName } from "../../../shared/brand"
 import { ActivateSwitch } from "@/components/activate-switch"
 import { Button } from "@/components/ui/button"
 import { Field, Input } from "@/components/ui/input"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/menu"
 import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { cadenceHours, serviceSuggestion, serviceWindow } from "../../../shared/service-flag"
@@ -16,13 +18,14 @@ import { usePreviewLock } from "@/lib/task-actions"
 import { loopCard } from "@/lib/loop-status"
 import { timeAgo } from "@/lib/types"
 import { usePageTitle } from "@/lib/utils"
-import { usePaths, useWorkspace } from "@/lib/workspace"
+import { useCanAdmin, usePaths, useWorkspace } from "@/lib/workspace"
 
 export default function WorkflowsPage() {
   usePageTitle(`Loops — ${productName}`)
   const paths = usePaths()
   const navigate = useNavigate()
   const { workspaceId } = useWorkspace()
+  const canAdmin = useCanAdmin()
   const qc = useQueryClient()
   const locked = usePreviewLock()
   const loops = useLoops()
@@ -33,6 +36,7 @@ export default function WorkflowsPage() {
   const [open, setOpen] = useState(false)
   const [name, setName] = useState("")
   const [busy, setBusy] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null)
 
   async function create() {
     if (locked("Creating a loop")) return
@@ -48,6 +52,21 @@ export default function WorkflowsPage() {
       setOpen(false)
       setName("")
       navigate(paths.loop(created.loop.id))
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function removeLoop() {
+    if (!deleting || locked("Deleting a loop")) return
+    setBusy(deleting.id)
+    try {
+      await serverPost(`/workspaces/${workspaceId}/loops/${deleting.id}/archive`)
+      await qc.invalidateQueries({ queryKey: ["loops"] })
+      toast("Loop deleted")
+      setDeleting(null)
     } catch (error) {
       toast.error((error as Error).message)
     } finally {
@@ -134,9 +153,23 @@ export default function WorkflowsPage() {
                   </div>
                   <div className="flex flex-col gap-2 sm:items-end">
                     <ActivateSwitch active={loop.is_active} disabled={busy === loop.id} onChange={(active) => void setActive(loop.id, active, agent?.name ?? null, warning)} />
-                    <Button variant="outline" className="w-full sm:w-auto" asChild>
-                      <Link to={paths.loop(loop.id)}>Open</Link>
-                    </Button>
+                    <div className="flex w-full gap-2 sm:w-auto">
+                      <Button variant="outline" className="min-h-11 flex-1 sm:flex-none" asChild>
+                        <Link to={paths.loop(loop.id)}>Open</Link>
+                      </Button>
+                      {canAdmin ? (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button variant="outline" size="icon" className="size-11 shrink-0" aria-label={`Actions for ${loop.name}`}>
+                              <MoreHorizontal className="size-4" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem onSelect={() => setDeleting({ id: loop.id, name: loop.name })}>Delete</DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      ) : null}
+                    </div>
                   </div>
                 </div>
               </article>
@@ -144,6 +177,12 @@ export default function WorkflowsPage() {
           })}
         </div>
       )}
+      <ResponsiveDialog open={Boolean(deleting)} onOpenChange={(next) => !next && setDeleting(null)} title={`Delete ${deleting?.name ?? "this loop"}?`} description="The loop leaves the list. Assistants will not see it, and no new run will be scheduled. Runs, files, and tasks that already exist stay.">
+        <div className="grid gap-2">
+          <Button variant="destructive" className="w-full" disabled={busy === deleting?.id} onClick={() => void removeLoop()}>Delete loop</Button>
+          <Button variant="outline" className="w-full" onClick={() => setDeleting(null)}>Keep it</Button>
+        </div>
+      </ResponsiveDialog>
       <ResponsiveDialog open={open} onOpenChange={setOpen} title="New loop" description="Name it first. You will add steps on the next screen.">
         <div className="space-y-3">
           <Field label="Name">

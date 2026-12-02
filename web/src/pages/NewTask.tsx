@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Field, Input, Textarea } from "@/components/ui/input"
 import { Select } from "@/components/ui/menu"
 import { PageHeader } from "@/components/ui-bits"
+import { personName } from "@/components/agent-avatar"
 import { DocumentPicker } from "@/components/document-picker"
 import { useAgents } from "@/lib/queries"
 import { serverSend } from "@/lib/api"
@@ -18,7 +19,7 @@ export default function NewTaskPage() {
   const navigate = useNavigate()
   const paths = usePaths()
   const qc = useQueryClient()
-  const { workspaceId } = useWorkspace()
+  const { workspaceId, email, userId, displayName, avatarUrl } = useWorkspace()
   const locked = usePreviewLock()
   const { data: agents = [] } = useAgents()
   const [params] = useSearchParams()
@@ -38,10 +39,11 @@ export default function NewTaskPage() {
     else if (preset && agents.some((agent) => agent.id === preset)) setRoute(`agent:${preset}`)
   }, [preset, agents])
 
+  const me = displayName || personName(email)
   const routeOptions = [
     { value: "any", label: "Any assistant" },
-    { value: "human", label: "Me" },
-    ...agents.map((agent) => ({ value: `agent:${agent.id}`, label: agent.name, group: "Specific assistant" })),
+    { value: "human", label: "Me", avatar: { name: me, url: avatarUrl, seed: userId ?? email ?? "me" } },
+    ...agents.map((agent) => ({ value: `agent:${agent.id}`, label: agent.name, group: "Specific assistant", avatar: { name: agent.name, url: agent.avatar_url, seed: agent.id } })),
   ]
 
   async function submit(event: FormEvent) {

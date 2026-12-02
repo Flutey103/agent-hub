@@ -14,9 +14,9 @@ import { listCheckInEstimates } from "./check-in-visits.js";
 import { db, HubError } from "./db.js";
 import { ConfigError } from "./env.js";
 import { addFileComment, listFileComments, setCommentResolved } from "./file-comments.js";
-import { approveLoopApproval, completeHumanTask, createNamedLoop, dismissLoopDelivery, listLoopDetail, listOpenApprovals, requestLoopDeliveryChanges, requestRework, respondToLoopApproval, saveLoopSchedule, saveLoopSteps, setLoopPaused, startLoop } from "./loops.js";
+import { approveLoopApproval, archiveLoop, completeHumanTask, createNamedLoop, dismissLoopDelivery, listLoopDetail, listOpenApprovals, requestLoopDeliveryChanges, requestRework, respondToLoopApproval, saveLoopSchedule, saveLoopSteps, setLoopPaused, startLoop } from "./loops.js";
 import { acceptInviteAsNewUser, acceptInviteAsSignedIn, createInvite, listInvites, listPeople, previewInvite, promoteMember, reissueInvite, removeMember, renameWorkspace, revokeInvite } from "./invites.js";
-import { approveTaskRequest, cancelHumanTask, createHumanTask, declineTaskRequest, dismissHumanTask, editHumanTask, finishHumanTask, listTaskRequestsForUser, markTaskRequestSeen, moveHumanTask, requestHumanChanges, sendHumanTaskBack, updateAgentFields, withdrawTaskRequest } from "./task-requests.js";
+import { approveTaskRequest, cancelHumanTask, createHumanTask, declineTaskRequest, dismissHumanTask, editHumanTask, finishHumanTask, listTaskRequestsForUser, markTaskRequestSeen, moveHumanTask, requestHumanChanges, sendHumanTaskBack, setTaskArchived, updateAgentFields, withdrawTaskRequest } from "./task-requests.js";
 import type { ScheduleKind } from "../../shared/loop-schedule.js";
 import { handleMcp } from "./mcp.js";
 import { handleAuthorize } from "./oauth.js";
@@ -294,6 +294,23 @@ api.post("/workspaces/:workspaceId/tasks/:taskId/cancel", async (c) => {
   try {
     await cancelHumanTask(user.id, c.req.param("workspaceId"), c.req.param("taskId"));
     return c.json({ ok: true });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/tasks/:taskId/archive", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    return c.json(await setTaskArchived({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      taskId: c.req.param("taskId"),
+      archived: body.archived !== false,
+    }));
   } catch (error) {
     return toolError(c, error);
   }
@@ -1202,6 +1219,16 @@ api.post("/workspaces/:workspaceId/loops/:loopId/schedule", async (c) => {
         },
       }),
     );
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/loops/:loopId/archive", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await archiveLoop({ userId: user.id, workspaceId: c.req.param("workspaceId"), loopId: c.req.param("loopId") }));
   } catch (error) {
     return toolError(c, error);
   }
