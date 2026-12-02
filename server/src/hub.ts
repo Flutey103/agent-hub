@@ -150,7 +150,7 @@ export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolea
       capability: t.assignee_capability,
       due_at: t.due_at,
       lease_expires_at: t.lease_expires_at,
-      brief_preview: (t.expected_output && !t.brief.includes("Expected output:") ? `${OUTPUT_EXPECTATION[asKind(t.expected_output)]}\n${t.brief}` : t.brief).slice(0, 240),
+      brief_preview: briefPreview(t.brief, t.expected_output),
       expected_output: t.expected_output ?? null,
       output_spec: t.output_spec ?? null,
       kind: t.system_kind ? t.system_kind : t.loop_run_id ? ("loop_step" as const) : t.parent_task_id && t.request_id ? ("review" as const) : ("queue" as const),
@@ -284,13 +284,24 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
       open_comments: loop.open_comments,
       rework_notes: loop.rework_notes,
       rework_count: loop.rework_count,
+      previous_output: loop.previous_output,
     },
     inputs: built.inputs,
-    instructions: loop.next_is_approval
+    instructions: loop.previous_output?.items?.length
+      ? "The picked items in previous_output, and the same list in the brief and instructions, are the input for this step. Do not redo items that were not picked. Read knowledge.required, then finish with complete_task or submit_for_approval. Call release_task with a reason if you cannot do it."
+      : loop.next_is_approval
       ? "This is a loop step. Read knowledge.required, the instructions, earlier steps, files, comments (open ones are flagged), and any rework note. Save files with put_loop_file. The next step is a person's approval: call submit_for_approval with a summary they can read."
       : "This is a loop step. Read knowledge.required, the instructions, earlier steps, files, comments (open ones are flagged), and any rework note. Save files with put_loop_file. Finish with complete_task. The summary is given to the next step.",
     knowledge,
   }, design);
+}
+
+function briefPreview(brief: string, expected?: string | null): string {
+  const text = expected && !brief.includes("Expected output:") ? `${OUTPUT_EXPECTATION[asKind(expected)]}\n${brief}` : brief;
+  const marker = "Previous output:";
+  const at = text.indexOf(marker);
+  if (at === -1) return text.slice(0, 240);
+  return `${text.slice(0, 160).trim()}\n\n${text.slice(at)}`.slice(0, 4000);
 }
 
 function attachDesign<T extends { instructions: string }>(payload: T, design: Awaited<ReturnType<typeof logosForClaim>>): T & { design: Awaited<ReturnType<typeof logosForClaim>> } {

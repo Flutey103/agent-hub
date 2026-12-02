@@ -4,9 +4,11 @@ import { useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
+import { dedupeBrief } from "../../../shared/loop-output"
 import { AgentAvatar, AgentIdentity, findAgent } from "@/components/agent-avatar"
 import { DeleteIconButton } from "@/components/delete-icon-button"
 import { KnowledgeLinks } from "@/components/knowledge-links"
+import { PickedItems } from "@/components/picked-items"
 import { TaskDocuments } from "@/components/task-documents"
 import { StepOutput } from "@/components/step-output"
 import { MarkdownView } from "@/components/markdown-view"
@@ -182,12 +184,13 @@ export default function TaskDetailPage() {
             <span>Updated {timeAgo(task.updated_at)}</span>
           </div>
         </div>
+        <PickedItems task={task} />
         <KnowledgeLinks entityType="task" entityId={task.id} inherit={["workspace", "board"]} title="Knowledge for this task" />
         <StepOutput task={task} />
         <TaskDocuments task={task} />
         <section className="rounded-lg border p-4">
           <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Brief</h2>
-          <p className="mt-2 text-sm whitespace-pre-wrap">{task.brief}</p>
+          <p className="mt-2 text-sm whitespace-pre-wrap">{dedupeBrief(task.brief)}</p>
           {task.acceptance_criteria ? (
             <>
               <h2 className="mt-4 text-xs font-medium tracking-wide text-muted-foreground uppercase">Acceptance</h2>

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseCsv } from "../../shared/loop-output.js";
+import { dedupeBrief, parseCsv, picksFromBrief } from "../../shared/loop-output.js";
 import { HubError, setDbForTests } from "../src/db.js";
+import * as hub from "../src/hub.js";
 import { assertFileSignature } from "../src/loop-files.js";
 import { approveLoopApproval, putLoopChecklist, saveLoopSteps } from "../src/loops.js";
 import type { Agent } from "../src/types.js";
@@ -87,18 +88,59 @@ test("a checklist step must be followed by an approval, and zero picks are sent 
       () => approveLoopApproval({ userId: USER, workspaceId: WS, approvalId: "appr-1", picks: [] }),
       (error: unknown) => error instanceof HubError && error.status === 409,
     );
+    const checklist = memory.rows("tasks").find((row) => row.id === taskId);
+    if (checklist) {
+      checklist.result_summary = "Ten posts were drafted for review.";
+      checklist.output_spec = { min_items: 1, max_items: 5, pick: "multi", allow_edits: true };
+    }
+    const approval = memory.rows("loop_approvals").find((row) => row.id === "appr-1");
+    if (approval) approval.summary = "Ten posts were drafted for review.";
     await approveLoopApproval({
       userId: USER,
       workspaceId: WS,
       approvalId: "appr-1",
-      picks: [{ id: "a", selected: true }, { id: "b", selected: false }],
+      picks: [{ id: "a", selected: true, edited_title: "Publish the revised note", edited_body: "Edited body", note: "Lead with the date" }, { id: "b", selected: false }],
     });
     const items = memory.rows("loop_checklist_items");
     assert.equal(items.find((row) => row.agent_item_id === "a")?.selected, true);
     assert.equal(items.find((row) => row.agent_item_id === "b")?.selected, false);
     const next = memory.rows("tasks").find((row) => row.id !== taskId && row.loop_run_id === "run-1");
-    assert.match(String(next?.brief ?? ""), /Publish the note/);
-    assert.doesNotMatch(String(next?.brief ?? ""), /Skip the recap/);
+    const brief = String(next?.brief ?? "");
+    assert.match(brief, /Publish the revised note/);
+    assert.match(brief, /Edited body/);
+    assert.match(brief, /Lead with the date/);
+    assert.match(brief, /These picked items are the input/);
+    assert.doesNotMatch(brief, /Skip the recap/);
+    assert.equal(brief.split("Ten posts were drafted for review.").length - 1, 1);
+    assert.doesNotMatch(brief, /Approval 2/);
+    const repeated = "--- Earlier steps ---\nDraft\nTen posts were drafted for review.\n\nApproval 2\nTen posts were drafted for review.";
+    assert.doesNotMatch(dedupeBrief(repeated), /Approval 2/);
+    assert.match(dedupeBrief(repeated), /Draft/);
+    assert.equal(picksFromBrief(brief)[0]?.title, "Publish the revised note");
+    assert.equal(picksFromBrief(brief)[0]?.body, "Edited body");
+    assert.doesNotMatch(dedupeBrief(`${brief}`), /Approval 2/);
+    const listed = await hub.listMyTasks(agent);
+    const preview = listed.find((row) => row.id === next?.id) as { brief_preview?: string; previous_output?: { items?: { title: string }[] } } | undefined;
+    assert.match(String(preview?.brief_preview ?? ""), /Publish the revised note/);
+    assert.equal(preview?.previous_output?.items?.[0]?.title, "Publish the revised note");
+    const claim = await hub.claimTask(agent, { task_id: String(next?.id) });
+    const payload = claim.task as unknown as {
+      brief: string
+      instructions: string
+      previous_output: { kind: string; items: { title: string; body: string; note: string | null; edited_title: string | null; edited_body: string | null }[] }
+    };
+    assert.equal(payload.previous_output.kind, "checklist");
+    assert.equal(payload.previous_output.items.length, 1);
+    assert.equal(payload.previous_output.items[0].title, "Publish the revised note");
+    assert.equal(payload.previous_output.items[0].body, "Edited body");
+    assert.equal(payload.previous_output.items[0].note, "Lead with the date");
+    assert.equal(payload.previous_output.items[0].edited_title, "Publish the revised note");
+    assert.equal(payload.previous_output.items[0].edited_body, "Edited body");
+    assert.match(payload.brief, /Publish the revised note/);
+    assert.doesNotMatch(payload.brief, /Skip the recap/);
+    assert.match(payload.instructions, /These picked items are the input/);
+    assert.match(payload.instructions, /Publish the revised note/);
+    assert.match(claim.instructions, /previous_output/);
   } finally {
     setDbForTests(null);
   }

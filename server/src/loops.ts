@@ -635,14 +635,31 @@ async function openStep(loop: Loop, run: LoopRun, steps: LoopStepRow[], step: Lo
 async function earlierNotes(workspaceId: string, runId: string): Promise<{ title: string; summary: string }[]> {
   const tasks = await db.from("tasks").select("title, result_summary, stage_index").eq("workspace_id", workspaceId).eq("loop_run_id", runId).order("stage_index");
   if (tasks.error) throw new HubError(tasks.error.message, 500);
-  const notes = ((tasks.data ?? []) as { title: string; result_summary: string | null; stage_index: number | null }[])
-    .filter((row) => row.result_summary)
-    .map((row) => ({ title: row.title, summary: row.result_summary as string }));
+  const seen = new Set<string>();
+  const notes: { title: string; summary: string }[] = [];
+  for (const row of (tasks.data ?? []) as { title: string; result_summary: string | null }[]) {
+    const summary = row.result_summary?.trim() ?? "";
+    if (!summary || seen.has(summary)) continue;
+    seen.add(summary);
+    notes.push({ title: row.title, summary });
+  }
   const approvals = await db.from("loop_approvals").select("summary, response, status, step_position").eq("workspace_id", workspaceId).eq("loop_run_id", runId).order("step_position");
   if (approvals.error) throw new HubError(approvals.error.message, 500);
   for (const row of (approvals.data ?? []) as { summary: string; response: string | null; status: string; step_position: number }[]) {
     if (row.status === "open") continue;
-    notes.push({ title: `Approval ${row.step_position + 1}`, summary: row.response ? `${row.summary}\n${row.response}` : row.summary });
+    const summary = row.summary.trim();
+    const response = row.response?.trim() ?? "";
+    if (seen.has(summary)) {
+      if (response && !seen.has(response)) {
+        seen.add(response);
+        notes.push({ title: `Approval ${row.step_position + 1}`, summary: response });
+      }
+      continue;
+    }
+    const text = response ? `${summary}\n${response}` : summary;
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    notes.push({ title: `Approval ${row.step_position + 1}`, summary: text });
   }
   return notes;
 }
@@ -653,7 +670,13 @@ async function previousOutput(task: Task): Promise<PreviousOutput> {
     const items = await db.from("loop_checklist_items").select("title, body, edited_title, edited_body, note, selected").eq("task_id", task.id).eq("workspace_id", task.workspace_id);
     const picked = ((items.data ?? []) as { title: string; body: string; edited_title?: string | null; edited_body?: string | null; note?: string | null; selected?: boolean | null }[])
       .filter((item) => item.selected === true)
-      .map((item) => ({ title: item.edited_title || item.title, body: item.edited_body || item.body, note: item.note ?? null }));
+      .map((item) => ({
+        title: item.edited_title?.trim() || item.title,
+        body: item.edited_body?.trim() || item.body,
+        note: item.note ?? null,
+        edited_title: item.edited_title ?? null,
+        edited_body: item.edited_body ?? null,
+      }));
     return { kind, text: task.result_summary, files: [], items: picked };
   }
   if (kind === "brief") return { kind, text: task.result_summary, files: [], items: [] };
@@ -743,7 +766,8 @@ async function openAgentStep(
   const notes = await earlierNotes(loop.workspace_id, run.id);
   const previous = from ? await previousOutput(from) : null;
   const parts = [step.instructions || step.title, OUTPUT_EXPECTATION[kind]];
-  if (previous) parts.push(formatPrevious(previous));
+  if (previous?.kind === "checklist" && previous.items.length) parts.push(`These picked items are the input for this step.\n${formatPrevious(previous)}`);
+  else if (previous) parts.push(formatPrevious(previous));
   if (note) parts.push(`--- ${note.label} ---\n${note.text}`);
   if (notes.length) parts.push(`--- Earlier steps ---\n${notes.map((item) => `${item.title}\n${item.summary}`).join("\n\n")}`);
   const task = must(
@@ -1156,7 +1180,9 @@ export async function loopClaimExtras(task: Task) {
       signedBare.push({ id: file.id, name: file.name, content_type: file.content_type, size_bytes: file.size_bytes, step_position: file.step_position, url: await signLoopObject(file.storage_path) });
     }
     const comments = await commentsForFiles(task.workspace_id, signedBare.map((file) => file.id));
-    return { kind: "loop_step" as const, step_index: task.stage_index, instructions: task.brief, next_is_approval: false, earlier: [], files: signedBare, comments, open_comments: comments.filter((comment) => comment.open).length, rework_notes: [], rework_count: 0 };
+    const previous = await previousStepOutput(task);
+    const picks = previous?.kind === "checklist" && previous.items.length ? `These picked items are the input for this step.\n${formatPrevious(previous)}` : "";
+    return { kind: "loop_step" as const, step_index: task.stage_index, instructions: [task.brief, picks].filter(Boolean).join("\n\n"), next_is_approval: false, earlier: [], files: signedBare, comments, open_comments: comments.filter((comment) => comment.open).length, rework_notes: [], rework_count: 0, previous_output: previous };
   }
   const next = steps.find((step) => step.position === (task.stage_index ?? 0) + 1);
   const earlier = await earlierNotes(task.workspace_id, run.id);
@@ -1167,6 +1193,12 @@ export async function loopClaimExtras(task: Task) {
     signed.push({ id: file.id, name: file.name, content_type: file.content_type, size_bytes: file.size_bytes, step_position: file.step_position, url: await signLoopObject(file.storage_path) });
   }
   const current = steps.find((step) => step.position === task.stage_index);
+  const previous = await previousStepOutput(task);
+  const picks = previous?.kind === "checklist" && previous.items.length
+    ? `These picked items are the input for this step.\n${formatPrevious(previous)}`
+    : previous
+      ? formatPrevious(previous)
+      : "";
   const comments = await commentsForFiles(task.workspace_id, signed.map((file) => file.id));
   const reworks = await db.from("loop_reworks").select("id, note, step_position, created_at, agent_id").eq("workspace_id", task.workspace_id).eq("loop_run_id", run.id).order("created_at");
   if (reworks.error) throw new HubError(reworks.error.message, 500);
@@ -1174,7 +1206,7 @@ export async function loopClaimExtras(task: Task) {
   return {
     kind: "loop_step" as const,
     step_index: task.stage_index,
-    instructions: current?.instructions || task.brief,
+    instructions: [current?.instructions, picks].filter(Boolean).join("\n\n") || task.brief,
     next_is_approval: next?.kind === "approval",
     earlier,
     files: signed,
@@ -1184,7 +1216,7 @@ export async function loopClaimExtras(task: Task) {
     rework_count: reworkRows.filter((row) => row.step_position === task.stage_index).length,
     expected_output: asKind(task.expected_output ?? "brief"),
     output_spec: normalizeSpec(asKind(task.expected_output ?? "brief"), task.output_spec),
-    previous_output: await previousStepOutput(task),
+    previous_output: previous,
   };
 }
 
