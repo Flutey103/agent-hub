@@ -19,7 +19,7 @@ import {
 import { recordAgentCompletion } from "./completion.js";
 import { db, HubError } from "./db.js";
 import { assertLoopFileInput, readLoopObject, removeLoopObject, signLoopObject, storeLoopObject } from "./loop-files.js";
-import { requireMembership } from "./tenant.js";
+import { requireWorkspaceAdmin } from "./tenant.js";
 import type { Agent, Task } from "./types.js";
 
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
@@ -186,7 +186,7 @@ async function writeVersion(input: { workspaceId: string; system: SystemRow; tok
 }
 
 export async function saveDesignSystem(input: { userId: string; workspaceId: string; id?: string | null; name: string; payload: unknown; merge?: boolean }) {
-  await requireMembership(input.userId, input.workspaceId);
+  await requireWorkspaceAdmin(input.userId, input.workspaceId);
   const name = input.name.trim();
   if (!name) throw new HubError("Name the design system", 400);
   const system = await ensureSystem(input.workspaceId, name, input.id);
@@ -198,7 +198,7 @@ export async function saveDesignSystem(input: { userId: string; workspaceId: str
 }
 
 export async function issueDesignShare(input: { userId: string; workspaceId: string; agentId: string }) {
-  await requireMembership(input.userId, input.workspaceId);
+  await requireWorkspaceAdmin(input.userId, input.workspaceId);
   const agent = await db.from("agents").select("id, name, is_active").eq("id", input.agentId).eq("workspace_id", input.workspaceId).maybeSingle();
   if (agent.error) throw new HubError(agent.error.message, 500);
   const row = agent.data as { id: string; name: string; is_active: boolean } | null;
@@ -395,7 +395,7 @@ export async function saveDesignLogo(input: {
   mediaType: string;
   isPrimary?: boolean;
 }) {
-  if (input.userId) await requireMembership(input.userId, input.workspaceId);
+  if (input.userId) await requireWorkspaceAdmin(input.userId, input.workspaceId);
   await requireSystem(input.workspaceId, input.designSystemId);
   const name = logoText(input.name, 80, "The name");
   if (!name) throw new HubError("Name the logo.", 400);
@@ -466,7 +466,7 @@ export async function updateDesignLogo(input: {
   contentBase64?: string | null;
   mediaType?: string | null;
 }) {
-  if (input.userId) await requireMembership(input.userId, input.workspaceId);
+  if (input.userId) await requireWorkspaceAdmin(input.userId, input.workspaceId);
   const current = await loadLogo(input.workspaceId, input.logoId);
   const patch: Record<string, unknown> = {};
   if (input.name != null) {
@@ -512,7 +512,7 @@ export async function updateDesignLogo(input: {
 }
 
 export async function reorderDesignLogos(input: { userId: string; workspaceId: string; designSystemId: string; ids: string[] }) {
-  await requireMembership(input.userId, input.workspaceId);
+  await requireWorkspaceAdmin(input.userId, input.workspaceId);
   await requireSystem(input.workspaceId, input.designSystemId);
   const rows = await logoRows(input.workspaceId, input.designSystemId);
   const known = new Set(rows.map((row) => row.id));
@@ -527,7 +527,7 @@ export async function reorderDesignLogos(input: { userId: string; workspaceId: s
 }
 
 export async function deleteDesignLogo(input: { userId: string; workspaceId: string; logoId: string }) {
-  await requireMembership(input.userId, input.workspaceId);
+  await requireWorkspaceAdmin(input.userId, input.workspaceId);
   const current = await loadLogo(input.workspaceId, input.logoId);
   const removed = await db.from("design_assets").delete().eq("id", current.id).eq("workspace_id", input.workspaceId);
   if (removed.error) throw new HubError(removed.error.message, 500);

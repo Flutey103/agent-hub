@@ -203,14 +203,18 @@ async function accessPicture(agent: Agent): Promise<Picture> {
   const workspaceIds = [...new Set(rows.map((row) => row.workspace_id))];
   const agentIds = rows.map((row) => row.agent_id).filter((id): id is string => Boolean(id));
   const workspaces = workspaceIds.length
-    ? await db.from("workspaces").select("id, slug, name").in("id", workspaceIds)
+    ? await db.from("workspaces").select("id, slug, name, archived_at").in("id", workspaceIds)
     : { data: [], error: null };
   if (workspaces.error) throw new HubError(workspaces.error.message, 500);
   const agents = agentIds.length
     ? await db.from("agents").select(AGENT_COLUMNS).in("id", agentIds)
     : { data: [], error: null };
   if (agents.error) throw new HubError(agents.error.message, 500);
-  const workspaceById = new Map(((workspaces.data ?? []) as WorkspaceEcho[]).map((row) => [row.id, row]));
+  const workspaceById = new Map(
+    ((workspaces.data ?? []) as (WorkspaceEcho & { archived_at?: string | null })[])
+      .filter((row) => !row.archived_at)
+      .map((row) => [row.id, row]),
+  );
   const agentById = new Map(((agents.data ?? []) as Agent[]).map((row) => [row.id, row]));
   const approved: ApprovedWorkspace[] = [];
   const pending: PendingWorkspace[] = [];

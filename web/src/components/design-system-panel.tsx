@@ -11,11 +11,12 @@ import { EmptyState } from "@/components/ui-bits"
 import { serverPost } from "@/lib/api"
 import { useAgents, useDesignSystems } from "@/lib/queries"
 import { usePreviewLock } from "@/lib/task-actions"
-import { useWorkspace } from "@/lib/workspace"
+import { useCanAdmin, useWorkspace } from "@/lib/workspace"
 
 type SystemRecord = NonNullable<ReturnType<typeof useDesignSystems>["data"]>[number]
 
 export function DesignSystemPanel() {
+  const canAdmin = useCanAdmin()
   const systems = useDesignSystems()
   const [picked, setPicked] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
@@ -60,7 +61,7 @@ export function DesignSystemPanel() {
           </p>
         </div>
         <div className="grid grid-cols-2 gap-2 sm:flex">
-          <Button variant={editing ? "default" : "outline"} onClick={() => setEditing((value) => !value)}>{editing ? "View" : "Edit"}</Button>
+          {canAdmin ? <Button variant={editing ? "default" : "outline"} onClick={() => setEditing((value) => !value)}>{editing ? "View" : "Edit"}</Button> : <p className="text-sm text-muted-foreground">Only an admin can change the design system.</p>}
           <Button variant="outline" onClick={() => download(`${(current?.slug ?? "design")}.json`, JSON.stringify(tokens, null, 2), "application/json")}>JSON</Button>
           <Button variant="outline" onClick={() => download(`${(current?.slug ?? "design")}.css`, tokensToCss(tokens), "text/css")}>CSS</Button>
           <Button variant="outline" onClick={() => download(`${(current?.slug ?? "design")}.cjs`, tokensToTailwind(tokens), "text/javascript")}>Tailwind</Button>

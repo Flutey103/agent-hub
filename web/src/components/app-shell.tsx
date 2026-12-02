@@ -4,10 +4,7 @@ import { useLocation, useNavigate } from "react-router-dom"
 import { productName } from "../../../shared/brand"
 import { CommandPalette } from "@/components/command-palette"
 import { Button } from "@/components/ui/button"
-import { Field, Input } from "@/components/ui/input"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/dialog"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/menu"
-import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { supabase } from "@/lib/supabase"
 import { useOpenApprovals, useTasks } from "@/lib/queries"
 import { useTheme } from "@/lib/theme"
@@ -34,7 +31,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const paths = usePaths()
-  const { demo, email, basePath } = useWorkspace()
+  const { demo, email, basePath, workspace } = useWorkspace()
   const { data: tasks } = useTasks()
   const approvals = useOpenApprovals()
   const { resolved, setTheme } = useTheme()
@@ -75,7 +72,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <aside className="sticky top-0 hidden h-dvh flex-col border-r bg-sidebar md:flex">
           <div className="flex h-14 items-center px-3 text-sm font-semibold">{productName}</div>
           <div className="px-3">
-            <WorkspaceSwitcher />
+            <p className="truncate text-sm font-medium">{workspace.name}</p>
           </div>
           <div className="px-3 pt-3">
             <Button className="w-full" onClick={() => navigate(paths.newTask)}>
@@ -103,7 +100,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </aside>
         <div className="min-w-0">
           <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b bg-background/95 px-2 backdrop-blur md:hidden">
-            <WorkspaceSwitcher compact />
+            <p className="min-w-0 flex-1 truncate text-sm font-medium">{workspace.name}</p>
             <Button size="icon" variant="ghost" className="ml-auto" aria-label="Search" onClick={() => setPalette(true)}>
               <Search />
             </Button>
@@ -130,9 +127,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <SheetHeader>
             <SheetTitle>{productName}</SheetTitle>
           </SheetHeader>
-          <div className="mb-3">
-            <WorkspaceSwitcher />
-          </div>
+          <p className="mb-3 truncate px-1 text-sm font-medium">{workspace.name}</p>
           <nav className="flex flex-col gap-0.5">
             {NAV.map((item) => (
               <NavButton key={item.id} item={item} active={isActive(pathname, basePath, item.id)} count={item.id === "inbox" ? needsYou : 0} onClick={() => go(item.id)} />
@@ -199,62 +194,3 @@ function BottomItem({
   )
 }
 
-function WorkspaceSwitcher({ compact = false }: { compact?: boolean }) {
-  const { workspace, workspaces, setWorkspaceId, createWorkspace } = useWorkspace()
-  const [open, setOpen] = useState(false)
-  const [name, setName] = useState("")
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-
-  async function onCreate() {
-    setBusy(true)
-    setError(null)
-    try {
-      await createWorkspace(name.trim())
-      setName("")
-      setOpen(false)
-    } catch (createError) {
-      setError((createError as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="outline" className={cn("max-w-full justify-between", compact ? "h-11 min-w-0 flex-1 px-3" : "w-full")}>
-            <span className="truncate">{workspace.name}</span>
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-64">
-          {workspaces.map((item) => (
-            <DropdownMenuItem key={item.id} onSelect={() => setWorkspaceId(item.id)}>
-              <span className="truncate">{item.name}</span>
-              {item.id === workspace.id ? <span className="ml-auto text-xs text-muted-foreground">Current</span> : null}
-            </DropdownMenuItem>
-          ))}
-          <DropdownMenuItem onSelect={() => setOpen(true)}>New workspace</DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <ResponsiveDialog open={open} onOpenChange={setOpen} title="New workspace" description="Use one workspace per business.">
-        <form
-          className="space-y-3"
-          onSubmit={(event) => {
-            event.preventDefault()
-            void onCreate()
-          }}
-        >
-          <Field label="Name">
-            <Input value={name} onChange={(event) => setName(event.target.value)} required maxLength={80} placeholder="Northwind Studio" />
-          </Field>
-          {error ? <p className="text-sm text-destructive">{error}</p> : null}
-          <Button type="submit" className="w-full" disabled={busy}>
-            {busy ? "Creating…" : "Create workspace"}
-          </Button>
-        </form>
-      </ResponsiveDialog>
-    </>
-  )
-}

@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button"
 import { Field, Input } from "@/components/ui/input"
 import { PageHeader } from "@/components/ui-bits"
 import { checkEmailReset, signInErrorMessage } from "@/lib/auth-copy"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { serverSend } from "@/lib/api"
 import { useMembers } from "@/lib/queries"
 import { supabase, supabaseConfigured } from "@/lib/supabase"
 import { useTheme, type ThemeChoice } from "@/lib/theme"
@@ -15,8 +17,7 @@ import { useWorkspace } from "@/lib/workspace"
 
 export default function SettingsPage() {
   usePageTitle(`Settings — ${productName}`)
-  const { workspace, email, userId, renameWorkspace, demo } = useWorkspace()
-  const members = useMembers()
+  const { workspace, email, renameWorkspace, demo } = useWorkspace()
   const { theme, setTheme } = useTheme()
   const locked = usePreviewLock()
   const [name, setName] = useState(workspace.name)
@@ -65,8 +66,9 @@ export default function SettingsPage() {
       <section className="space-y-3 rounded-lg border p-4">
         <h2 className="font-medium">Workspace</h2>
         <p className="text-sm text-muted-foreground">
-          {workspace.role} · {workspace.slug}
+          {workspace.role === "member" ? "Member" : "Admin"} · {workspace.slug}
         </p>
+        {workspace.role === "member" ? <p className="text-sm text-muted-foreground">Only an admin can rename the workspace.</p> : (
         <form className="space-y-3" onSubmit={save}>
           <Field label="Name">
             <Input value={name} onChange={(event) => setName(event.target.value)} required maxLength={80} />
@@ -76,19 +78,9 @@ export default function SettingsPage() {
             {busy ? "Saving…" : "Save name"}
           </Button>
         </form>
+        )}
       </section>
-      <section className="space-y-3 rounded-lg border p-4">
-        <h2 className="font-medium">Members</h2>
-        <p className="text-sm text-muted-foreground">Inviting people by email is not available yet. This is who already belongs to the workspace.</p>
-        <ul className="space-y-2">
-          {(members.data ?? []).map((member) => (
-            <li key={member.user_id} className="flex min-h-11 items-center justify-between gap-3 rounded-md border px-3 text-sm">
-              <span className="min-w-0 truncate">{member.user_id === userId ? "You" : `Member ${member.user_id.slice(0, 8)}`}</span>
-              <span className="text-xs text-muted-foreground capitalize">{member.role}</span>
-            </li>
-          ))}
-        </ul>
-      </section>
+      <MembersPanel />
       <section className="space-y-3 rounded-lg border p-4">
         <h2 className="font-medium">Account</h2>
         <p className="text-sm">{email ?? "Signed in"}</p>
@@ -119,5 +111,112 @@ export default function SettingsPage() {
         </p>
       </section>
     </div>
+  )
+}
+
+function roleLabel(role: string) {
+  return role === "owner" || role === "admin" ? "Admin" : "Member"
+}
+
+function MembersPanel() {
+  const { workspaceId, workspace, userId, demo } = useWorkspace()
+  const qc = useQueryClient()
+  const locked = usePreviewLock()
+  const fallback = useMembers()
+  const people = useQuery({
+    queryKey: ["people", workspaceId, demo],
+    queryFn: async () => {
+      if (demo) {
+        return {
+          people: [
+            { user_id: userId ?? "user-jordan", email: "jordan@example.com", name: "Jordan", role: "owner" },
+            { user_id: "user-sam", email: "sam@example.com", name: "Sam", role: "member" },
+          ],
+        }
+      }
+      return serverSend<{ people: { user_id: string; email: string | null; name: string | null; role: string }[] }>("GET", `/workspaces/${workspaceId}/people`)
+    },
+  })
+  const invites = useQuery({
+    queryKey: ["invites", workspaceId, demo],
+    queryFn: async () => {
+      if (demo) return { invites: [{ id: "invite-ada", email: "ada@example.com", expires_at: new Date(Date.now() + 6 * 86400000).toISOString(), accepted_at: null, revoked_at: null }] }
+      return serverSend<{ invites: { id: string; email: string; expires_at: string; accepted_at: string | null; revoked_at: string | null }[] }>("GET", `/workspaces/${workspaceId}/invites`)
+    },
+  })
+  const [email, setEmail] = useState("")
+  const [link, setLink] = useState<string | null>(demo ? `${window.location.origin}/preview/invite/sample` : null)
+  const [copied, setCopied] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const canAdmin = workspace.role === "owner" || workspace.role === "admin"
+  const rows = people.data?.people ?? (fallback.data ?? []).map((member) => ({ ...member, email: null as string | null, name: null as string | null }))
+
+  async function invite(event: FormEvent) {
+    event.preventDefault()
+    if (locked("Creating an invite")) return
+    setError(null)
+    try {
+      const created = await serverSend<{ link: string }>("POST", `/workspaces/${workspaceId}/invites`, { email })
+      setLink(created.link)
+      setEmail("")
+      await qc.invalidateQueries({ queryKey: ["invites"] })
+    } catch (inviteError) {
+      setError((inviteError as Error).message)
+    }
+  }
+
+  async function copy(value: string) {
+    await navigator.clipboard.writeText(value)
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1500)
+  }
+
+  return (
+    <section className="space-y-3 rounded-lg border p-4">
+      <h2 className="font-medium">Members</h2>
+      <p className="text-sm text-muted-foreground">Admins can invite someone with a link. The link is for one email and lasts 7 days. Nothing is emailed.</p>
+      <ul className="space-y-2">
+        {rows.map((member) => (
+          <li key={member.user_id} className="flex min-h-11 flex-col gap-2 rounded-md border px-3 py-2 text-sm sm:flex-row sm:items-center sm:justify-between">
+            <span className="min-w-0">
+              <span className="block truncate font-medium">{member.name || member.email || "Member"}{member.user_id === userId ? " (you)" : ""}</span>
+              {member.email ? <span className="block truncate text-xs text-muted-foreground">{member.email}</span> : null}
+            </span>
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted-foreground">{roleLabel(member.role)}</span>
+              {canAdmin && member.role === "member" ? (
+                <>
+                  <Button variant="outline" className="h-9" onClick={() => locked("Promoting") || void serverSend("POST", `/workspaces/${workspaceId}/people/${member.user_id}/promote`).then(() => qc.invalidateQueries({ queryKey: ["people"] }))}>Make admin</Button>
+                  <Button variant="outline" className="h-9" onClick={() => locked("Removing") || void serverSend("DELETE", `/workspaces/${workspaceId}/people/${member.user_id}`).then(() => qc.invalidateQueries({ queryKey: ["people"] }))}>Remove</Button>
+                </>
+              ) : null}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {canAdmin ? (
+        <form className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]" onSubmit={(event) => void invite(event)}>
+          <Field label="Invite by email">
+            <Input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required placeholder="ada@example.com" />
+          </Field>
+          <Button className="sm:self-end" type="submit">Create link</Button>
+        </form>
+      ) : null}
+      {error ? <p className="text-sm text-destructive">{error}</p> : null}
+      {link ? (
+        <div className="space-y-2 rounded-md border p-3">
+          <p className="text-sm font-medium">Copy this link</p>
+          <code className="block overflow-wrap-anywhere text-sm">{link}</code>
+          <Button variant="outline" className="w-full sm:w-auto" onClick={() => void copy(link)}>{copied ? "Copied" : "Copy link"}</Button>
+        </div>
+      ) : null}
+      {(invites.data?.invites ?? []).filter((invite) => !invite.accepted_at && !invite.revoked_at).length ? (
+        <ul className="space-y-1 text-sm text-muted-foreground">
+          {(invites.data?.invites ?? []).filter((invite) => !invite.accepted_at && !invite.revoked_at).map((invite) => (
+            <li key={invite.id}>{invite.email} · expires {new Date(invite.expires_at).toLocaleDateString()}</li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
   )
 }

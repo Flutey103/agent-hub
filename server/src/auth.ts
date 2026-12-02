@@ -3,6 +3,7 @@ import type { User } from "@supabase/supabase-js";
 import { waitUntil } from "./context.js";
 import { db } from "./db.js";
 import { readCookie, SESSION_COOKIE } from "./session-cookie.js";
+import { bootstrapWorkspace } from "./tenant.js";
 import { AGENT_COLUMNS, type Agent } from "./types.js";
 import { touchIdentitySeen } from "./workspace-access.js";
 
@@ -150,8 +151,7 @@ export async function authenticateUser(request: Request): Promise<User | Respons
   try {
     const { data, error } = await db.auth.getUser(token);
     if (error || !data.user) return Response.json({ error: "Invalid session" }, { status: 401 });
-    const ensured = await db.rpc("provision_personal_workspace", { p_user_id: data.user.id });
-    if (ensured.error) return Response.json({ error: ensured.error.message }, { status: 500 });
+    await bootstrapWorkspace(data.user.id);
     return data.user;
   } catch (error) {
     return dbFailure(error);

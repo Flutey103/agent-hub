@@ -17,7 +17,7 @@ import { supabase } from "@/lib/supabase"
 import { usePreviewLock } from "@/lib/task-actions"
 import { timeAgo, type Artifact } from "@/lib/types"
 import { usePageTitle } from "@/lib/utils"
-import { usePaths, useWorkspace } from "@/lib/workspace"
+import { useCanAdmin, usePaths, useWorkspace } from "@/lib/workspace"
 
 export default function KnowledgePage({ view }: { view: "design" | "documents" | "general" }) {
   usePageTitle(`Knowledge — ${productName}`)
@@ -107,7 +107,9 @@ function toBase64(bytes: Uint8Array): string {
 }
 
 function AddDocumentButton() {
+  const canAdmin = useCanAdmin()
   const { workspaceId } = useWorkspace()
+  if (!canAdmin) return <p className="text-sm text-muted-foreground">Only an admin can add documents.</p>
   const paths = usePaths()
   const navigate = useNavigate()
   const qc = useQueryClient()
@@ -236,6 +238,7 @@ function AddDocumentButton() {
 }
 
 function DocumentsScreen() {
+  const canAdmin = useCanAdmin()
   const { workspaceId } = useWorkspace()
   const locked = usePreviewLock()
   const qc = useQueryClient()
@@ -285,7 +288,7 @@ function DocumentsScreen() {
     <div className="md:grid md:grid-cols-[16rem_minmax(0,1fr)] md:gap-6">
       <div className={showDetail ? "hidden md:block" : "block"}>
         <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search documents" aria-label="Search documents" />
-        <div className="mt-3 space-y-2 rounded-lg border p-3">
+        {canAdmin ? <div className="mt-3 space-y-2 rounded-lg border p-3">
           <Field label="New document">
             <Input value={newKey} onChange={(event) => setNewKey(event.target.value.trim())} placeholder="key, such as brand-voice" />
           </Field>
@@ -303,7 +306,7 @@ function DocumentsScreen() {
           >
             Write it
           </Button>
-        </div>
+        </div> : <p className="mt-3 text-sm text-muted-foreground">Only an admin can add or edit these notes.</p>}
         <div className="mt-3 flex flex-col gap-1">
           {keys.map((key) => {
             const current = byKey.get(key)?.[0]
@@ -352,6 +355,7 @@ function DocumentsScreen() {
                   {latest.key} · v{latest.version} · {versions.length} version{versions.length === 1 ? "" : "s"}
                 </p>
               </div>
+              {canAdmin ? (
               <Button
                 variant="outline"
                 onClick={() => {
@@ -361,6 +365,7 @@ function DocumentsScreen() {
               >
                 Edit as a new version
               </Button>
+              ) : null}
             </div>
             <div className="mt-4">
               <MarkdownView content={latest.content ?? ""} />

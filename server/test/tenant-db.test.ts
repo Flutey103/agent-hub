@@ -59,6 +59,7 @@ async function database(): Promise<PGlite> {
     "supabase/migrations/20261201140000_agent_check_ins.sql",
     "supabase/migrations/20261201160000_agent_identities.sql",
     "supabase/migrations/20261201180000_task_requests.sql",
+    "supabase/migrations/20261201200000_single_workspace.sql",
   ]) {
     await db.exec(readFileSync(resolve(root, file), "utf8"));
   }
@@ -67,6 +68,16 @@ async function database(): Promise<PGlite> {
       ($1, 'ada@example.com', '{"full_name":"Ada"}'),
       ($2, 'bea@example.com', '{"full_name":"Bea"}')`,
     [USER_A, USER_B],
+  );
+  await db.query(`select private.provision_personal_workspace($1::uuid)`, [USER_A]);
+  await db.query(
+    `insert into workspaces (name, slug, created_by, archived_at) values ('Other', 'personal-222222222222', $1, now())`,
+    [USER_B],
+  );
+  await db.query(
+    `insert into workspace_members (workspace_id, user_id, role)
+     select id, $1, 'owner' from workspaces where created_by = $1 and archived_at is not null`,
+    [USER_B],
   );
   return db;
 }
@@ -166,7 +177,7 @@ test("RLS and hub functions refuse cross-tenant access", { timeout: 120_000 }, a
       assert.equal(seen.rows[0].n, 0, `user B can see workspace A ${table}`);
     }
     const ownTask = await tx.query<{ n: number }>("select count(*)::int as n from tasks where id = $1", [taskB.rows[0].id]);
-    assert.equal(ownTask.rows[0].n, 1);
+    assert.equal(ownTask.rows[0].n, 0);
     await assert.rejects(() => tx.query("update tasks set title = 'hacked' where id = $1", [taskA.rows[0].id]));
     await assert.rejects(() => tx.query(`insert into tasks (workspace_id, title, brief) values ($1, 'intrusion', 'no')`, [workspaceA.id]));
     await assert.rejects(() => tx.query("select api_key_hash from agents"));
@@ -191,10 +202,16 @@ test("RLS and hub functions refuse cross-tenant access", { timeout: 120_000 }, a
     assert.equal(badge.rows[0].has_api_key, true);
     assert.equal(badge.rows[0].avatar_url, null);
     assert.equal(badge.rows[0].avatar_source, null);
-    const ensured = await tx.query<{ id: string }>("select ensure_personal_workspace() as id");
-    assert.equal(ensured.rows[0].id, workspaceA.id);
-    const createdWs = await tx.query<{ id: string }>("select create_workspace('Acme Lab') as id");
-    assert.ok(createdWs.rows[0].id);
+  });
+  await db.transaction(async (tx) => {
+    await tx.query(`select set_config('request.jwt.claim.sub', $1, true)`, [USER_A]);
+    await tx.exec("set local role authenticated");
+    await assert.rejects(() => tx.query("select ensure_personal_workspace()"));
+  });
+  await db.transaction(async (tx) => {
+    await tx.query(`select set_config('request.jwt.claim.sub', $1, true)`, [USER_A]);
+    await tx.exec("set local role authenticated");
+    await assert.rejects(() => tx.query("select create_workspace('Acme Lab')"));
   });
 
   await db.transaction(async (tx) => {
@@ -422,7 +439,7 @@ test("personal board rows stay with their owner", { timeout: 120_000 }, async ()
     [USER_A, workspaceA.id],
   );
   const acme = await db.query<{ id: string }>(
-    `insert into workspaces (name, slug, created_by) values ('Acme', 'acme-identity', $1) returning id`,
+    `insert into workspaces (name, slug, created_by, archived_at) values ('Acme', 'acme-identity', $1, now()) returning id`,
     [USER_A],
   );
   await db.query(`insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'owner')`, [acme.rows[0].id, USER_A]);
@@ -440,14 +457,9 @@ test("personal board rows stay with their owner", { timeout: 120_000 }, async ()
   assert.equal(approved.rows[0].agent_id, linked.rows[0].id);
   await db.query(`select set_config('request.jwt.claim.sub', $1, false)`, [USER_A]);
   await db.exec("set role authenticated");
-  const side = await db.query<{ id: string }>("select public.create_workspace('Side') as id");
+  await assert.rejects(() => db.query("select public.create_workspace('Side')"));
   await db.exec("reset role");
   await db.query(`select set_config('request.jwt.claim.sub', '', false)`);
-  const sideAgent = await db.query<{ n: number }>("select count(*)::int as n from agents where identity_id = $1 and workspace_id = $2", [
-    identA.rows[0].id,
-    side.rows[0].id,
-  ]);
-  assert.equal(sideAgent.rows[0].n, 1);
   const identB = await db.query<{ id: string }>(
     `insert into agent_identities (created_by, connection_key, name, provider) values ($1, 'notes@notes.ai', 'Notes', 'other') returning id`,
     [USER_B],

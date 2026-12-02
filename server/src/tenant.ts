@@ -31,7 +31,19 @@ export async function requireAvatarEditor(userId: string, workspaceId: string, c
   throw new HubError("Only an owner, admin, or the person who added this assistant can change its image", 403);
 }
 
+/** Creates the single workspace only when none is active. Does not add later sign-ups. */
+export async function bootstrapWorkspace(userId: string): Promise<void> {
+  const listed = await db.from("workspaces").select("id, archived_at");
+  if (listed.error) throw new HubError(listed.error.message, 500);
+  const active = ((listed.data ?? []) as { id: string; archived_at?: string | null }[]).some((row) => !row.archived_at);
+  if (active) return;
+  const slug = `workspace-${userId.replace(/-/g, "").slice(0, 12)}`;
+  const created = await db.from("workspaces").insert({ name: "Workspace", slug, created_by: userId }).select("id").single();
+  if (created.error || !created.data) throw new HubError(created.error?.message ?? "Could not create the workspace", 500);
+  const member = await db.from("workspace_members").insert({ workspace_id: (created.data as { id: string }).id, user_id: userId, role: "owner" });
+  if (member.error) throw new HubError(member.error.message, 500);
+}
+
 export async function ensurePersonalWorkspace(userId: string): Promise<void> {
-  const { error } = await db.rpc("provision_personal_workspace", { p_user_id: userId });
-  if (error) throw new HubError(error.message, 500);
+  await bootstrapWorkspace(userId);
 }

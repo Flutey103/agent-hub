@@ -14,6 +14,7 @@ import { db, HubError } from "./db.js";
 import { ConfigError } from "./env.js";
 import { addFileComment, listFileComments, setCommentResolved } from "./file-comments.js";
 import { approveLoopApproval, completeHumanTask, createNamedLoop, dismissLoopDelivery, listLoopDetail, listOpenApprovals, requestLoopDeliveryChanges, requestRework, respondToLoopApproval, saveLoopSchedule, saveLoopSteps, setLoopPaused, startLoop } from "./loops.js";
+import { acceptInviteAsNewUser, acceptInviteAsSignedIn, createInvite, listInvites, listPeople, previewInvite, promoteMember, reissueInvite, removeMember, renameWorkspace, revokeInvite } from "./invites.js";
 import { approveTaskRequest, cancelHumanTask, createHumanTask, declineTaskRequest, listTaskRequestsForUser, markTaskRequestSeen, requestHumanChanges, updateAgentFields, withdrawTaskRequest } from "./task-requests.js";
 import type { ScheduleKind } from "../../shared/loop-schedule.js";
 import { handleMcp } from "./mcp.js";
@@ -339,6 +340,128 @@ api.post("/workspaces/:workspaceId/agents/:agentId/settings", async (c) => {
         : undefined,
     });
     return c.json({ ok: true });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/people", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await listPeople(user.id, c.req.param("workspaceId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/people/:memberId/promote", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await promoteMember(user.id, c.req.param("workspaceId"), c.req.param("memberId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.delete("/workspaces/:workspaceId/people/:memberId", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await removeMember(user.id, c.req.param("workspaceId"), c.req.param("memberId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/rename", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    return c.json(await renameWorkspace(user.id, c.req.param("workspaceId"), typeof body.name === "string" ? body.name : ""));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/invites", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await listInvites(user.id, c.req.param("workspaceId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/invites", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    return c.json(await createInvite({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      email: typeof body.email === "string" ? body.email : "",
+      origin: new URL(c.req.url).origin,
+    }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/invites/:inviteId/revoke", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await revokeInvite(user.id, c.req.param("workspaceId"), c.req.param("inviteId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/invites/:inviteId/reissue", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await reissueInvite({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      inviteId: c.req.param("inviteId"),
+      origin: new URL(c.req.url).origin,
+    }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/invite/:token", async (c) => {
+  try {
+    return c.json(await previewInvite(c.req.param("token")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/invite/:token/accept", async (c) => {
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    return c.json(await acceptInviteAsNewUser(c.req.param("token"), typeof body.password === "string" ? body.password : ""));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/invite/:token/join", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await acceptInviteAsSignedIn(c.req.param("token"), user.id, user.email ?? null));
   } catch (error) {
     return toolError(c, error);
   }

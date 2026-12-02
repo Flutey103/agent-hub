@@ -6,13 +6,14 @@ import { commitAuthorizeResume, peekAuthorizeResume } from "@/lib/oauth-return"
 import { publishHubSession } from "@/lib/session-cookie"
 import { useRealtime } from "@/lib/queries"
 import { supabaseConfigured } from "@/lib/supabase"
-import { usePaths, WorkspaceProvider } from "@/lib/workspace"
+import { InviteOnlyScreen, usePaths, WorkspaceProvider } from "@/lib/workspace"
 import AnalyticsPage from "@/pages/Analytics"
 import BoardPage from "@/pages/Board"
 import AgentsPage from "@/pages/Agents"
 import CheckInSetupPage from "@/pages/CheckInSetup"
 import ForgotPasswordPage from "@/pages/ForgotPassword"
 import HomePage from "@/pages/Home"
+import { InviteAcceptPage } from "@/pages/Invite"
 import InboxPage from "@/pages/Inbox"
 import KnowledgePage from "@/pages/Knowledge"
 import KnowledgeDocumentPage from "@/pages/KnowledgeDocument"
@@ -119,9 +120,9 @@ function AuthedFrame() {
   )
 }
 
-function PreviewLayout() {
+function PreviewLayout({ role = "owner" }: { role?: "owner" | "admin" | "member" }) {
   return (
-    <WorkspaceProvider demo>
+    <WorkspaceProvider demo role={role}>
       <AppShell>
         <Outlet />
       </AppShell>
@@ -137,6 +138,13 @@ function ShellRoutes({ signedIn }: { signedIn: boolean }) {
       <Route path="/signup" element={<SignUpPage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/preview/invite-only" element={<InviteOnlyScreen />} />
+      <Route path="/preview/invite/sample" element={<InviteAcceptPage sample />} />
+      <Route path="/invite/:token" element={<InviteAcceptPage />} />
+      <Route path="/preview/as-member" element={<PreviewLayout role="member" />}>
+        <Route index element={<Navigate to="knowledge" replace />} />
+        {appRoutes()}
+      </Route>
       <Route path="/preview" element={<PreviewLayout />}>
         <Route index element={<Navigate to="home" replace />} />
         {appRoutes()}
