@@ -61,6 +61,7 @@ async function database(): Promise<PGlite> {
     "supabase/migrations/20261201180000_task_requests.sql",
     "supabase/migrations/20261201200000_single_workspace.sql",
     "supabase/migrations/20261202120000_requires_review.sql",
+    "supabase/migrations/20261202160000_abandoned_claims.sql",
   ]) {
     await db.exec(readFileSync(resolve(root, file), "utf8"));
   }
@@ -258,7 +259,7 @@ test("RLS and hub functions refuse cross-tenant access", { timeout: 120_000 }, a
   const expired = await db.query<{ n: number }>("select expire_leases() as n");
   assert.ok(expired.rows[0].n >= 1);
   const activity = await db.query<{ workspace_id: string }>(
-    "select workspace_id from activity where task_id = $1 and event = 'lease_expired'",
+    "select workspace_id from activity where task_id = $1 and event = 'abandoned'",
     [taskB.rows[0].id],
   );
   assert.equal(activity.rows[0].workspace_id, workspaceB.id);

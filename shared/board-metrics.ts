@@ -1,4 +1,4 @@
-export type BoardMetricEventName = "created" | "assigned" | "agent_completed" | "human_completed";
+export type BoardMetricEventName = "created" | "assigned" | "agent_completed" | "human_completed" | "abandoned";
 
 export interface BoardMetricEvent {
   event: BoardMetricEventName;

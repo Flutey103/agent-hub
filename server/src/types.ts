@@ -44,6 +44,10 @@ export interface BoardTask {
   claimed_by: string | null;
   lease_expires_at: string | null;
   claim_count: number;
+  abandoned_count?: number;
+  last_abandoned_at?: string | null;
+  last_abandoned_by?: string | null;
+  last_release_reason?: string | null;
   result_note: string | null;
   requires_review?: boolean;
   completed_by: "human" | "agent" | null;
@@ -68,6 +72,10 @@ export interface Task {
   claimed_by: string | null;
   lease_expires_at: string | null;
   claim_count: number;
+  abandoned_count?: number;
+  last_abandoned_at?: string | null;
+  last_abandoned_by?: string | null;
+  last_release_reason?: string | null;
   scheduled_for: string | null;
   due_at: string | null;
   parent_task_id: string | null;

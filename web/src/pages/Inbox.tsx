@@ -33,6 +33,8 @@ export default function InboxPage() {
   const agents = useAgents()
   const waiting = (tasksQuery.data ?? []).filter((task) => task.status === "awaiting_human" || (task.status === "in_review" && task.requires_review))
   const boardReviews = (boardQuery.data ?? []).filter((task) => task.status === "in_review")
+  const stalled = (tasksQuery.data ?? []).filter((task) => (task.abandoned_count ?? 0) >= 3 && !["done", "cancelled", "failed"].includes(task.status))
+  const stalledBoard = (boardQuery.data ?? []).filter((task) => (task.abandoned_count ?? 0) >= 3 && task.status !== "done" && task.status !== "dismissed")
   const deliveries = waiting.filter((task) => task.system_kind === "loop_delivery")
   const items = waiting.filter((task) => task.system_kind !== "loop_delivery")
   const [selected, setSelected] = useState<string | null>(null)
@@ -209,6 +211,30 @@ export default function InboxPage() {
                   <Button disabled={busy} onClick={() => void approveKnowledge(version.id)}>Approve</Button>
                   <Button variant="outline" asChild><Link to={paths.knowledgeDoc(version.document_id)}>Open document</Link></Button>
                 </div>
+              </article>
+            )
+          })}
+        </section>
+      ) : null}
+      {stalled.length + stalledBoard.length > 0 ? (
+        <section className="mb-6 space-y-3">
+          <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Claimed but not completed</h2>
+          {stalled.map((task) => {
+            const agent = (agents.data ?? []).find((item) => item.id === task.last_abandoned_by)
+            return (
+              <article key={task.id} className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
+                <h3 className="text-sm font-medium">{task.title}</h3>
+                <p className="mt-1 text-sm">This keeps stalling with {agent?.name ?? "an assistant"}. They claimed it and didn't finish {task.abandoned_count} times.</p>
+                <Link className="mt-2 inline-flex min-h-11 items-center text-sm underline" to={paths.task(task.id)}>Open the task</Link>
+              </article>
+            )
+          })}
+          {stalledBoard.map((task) => {
+            const agent = (agents.data ?? []).find((item) => item.id === task.last_abandoned_by)
+            return (
+              <article key={task.id} className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
+                <h3 className="text-sm font-medium">{task.title}</h3>
+                <p className="mt-1 text-sm">This keeps stalling with {agent?.name ?? "an assistant"}. They claimed it and didn't finish {task.abandoned_count} times.</p>
               </article>
             )
           })}

@@ -411,6 +411,7 @@ function WorkCardView({
         <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
           <span className="rounded-full border px-2 py-0.5">{card.sourceLabel}</span>
           {card.statusLabel === "Failed" ? <span className="rounded-full bg-red-100 px-2 py-0.5 text-red-800">Failed</span> : null}
+          {card.abandonedCount > 0 ? <span className="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-950 dark:bg-amber-950 dark:text-amber-100">Claimed but not completed · {card.abandonedCount}</span> : null}
           {card.dueAt ? <span className={overdue ? "text-amber-700 dark:text-amber-300" : undefined}>Due {formatDue(card.dueAt)}</span> : null}
         </div>
       </button>
@@ -607,6 +608,9 @@ function buildCards(input: {
       loopRunId: null,
       stepPosition: null,
       completedByAgentId: null,
+      abandonedCount: task.abandoned_count ?? 0,
+      abandonedAt: task.last_abandoned_at ?? null,
+      abandonedBy: task.last_abandoned_by ?? null,
     })
   }
   const seen = new Set(input.hub.map((task) => task.id))
@@ -653,6 +657,9 @@ function buildCards(input: {
       loopRunId: task.loop_run_id,
       stepPosition: task.stage_index,
       completedByAgentId: task.completed_by_agent_id ?? null,
+      abandonedCount: task.abandoned_count ?? 0,
+      abandonedAt: task.last_abandoned_at ?? null,
+      abandonedBy: task.last_abandoned_by ?? null,
     })
   }
   for (const approval of input.approvals) {
@@ -675,6 +682,9 @@ function buildCards(input: {
       loopRunId: approval.loop_run_id ?? null,
       stepPosition: approval.step_position ?? null,
       completedByAgentId: null,
+      abandonedCount: 0,
+      abandonedAt: null,
+      abandonedBy: null,
     })
   }
   return cards.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))

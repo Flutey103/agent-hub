@@ -353,8 +353,10 @@ test("scanning agents file one person's board and assigned agents finish it", as
     stuck.claim_count = 2;
   }
   assert.equal(await expireBoardLeases(), 1);
-  assert.equal(memory.rows("board_tasks").find((row) => row.title === "Stuck")?.status, "inbox");
-  assert.equal(memory.rows("board_tasks").find((row) => row.title === "Stuck")?.assignee_agent_id, null);
+  const returned = memory.rows("board_tasks").find((row) => row.title === "Stuck");
+  assert.equal(returned?.status, "assigned");
+  assert.equal(returned?.assignee_agent_id, AGENT_A);
+  assert.equal(returned?.abandoned_count, 2);
 
   setLoopStorageForTests({
     async put() {},
