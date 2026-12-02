@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { BOARD_COLUMNS, EMPTY_FILTERS, boardTaskIsOpen, columnForBoard, columnForHub, countFor, doneByLabel, hubKind, matchesFilters, statusChoices, type BoardColumnId, type BoardFilters, type StatusChoice, type WorkCard } from "../../../shared/board-columns"
 import { completionEventsFromActivity, handedToAiTrend, summarizeBoardWeeks } from "../../../shared/board-metrics"
 import { productName } from "../../../shared/brand"
+import { picksFromBrief } from "../../../shared/loop-output"
 import { AgentAvatar, AgentIdentity, personName } from "@/components/agent-avatar"
 import { ColumnScroller, scrollBoardColumn } from "@/components/column-scroller"
 import { KnowledgeLinks } from "@/components/knowledge-links"
@@ -470,6 +471,7 @@ function WorkCardView({
       <button type="button" onClick={onOpen} className={cn("block w-full min-w-0 p-3 text-left hover:bg-accent", (card.movable || canArchive) && "pr-12")}>
         <div className="text-sm font-medium">{card.title}</div>
         {card.detail ? <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{card.detail}</p> : null}
+        <PickedLines detail={card.detail} />
         <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
           <span className="rounded-full border px-2 py-0.5">{card.sourceLabel}</span>
           {card.statusLabel === "Failed" ? <span className="rounded-full bg-red-100 px-2 py-0.5 text-red-800">Failed</span> : null}
@@ -761,6 +763,22 @@ function buildCards(input: {
     })
   }
   return cards.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+}
+
+function PickedLines({ detail }: { detail: string | null }) {
+  const picks = picksFromBrief(detail ?? "")
+  if (!picks.length) return null
+  return (
+    <ul className="mt-2 space-y-1">
+      {picks.slice(0, 4).map((item) => (
+        <li key={item.title} className="text-xs">
+          <span className="font-medium text-foreground">{item.title}</span>
+          {item.body ? <span className="line-clamp-1 text-muted-foreground"> {item.body}</span> : null}
+        </li>
+      ))}
+      {picks.length > 4 ? <li className="text-xs text-muted-foreground">{picks.length - 4} more picked</li> : null}
+    </ul>
+  )
 }
 
 function Metric({ label, value, hint }: { label: string; value: number; hint?: string }) {

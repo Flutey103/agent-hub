@@ -38,7 +38,7 @@ export interface PreviousOutput {
   kind: OutputKind
   text: string | null
   files: { id: string; name: string; content_type: string }[]
-  items: { title: string; body: string; note: string | null }[]
+  items: { title: string; body: string; note: string | null; edited_title?: string | null; edited_body?: string | null }[]
 }
 
 export const BRIEF_MIN = 8
@@ -79,6 +79,64 @@ export function missingOutputMessage(kind: OutputKind): string {
   if (kind === "csv") return "This step needs a CSV file. Attach one with put_loop_file, or call release_task with a reason."
   if (kind === "checklist") return "This step needs a checklist. Send items with put_loop_checklist, or call release_task with a reason."
   return `This step needs a written brief of at least ${BRIEF_MIN} characters.`
+}
+
+export interface PickedItem {
+  title: string
+  body: string
+  note: string | null
+}
+
+/** Lines under "Previous output: the picked checklist items." Title and body already include edits. */
+export function picksFromBrief(brief: string): PickedItem[] {
+  const marker = "Previous output: the picked checklist items."
+  const at = brief.indexOf(marker)
+  if (at === -1) return []
+  const items: PickedItem[] = []
+  for (const line of brief.slice(at + marker.length).split("\n")) {
+    if (!line.startsWith("- ")) {
+      if (items.length) break
+      continue
+    }
+    const text = line.slice(2)
+    const split = text.indexOf(": ")
+    let title = text
+    let rest = ""
+    if (split !== -1) {
+      title = text.slice(0, split)
+      rest = text.slice(split + 2)
+    }
+    let note: string | null = null
+    const noted = rest.match(/ \(([^)]*)\)$/)
+    if (noted) {
+      note = noted[1]
+      rest = rest.slice(0, -noted[0].length)
+    }
+    items.push({ title, body: rest, note })
+  }
+  return items
+}
+
+/** Drop an Approval block whose text is already in Earlier steps. */
+export function dedupeBrief(brief: string): string {
+  const marker = "--- Earlier steps ---"
+  const at = brief.indexOf(marker)
+  if (at === -1) return brief
+  const head = brief.slice(0, at + marker.length)
+  const rest = brief.slice(at + marker.length).replace(/^\n/, "")
+  const chunks = rest.split(/\n\n(?=Approval \d+\n)/)
+  const seen = new Set<string>()
+  const kept: string[] = []
+  for (const chunk of chunks) {
+    const text = chunk.trim()
+    if (!text) continue
+    const approval = text.match(/^Approval \d+\n([\s\S]*)$/)
+    const summary = (approval ? approval[1] : text.replace(/^[^\n]*\n/, "")).trim()
+    if (!summary || seen.has(summary)) continue
+    seen.add(summary)
+    kept.push(text)
+  }
+  return kept.length ? `${head}\n${kept.join("\n\n")}` : head
 }
 
 export function formatPrevious(output: PreviousOutput): string {
