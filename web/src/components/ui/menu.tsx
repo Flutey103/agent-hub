@@ -8,18 +8,106 @@ import { Check, ChevronDown } from "lucide-react"
 import * as React from "react"
 import { cn } from "@/lib/utils"
 
-export function DropdownMenu({ modal = false, ...props }: React.ComponentProps<typeof Dropdown.Root>) {
-  return <Dropdown.Root modal={modal} {...props} />
+interface MenuGuard {
+  open: boolean
+  setOpen: (open: boolean) => void
+  triggerRef: React.RefObject<HTMLElement | null>
+  contentRef: React.RefObject<HTMLElement | null>
+  blockUntil: React.MutableRefObject<number>
 }
-export const DropdownMenuTrigger = Dropdown.Trigger
+
+const DropdownGuardContext = React.createContext<MenuGuard | null>(null)
+
+function blockFollowingClick() {
+  const block = (event: Event) => {
+    event.preventDefault()
+    event.stopPropagation()
+    document.removeEventListener("pointerup", block, true)
+    document.removeEventListener("click", block, true)
+  }
+  document.addEventListener("pointerup", block, true)
+  document.addEventListener("click", block, true)
+}
+
+function useOutsideClose(guard: MenuGuard) {
+  const { open, setOpen, triggerRef, contentRef, blockUntil } = guard
+  React.useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target
+      if (!(target instanceof Node)) return
+      if (triggerRef.current?.contains(target) || contentRef.current?.contains(target)) return
+      event.preventDefault()
+      event.stopPropagation()
+      blockUntil.current = Date.now() + 450
+      blockFollowingClick()
+      setOpen(false)
+    }
+    document.addEventListener("pointerdown", onPointerDown, true)
+    return () => document.removeEventListener("pointerdown", onPointerDown, true)
+  }, [open, setOpen, triggerRef, contentRef, blockUntil])
+}
+
+export function DropdownMenu({ modal = false, open: openProp, onOpenChange, ...props }: React.ComponentProps<typeof Dropdown.Root>) {
+  const [uncontrolled, setUncontrolled] = React.useState(false)
+  const open = openProp ?? uncontrolled
+  const setOpen = React.useCallback(
+    (next: boolean) => {
+      onOpenChange?.(next)
+      if (openProp === undefined) setUncontrolled(next)
+    },
+    [onOpenChange, openProp],
+  )
+  const triggerRef = React.useRef<HTMLElement | null>(null)
+  const contentRef = React.useRef<HTMLElement | null>(null)
+  const blockUntil = React.useRef(0)
+  const guard = React.useMemo<MenuGuard>(() => ({ open, setOpen, triggerRef, contentRef, blockUntil }), [open, setOpen])
+  useOutsideClose(guard)
+  return (
+    <DropdownGuardContext.Provider value={guard}>
+      <Dropdown.Root modal={modal} open={open} onOpenChange={setOpen} {...props} />
+    </DropdownGuardContext.Provider>
+  )
+}
+
+export const DropdownMenuTrigger = React.forwardRef<HTMLButtonElement, React.ComponentProps<typeof Dropdown.Trigger>>(function DropdownMenuTrigger(props, forwardedRef) {
+  const guard = React.useContext(DropdownGuardContext)
+  return (
+    <Dropdown.Trigger
+      {...props}
+      ref={(node) => {
+        if (guard) guard.triggerRef.current = node
+        if (typeof forwardedRef === "function") forwardedRef(node)
+        else if (forwardedRef) forwardedRef.current = node
+      }}
+      onPointerDown={(event) => {
+        props.onPointerDown?.(event)
+        if (event.defaultPrevented || !guard) return
+        if (Date.now() < guard.blockUntil.current || guard.open) {
+          event.preventDefault()
+          event.stopPropagation()
+          if (guard.open) {
+            guard.blockUntil.current = Date.now() + 450
+            guard.setOpen(false)
+          }
+        }
+      }}
+    />
+  )
+})
+DropdownMenuTrigger.displayName = "DropdownMenuTrigger"
 
 export function DropdownMenuContent({ className, ...props }: React.ComponentProps<typeof Dropdown.Content>) {
+  const guard = React.useContext(DropdownGuardContext)
   return (
     <Dropdown.Portal>
       <Dropdown.Content
         sideOffset={6}
         className={cn("z-50 min-w-48 overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md", className)}
         {...props}
+        ref={(node) => {
+          if (guard) guard.contentRef.current = node
+        }}
       />
     </Dropdown.Portal>
   )
@@ -112,19 +200,64 @@ export function Select({
   id?: string
   disabled?: boolean
 }) {
+  const [open, setOpen] = React.useState(false)
+  const triggerRef = React.useRef<HTMLElement | null>(null)
+  const contentRef = React.useRef<HTMLElement | null>(null)
+  const blockUntil = React.useRef(0)
+  const guard = React.useMemo<MenuGuard>(() => ({ open, setOpen, triggerRef, contentRef, blockUntil }), [open])
+  useOutsideClose(guard)
   const groups = new Map<string, SelectOption[]>()
   for (const option of options) {
     const key = option.group ?? ""
     groups.set(key, [...(groups.get(key) ?? []), option])
   }
   return (
-    <SelectPrimitive.Root value={value} onValueChange={onValueChange} disabled={disabled}>
-      <SelectPrimitive.Trigger id={id} className="flex h-11 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-input bg-background px-3 text-left text-base md:text-sm">
+    <SelectPrimitive.Root
+      value={value}
+      onValueChange={onValueChange}
+      disabled={disabled}
+      open={open}
+      onOpenChange={(next) => {
+        if (next && Date.now() < blockUntil.current) return
+        setOpen(next)
+      }}
+    >
+      <SelectPrimitive.Trigger
+        id={id}
+        ref={(node) => {
+          triggerRef.current = node
+        }}
+        className="flex h-11 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-input bg-background px-3 text-left text-base md:text-sm"
+        onPointerDown={(event) => {
+          if (event.button !== 0) return
+          if (Date.now() < blockUntil.current || open) {
+            event.preventDefault()
+            event.stopPropagation()
+            if (open) {
+              blockUntil.current = Date.now() + 450
+              setOpen(false)
+            }
+          }
+        }}
+        onClick={(event) => {
+          if (Date.now() < blockUntil.current) {
+            event.preventDefault()
+            event.stopPropagation()
+          }
+        }}
+      >
         <SelectPrimitive.Value placeholder={placeholder} />
         <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
       </SelectPrimitive.Trigger>
       <SelectPrimitive.Portal>
-        <SelectPrimitive.Content position="popper" sideOffset={4} className="z-50 max-h-[min(20rem,70vh)] w-[var(--radix-select-trigger-width)] overflow-y-auto rounded-md border bg-popover p-1 shadow-md">
+        <SelectPrimitive.Content
+          ref={(node) => {
+            contentRef.current = node
+          }}
+          position="popper"
+          sideOffset={4}
+          className="z-50 max-h-[min(20rem,70vh)] w-[var(--radix-select-trigger-width)] overflow-y-auto rounded-md border bg-popover p-1 shadow-md"
+        >
           <SelectPrimitive.Viewport>
             {[...groups.entries()].map(([group, items]) => (
               <SelectPrimitive.Group key={group || "default"}>
