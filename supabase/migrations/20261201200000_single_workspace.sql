@@ -8,10 +8,6 @@ alter table public.workspaces
 comment on column public.workspaces.archived_at is
   'Set when this workspace is not the active one. Memberships and rows stay. Null means active.';
 
-create unique index workspaces_one_active_idx
-  on public.workspaces ((true))
-  where archived_at is null;
-
 -- Keep Jordan's Space. Archive the two empty workspaces. Reversible by clearing archived_at
 -- after dropping workspaces_one_active_idx.
 update public.workspaces
@@ -20,6 +16,10 @@ where id in (
   '37944591-4f01-4c26-a6cf-8730547d8eb9',
   '3a5a9b57-07b4-489d-8086-0c1980ccaf65'
 );
+
+create unique index workspaces_one_active_idx
+  on public.workspaces ((true))
+  where archived_at is null;
 
 create or replace function private.is_member(p_workspace uuid)
 returns boolean
