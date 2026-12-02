@@ -11,7 +11,7 @@ import { storeCapabilityReport } from "./capability-sync.js";
 import { recordAgentCompletion } from "./completion.js";
 import { requestAssistantWork } from "./task-requests.js";
 import { logosForClaim } from "./design-systems.js";
-import { appendRecordedFact, knowledgeForClaim } from "./knowledge.js";
+import { appendRecordedFact, approvedKnowledge, knowledgeForClaim } from "./knowledge.js";
 import { upsertDesignSystem } from "./design-systems.js";
 import { noteLoopPickup } from "./loop-service.js";
 import { advanceLoop, assertLoopTaskClaimable, failLastLoopStep, loopClaimExtras, startDueLoops } from "./loops.js";
@@ -396,7 +396,23 @@ export async function completeTask(
     return { ok: true, task_id: task.id, status: "in_review" };
   }
 
-  if (task.review_by_capability && !task.parent_task_id && !task.request_id) {
+  if (task.requires_review && !task.parent_task_id && !task.request_id) {
+    await db
+      .from("tasks")
+      .update({
+        status: "in_review",
+        claimed_by: null,
+        lease_expires_at: null,
+        result_summary: resultText,
+        completed_by_agent_id: agent.id,
+      })
+      .eq("id", task.id)
+      .eq("workspace_id", workspaceId);
+    await logActivity(workspaceId, agent.id, task.id, "sent_for_review", { requires_review: true });
+    return { ok: true, task_id: task.id, status: "in_review" };
+  }
+
+  if (task.review_by_capability && !task.requires_review && !task.parent_task_id && !task.request_id) {
     await db
       .from("tasks")
       .update({ status: "in_review", claimed_by: null, lease_expires_at: null, result_summary: input.summary })
@@ -485,6 +501,8 @@ export async function createTask(
     scheduled_for?: string;
     input_artifact_keys?: string[];
     review_by?: string;
+    requires_review?: boolean;
+    document_ids?: string[];
     parent_task_id?: string;
   },
 ) {
@@ -515,10 +533,12 @@ export async function createTask(
     const a = await latestArtifactByKey(key, workspaceId);
     if (a) inputIds.push(a.id);
   }
+  const attached = await approvedKnowledge(workspaceId, input.document_ids ?? []);
+  const brief = attached.length ? `${input.brief}\n\nAttached knowledge:\n${attached.map((document) => `- ${document.title}`).join("\n")}` : input.brief;
   const row = {
     workspace_id: workspaceId,
     title: input.title,
-    brief: input.brief,
+    brief,
     acceptance_criteria: input.acceptance_criteria ?? null,
     priority: input.priority ?? 3,
     assignee_capability: assigneeAgentId ? null : input.capability ?? null,
@@ -530,6 +550,8 @@ export async function createTask(
     scheduled_for: input.scheduled_for ?? null,
     input_artifact_ids: inputIds,
     review_by_capability: input.review_by ?? null,
+    requires_review: input.requires_review === true,
+    input_document_ids: attached.map((document) => document.id),
     parent_task_id: input.parent_task_id ?? null,
     created_by_agent: agent.id,
   };

@@ -30,7 +30,7 @@ export interface Agent {
   identity_id?: string | null;
 }
 
-export type BoardTaskStatus = "inbox" | "assigned" | "in_progress" | "done" | "dismissed"
+export type BoardTaskStatus = "inbox" | "assigned" | "in_progress" | "in_review" | "done" | "dismissed"
 export type BoardTaskSource = "manual" | "email" | "slack" | "teams" | "other"
 
 export interface BoardTask {
@@ -50,6 +50,7 @@ export interface BoardTask {
   lease_expires_at?: string | null
   claim_count?: number
   result_note: string | null
+  requires_review?: boolean
   completed_by: "human" | "agent" | null
   created_by_agent?: string | null
   assigned_at?: string | null
@@ -77,6 +78,7 @@ export interface Task {
   loop_run_id: string | null;
   stage_index: number | null;
   review_by_capability: string | null;
+  requires_review?: boolean;
   input_artifact_ids: string[];
   output_artifact_ids: string[];
   result_summary: string | null;

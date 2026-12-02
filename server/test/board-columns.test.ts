@@ -7,6 +7,7 @@ test("board and hub work land in columns from their real state", () => {
   assert.equal(columnForBoard({ status: "assigned", assignee_user_id: "user" }).assignee, "me")
   assert.equal(columnForBoard({ status: "assigned", assignee_agent_id: "claude" }).column, "queued")
   assert.equal(columnForBoard({ status: "in_progress", assignee_agent_id: "grok" }).column, "progress")
+  assert.equal(columnForBoard({ status: "in_review", assignee_agent_id: "claude" }).column, "review")
   assert.equal(columnForBoard({ status: "done" }).column, "done")
   assert.equal(columnForBoard({ status: "dismissed" }).column, "dismissed")
 

@@ -25,6 +25,7 @@ import {
   assignBoardTaskToSelf,
   completeBoardTaskByHuman,
   createBoardTask,
+  requestBoardChanges,
   deleteBoardTask,
   dismissBoardTask,
   unassignBoardTask,
@@ -200,6 +201,8 @@ api.post("/workspaces/:workspaceId/task-requests", async (c) => {
       agentId: typeof body.agent_id === "string" ? body.agent_id : null,
       forHuman: body.for_human === true,
       reviewBy: typeof body.review_by === "string" ? body.review_by : null,
+      requiresReview: body.requires_review === true,
+      documentIds: Array.isArray(body.document_ids) ? body.document_ids.filter((id: unknown): id is string => typeof id === "string") : [],
       inputArtifactIds: Array.isArray(body.input_artifact_ids) ? body.input_artifact_ids.filter((id: unknown): id is string => typeof id === "string") : [],
     }));
   } catch (error) {
@@ -286,6 +289,8 @@ api.post("/workspaces/:workspaceId/tasks", async (c) => {
       agentId: typeof body.agent_id === "string" ? body.agent_id : null,
       forHuman: body.for_human === true,
       reviewBy: typeof body.review_by === "string" ? body.review_by : null,
+      requiresReview: body.requires_review === true,
+      documentIds: Array.isArray(body.document_ids) ? body.document_ids.filter((id: unknown): id is string => typeof id === "string") : [],
       inputArtifactIds: Array.isArray(body.input_artifact_ids) ? body.input_artifact_ids.filter((id: unknown): id is string => typeof id === "string") : [],
     }));
   } catch (error) {
@@ -1395,6 +1400,7 @@ api.post("/workspaces/:workspaceId/board", async (c) => {
       title: typeof body.title === "string" ? body.title : "",
       details: typeof body.details === "string" ? body.details : undefined,
       dueAt: dueInput(body.due_at),
+      requiresReview: body.requires_review === true,
     });
     return c.json({ task });
   } catch (error) {
@@ -1454,6 +1460,24 @@ api.post("/workspaces/:workspaceId/board/:taskId/complete", async (c) => {
   }
 });
 
+api.post("/workspaces/:workspaceId/board/:taskId/changes", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    const task = await requestBoardChanges({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      taskId: c.req.param("taskId"),
+      note: typeof body.note === "string" ? body.note : "",
+    });
+    return c.json({ task });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
 api.post("/workspaces/:workspaceId/board/:taskId/dismiss", async (c) => {
   const user = await authenticateUser(c.req.raw);
   if (user instanceof Response) return user;
@@ -1478,6 +1502,7 @@ api.post("/workspaces/:workspaceId/board/:taskId", async (c) => {
       title: typeof body.title === "string" ? body.title : undefined,
       details: typeof body.details === "string" ? body.details : undefined,
       dueAt: body.due_at === undefined ? undefined : dueInput(body.due_at),
+      requiresReview: typeof body.requires_review === "boolean" ? body.requires_review : undefined,
     });
     return c.json({ task });
   } catch (error) {

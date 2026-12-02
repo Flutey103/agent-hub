@@ -1,4 +1,5 @@
 import { db, HubError } from "./db.js";
+import { approvedKnowledge } from "./knowledge.js";
 import { requireMembership, requireWorkspaceAdmin } from "./tenant.js";
 import type { Agent } from "./types.js";
 
@@ -309,6 +310,8 @@ export async function createHumanTask(input: {
   agentId?: string | null;
   forHuman?: boolean;
   reviewBy?: string | null;
+  requiresReview?: boolean;
+  documentIds?: string[];
   inputArtifactIds?: string[];
 }) {
   await requireMembership(input.userId, input.workspaceId);
@@ -328,10 +331,12 @@ export async function createHumanTask(input: {
       });
     }
   }
+  const attached = await approvedKnowledge(input.workspaceId, input.documentIds ?? []);
+  const briefWithDocs = attached.length ? `${brief}\n\nAttached knowledge:\n${attached.map((document) => `- ${document.title}`).join("\n")}` : brief;
   const row = {
     workspace_id: input.workspaceId,
     title,
-    brief,
+    brief: briefWithDocs,
     acceptance_criteria: input.acceptanceCriteria?.trim() || null,
     priority: input.priority ?? 3,
     assignee_capability: input.agentId ? null : input.capability ?? null,
@@ -341,6 +346,8 @@ export async function createHumanTask(input: {
     status: input.forHuman ? "awaiting_human" : "queued",
     created_by: input.userId,
     review_by_capability: input.reviewBy ?? null,
+    requires_review: input.requiresReview === true,
+    input_document_ids: attached.map((document) => document.id),
     input_artifact_ids: input.inputArtifactIds ?? [],
   };
   const inserted = await db.from("tasks").insert(row).select("id").single();
@@ -360,9 +367,22 @@ export async function requestHumanChanges(userId: string, workspaceId: string, t
   await requireMembership(userId, workspaceId);
   const summary = note.trim();
   if (!summary) throw new HubError("Add a note so the assistant knows what to change");
+  const found = await db.from("tasks").select("brief, assignee_agent_id, completed_by_agent_id").eq("id", taskId).eq("workspace_id", workspaceId).maybeSingle();
+  if (found.error) throw new HubError(found.error.message, 500);
+  const row = found.data as { brief?: string; assignee_agent_id?: string | null; completed_by_agent_id?: string | null } | null;
+  if (!row) throw new HubError("Not found", 404);
+  const brief = `${row.brief ?? ""}\n\n--- Changes requested ---\n${summary}`;
   const saved = await db
     .from("tasks")
-    .update({ status: "queued", is_human: false, claimed_by: null, lease_expires_at: null, result_summary: summary })
+    .update({
+      status: "queued",
+      is_human: false,
+      claimed_by: null,
+      lease_expires_at: null,
+      assignee_agent_id: row.assignee_agent_id || row.completed_by_agent_id || null,
+      brief,
+      result_summary: summary,
+    })
     .eq("id", taskId)
     .eq("workspace_id", workspaceId);
   if (saved.error) throw new HubError(saved.error.message, 500);

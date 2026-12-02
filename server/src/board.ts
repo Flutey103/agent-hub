@@ -113,7 +113,7 @@ function publicTask(row: BoardTask): BoardTask {
   return row;
 }
 
-export async function createBoardTask(input: { userId: string; workspaceId: string; title: string; details?: string; dueAt?: string | null }): Promise<BoardTask> {
+export async function createBoardTask(input: { userId: string; workspaceId: string; title: string; details?: string; dueAt?: string | null; requiresReview?: boolean }): Promise<BoardTask> {
   await requireMembership(input.userId, input.workspaceId);
   const now = nowIso();
   const inserted = await db
@@ -133,6 +133,7 @@ export async function createBoardTask(input: { userId: string; workspaceId: stri
       lease_expires_at: null,
       claim_count: 0,
       result_note: null,
+      requires_review: input.requiresReview === true,
       completed_by: null,
       created_by_agent: null,
       assigned_at: null,
@@ -155,12 +156,14 @@ export async function updateBoardTask(input: {
   title?: string;
   details?: string;
   dueAt?: string | null;
+  requiresReview?: boolean;
 }): Promise<BoardTask> {
   const task = await loadOwned(input.userId, input.workspaceId, input.taskId);
   const patch: Record<string, unknown> = { updated_at: nowIso() };
   if (input.title !== undefined) patch.title = cleanTitle(input.title);
   if (input.details !== undefined) patch.details = cleanDetails(input.details);
   if (input.dueAt !== undefined) patch.due_at = parseDue(input.dueAt);
+  if (input.requiresReview !== undefined) patch.requires_review = input.requiresReview;
   const updated = await db.from("board_tasks").update(patch).eq("id", task.id).eq("workspace_id", task.workspace_id).eq("owner_user_id", task.owner_user_id).select("*").single();
   if (updated.error || !updated.data) throw new HubError(updated.error?.message ?? "Could not update the task", 500);
   return updated.data as BoardTask;
@@ -250,6 +253,32 @@ export async function unassignBoardTask(input: { userId: string; workspaceId: st
     .select("*")
     .single();
   if (updated.error || !updated.data) throw new HubError(updated.error?.message ?? "Could not unassign the task", 500);
+  return updated.data as BoardTask;
+}
+
+export async function requestBoardChanges(input: { userId: string; workspaceId: string; taskId: string; note: string }): Promise<BoardTask> {
+  const task = await loadOwned(input.userId, input.workspaceId, input.taskId);
+  if (task.status !== "in_review") throw new HubError("This task is not waiting for review", 409);
+  const note = cleanNote(input.note);
+  if (!note) throw new HubError("Add a note so the assistant knows what to change");
+  const details = `${task.details}\n\n--- Changes requested ---\n${note}`.trim();
+  const updated = await db
+    .from("board_tasks")
+    .update({
+      status: "assigned",
+      details,
+      result_note: note,
+      claimed_by: null,
+      lease_expires_at: null,
+      updated_at: nowIso(),
+    })
+    .eq("id", task.id)
+    .eq("workspace_id", task.workspace_id)
+    .eq("status", "in_review")
+    .select("*")
+    .maybeSingle();
+  if (updated.error) throw new HubError(updated.error.message, 500);
+  if (!updated.data) throw new HubError("This task changed. Refresh and try again.", 409);
   return updated.data as BoardTask;
 }
 
@@ -467,6 +496,7 @@ export async function completeBoardTaskForAgent(
   if (row.status !== "in_progress" || row.claimed_by !== agent.id) throw new HubError("You have not claimed this board task", 409);
   const now = nowIso();
   const failed = input.outcome === "failed";
+  const waiting = !failed && row.requires_review === true;
   const patch = failed
     ? {
         status: "inbox",
@@ -478,15 +508,23 @@ export async function completeBoardTaskForAgent(
         result_note: input.summary,
         updated_at: now,
       }
-    : {
-        status: "done",
-        completed_by: "agent",
-        completed_at: now,
-        claimed_by: null,
-        lease_expires_at: null,
-        result_note: input.summary,
-        updated_at: now,
-      };
+    : waiting
+      ? {
+          status: "in_review",
+          claimed_by: null,
+          lease_expires_at: null,
+          result_note: input.summary,
+          updated_at: now,
+        }
+      : {
+          status: "done",
+          completed_by: "agent",
+          completed_at: now,
+          claimed_by: null,
+          lease_expires_at: null,
+          result_note: input.summary,
+          updated_at: now,
+        };
   const updated = await db
     .from("board_tasks")
     .update(patch)
@@ -498,8 +536,8 @@ export async function completeBoardTaskForAgent(
     .maybeSingle();
   if (updated.error) throw new HubError(updated.error.message, 500);
   if (!updated.data) throw new HubError("You have not claimed this board task", 409);
-  if (!failed) await recordEvent(row, "agent_completed", agent.id);
-  return { ok: true, task_id: row.id, status: failed ? "inbox" : "done", kind: "board" };
+  if (!failed && !waiting) await recordEvent(row, "agent_completed", agent.id);
+  return { ok: true, task_id: row.id, status: waiting ? "in_review" : failed ? "inbox" : "done", kind: "board" };
 }
 
 export async function releaseBoardTask(agent: Agent, taskId: string): Promise<{ ok: true; task_id: string; status: "assigned"; kind: "board" }> {

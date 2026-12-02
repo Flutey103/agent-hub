@@ -1,8 +1,10 @@
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { Link } from "react-router-dom"
 import { toast } from "sonner"
 import { alwaysTokenTotal } from "../../../shared/knowledge"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { approvedKnowledgeDocuments } from "@/components/document-picker"
 import { useKnowledgeLibrary } from "@/lib/queries"
 import { serverPost } from "@/lib/api"
 import { usePreviewLock } from "@/lib/task-actions"
@@ -27,6 +29,10 @@ export function KnowledgeLinks({
   const library = useKnowledgeLibrary()
   const [pick, setPick] = useState(false)
   const documents = library.data?.documents ?? []
+  const [query, setQuery] = useState("")
+  const attachable = useMemo(() => approvedKnowledgeDocuments(documents), [documents])
+  const needle = query.trim().toLowerCase()
+  const shown = attachable.filter((document) => !needle || `${document.title} ${document.description ?? ""} ${document.version?.filename ?? ""}`.toLowerCase().includes(needle))
   const associations = library.data?.associations ?? []
   const mine = associations.filter((item) => item.entity_type === entityType && item.entity_id === entityId)
   const inherited = associations.filter((item) => inherit?.includes(item.entity_type as "workspace" | "board"))
@@ -94,15 +100,19 @@ export function KnowledgeLinks({
           </ul>
         </div>
       ) : null}
-      <Button className="mt-3" variant="outline" onClick={() => setPick((open) => !open)}>Attach knowledge</Button>
+      <Button className="mt-3" variant="outline" onClick={() => setPick((open) => !open)}>Attach documents</Button>
       {pick ? (
-        <ul className="mt-2 space-y-1">
-          {documents.map((document) => (
-            <li key={document.id}>
-              <button type="button" className="min-h-11 w-full rounded-md px-2 text-left text-sm hover:bg-accent" onClick={() => void attach(document.id, "on_demand")}>{document.title}</button>
-            </li>
-          ))}
-        </ul>
+        <div className="mt-2 space-y-2">
+          <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search documents" aria-label="Search documents" />
+          <ul className="max-h-64 space-y-1 overflow-y-auto">
+            {shown.map((document) => (
+              <li key={document.id}>
+                <button type="button" className="min-h-11 w-full rounded-md px-2 text-left text-sm hover:bg-accent" onClick={() => void attach(document.id, "on_demand")}>{document.title}</button>
+              </li>
+            ))}
+            {shown.length === 0 ? <li className="px-2 py-3 text-sm text-muted-foreground">{attachable.length === 0 ? "No approved documents yet." : "No documents match."}</li> : null}
+          </ul>
+        </div>
       ) : null}
     </section>
   )

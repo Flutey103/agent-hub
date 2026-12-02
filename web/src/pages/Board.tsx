@@ -325,6 +325,7 @@ export default function BoardPage() {
             title: input.title,
             details: input.details,
             due_at: input.dueAt,
+            requires_review: input.requiresReview,
           })
           if (input.agentId === "unassigned" && (task.status === "assigned" || task.status === "in_progress")) {
             await serverSend("POST", `/workspaces/${workspaceId}/board/${task.id}/unassign`)
@@ -764,11 +765,12 @@ function CreateDialog({
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
-  onCreate: (input: { title: string; details: string; due_at: string | null }) => Promise<void>
+  onCreate: (input: { title: string; details: string; due_at: string | null; requires_review: boolean }) => Promise<void>
 }) {
   const [title, setTitle] = useState("")
   const [details, setDetails] = useState("")
   const [due, setDue] = useState("")
+  const [requiresReview, setRequiresReview] = useState(false)
   const [busy, setBusy] = useState(false)
 
   async function submit() {
@@ -779,7 +781,7 @@ function CreateDialog({
     }
     setBusy(true)
     try {
-      await onCreate({ title: trimmed, details: details.trim(), due_at: due ? `${due}T12:00:00.000Z` : null })
+      await onCreate({ title: trimmed, details: details.trim(), due_at: due ? `${due}T12:00:00.000Z` : null, requires_review: requiresReview })
       setTitle("")
       setDetails("")
       setDue("")
@@ -803,6 +805,7 @@ function CreateDialog({
         <Field label="Due date">
           <Input type="date" value={due} onChange={(event) => setDue(event.target.value)} />
         </Field>
+        <ReviewCheck checked={requiresReview} onChange={setRequiresReview} />
         <Button className="w-full" disabled={busy} onClick={() => void submit()}>
           Add task
         </Button>
@@ -825,7 +828,7 @@ function TaskDialog({
   agents: Agent[]
   roster: Agent[]
   onOpenChange: (open: boolean) => void
-  onSave: (task: BoardTask, input: { title: string; details: string; dueAt: string | null; agentId: string }) => Promise<void>
+  onSave: (task: BoardTask, input: { title: string; details: string; dueAt: string | null; agentId: string; requiresReview: boolean }) => Promise<void>
   onComplete: (task: BoardTask, note: string) => Promise<void>
   onDismiss: (task: BoardTask) => Promise<void>
   onDelete: (task: BoardTask) => Promise<void>
@@ -843,6 +846,7 @@ function TaskDialog({
   const [due, setDue] = useState(dateInputValue(task?.due_at ?? null))
   const [agentId, setAgentId] = useState(task?.assignee_user_id && !task.assignee_agent_id ? "me" : (task?.assignee_agent_id ?? "unassigned"))
   const [note, setNote] = useState(task?.result_note ?? "")
+  const [requiresReview, setRequiresReview] = useState(task?.requires_review === true)
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const closed = task === null || task.status === "done" || task.status === "dismissed"
@@ -923,6 +927,7 @@ function TaskDialog({
           <Field label="Assistant" hint={agents.length === 0 ? "Connect an assistant before you can hand this over." : "They will see it the next time they check in."}>
             <Select value={agentId} onValueChange={setAgentId} options={options} disabled={closed} />
           </Field>
+          <ReviewCheck checked={requiresReview} onChange={setRequiresReview} />
           <Field label="Result note">
             <Textarea value={note} onChange={(event) => setNote(event.target.value)} maxLength={8000} placeholder="What happened" />
           </Field>
@@ -936,6 +941,7 @@ function TaskDialog({
                   details: details.trim(),
                   dueAt: due ? `${due}T12:00:00.000Z` : null,
                   agentId,
+                  requiresReview,
                 }),
               )
             }
@@ -958,6 +964,18 @@ function TaskDialog({
         </div>
       ) : null}
     </ResponsiveDialog>
+  )
+}
+
+function ReviewCheck({ checked, onChange }: { checked: boolean; onChange: (value: boolean) => void }) {
+  return (
+    <label className="flex min-h-11 items-start gap-3 rounded-md border px-3 py-3 text-sm">
+      <input type="checkbox" className="mt-0.5 size-4" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      <span>
+        <span className="font-medium">Requires review</span>
+        <span className="mt-1 block text-muted-foreground">It stays in Review until you approve it in the inbox.</span>
+      </span>
+    </label>
   )
 }
 

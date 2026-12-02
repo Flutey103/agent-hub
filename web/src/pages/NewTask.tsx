@@ -1,12 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query"
-import { useMemo, useState, type FormEvent } from "react"
+import { useState, type FormEvent } from "react"
 import { useNavigate } from "react-router-dom"
 import { productName } from "../../../shared/brand"
 import { Button } from "@/components/ui/button"
 import { Field, Input, Textarea } from "@/components/ui/input"
 import { Select } from "@/components/ui/menu"
 import { PageHeader } from "@/components/ui-bits"
-import { useAgents, useArtifacts } from "@/lib/queries"
+import { DocumentPicker } from "@/components/document-picker"
+import { useAgents } from "@/lib/queries"
 import { serverSend } from "@/lib/api"
 import { usePreviewLock } from "@/lib/task-actions"
 import { usePageTitle } from "@/lib/utils"
@@ -20,23 +21,19 @@ export default function NewTaskPage() {
   const { workspaceId } = useWorkspace()
   const locked = usePreviewLock()
   const { data: agents = [] } = useAgents()
-  const { data: artifacts = [] } = useArtifacts()
-  const capabilities = useMemo(() => Array.from(new Set(agents.flatMap((agent) => agent.capabilities))).sort(), [agents])
-  const artifactKeys = useMemo(() => Array.from(new Set(artifacts.map((artifact) => artifact.key))).sort(), [artifacts])
   const [title, setTitle] = useState("")
   const [brief, setBrief] = useState("")
   const [acceptance, setAcceptance] = useState("")
   const [route, setRoute] = useState("any")
   const [priority, setPriority] = useState("3")
-  const [reviewBy, setReviewBy] = useState("none")
-  const [inputs, setInputs] = useState<string[]>([])
+  const [requiresReview, setRequiresReview] = useState(false)
+  const [documents, setDocuments] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
   const routeOptions = [
     { value: "any", label: "Any assistant" },
     { value: "human", label: "Me" },
-    ...capabilities.map((capability) => ({ value: `cap:${capability}`, label: capability, group: "By capability" })),
     ...agents.map((agent) => ({ value: `agent:${agent.id}`, label: agent.name, group: "Specific assistant" })),
   ]
 
@@ -45,20 +42,16 @@ export default function NewTaskPage() {
     if (locked("Creating a task")) return
     setBusy(true)
     setError(null)
-    const inputIds = inputs
-      .map((key) => artifacts.filter((artifact) => artifact.key === key).sort((a, b) => b.version - a.version)[0]?.id)
-      .filter((id): id is string => Boolean(id))
     try {
       const created = await serverSend<{ id?: string; pending_approval?: boolean }>("POST", `/workspaces/${workspaceId}/tasks`, {
         title,
         brief,
         acceptance_criteria: acceptance || null,
         priority: Number(priority),
-        capability: route.startsWith("cap:") ? route.slice(4) : null,
         agent_id: route.startsWith("agent:") ? route.slice(6) : null,
         for_human: route === "human",
-        review_by: reviewBy === "none" ? null : reviewBy,
-        input_artifact_ids: inputIds,
+        requires_review: requiresReview,
+        document_ids: documents,
       })
       await qc.invalidateQueries({ queryKey: ["tasks"] })
       await qc.invalidateQueries({ queryKey: ["task-requests"] })
@@ -71,10 +64,6 @@ export default function NewTaskPage() {
       setError((createError as Error).message)
       setBusy(false)
     }
-  }
-
-  function toggleKey(key: string) {
-    setInputs((current) => (current.includes(key) ? current.filter((item) => item !== key) : [...current, key]))
   }
 
   return (
@@ -107,21 +96,14 @@ export default function NewTaskPage() {
           />
         </Field>
       </div>
-      <Field label="Review by" hint="Optional. Another capability checks the result.">
-        <Select value={reviewBy} onValueChange={setReviewBy} options={[{ value: "none", label: "No review" }, ...capabilities.map((capability) => ({ value: capability, label: capability }))]} />
-      </Field>
-      {artifactKeys.length > 0 ? (
-        <fieldset className="space-y-2">
-          <legend className="text-sm font-medium">Attach documents</legend>
-          <div className="grid gap-2">
-            {artifactKeys.map((key) => (
-              <button key={key} type="button" aria-pressed={inputs.includes(key)} onClick={() => toggleKey(key)} className={`min-h-11 rounded-md border px-3 text-left text-sm ${inputs.includes(key) ? "border-foreground" : ""}`}>
-                {key}
-              </button>
-            ))}
-          </div>
-        </fieldset>
-      ) : null}
+      <label className="flex min-h-11 items-start gap-3 rounded-md border px-3 py-3 text-sm">
+        <input type="checkbox" className="mt-0.5 size-4" checked={requiresReview} onChange={(event) => setRequiresReview(event.target.checked)} />
+        <span>
+          <span className="font-medium">Requires review</span>
+          <span className="mt-1 block text-muted-foreground">The result waits in your inbox. It is done only after you approve it. You can send it back with a note.</span>
+        </span>
+      </label>
+      <DocumentPicker selected={documents} onChange={setDocuments} />
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
       <Button type="submit" className="w-full sm:w-auto" disabled={busy}>
         {busy ? "Creating…" : "Create task"}

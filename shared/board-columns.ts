@@ -63,10 +63,11 @@ export const EMPTY_FILTERS: BoardFilters = {
   q: "",
 }
 
-const OPEN_BOARD = new Set(["inbox", "assigned", "in_progress"])
+const OPEN_BOARD = new Set(["inbox", "assigned", "in_progress", "in_review"])
 
 export function columnForBoard(task: { status: string; assignee_agent_id?: string | null; assignee_user_id?: string | null }): { column: BoardColumnId; assignee: string } {
   if (task.status === "done") return { column: "done", assignee: task.assignee_agent_id || (task.assignee_user_id ? "me" : "unassigned") }
+  if (task.status === "in_review") return { column: "review", assignee: task.assignee_agent_id || "unassigned" }
   if (task.status === "dismissed") return { column: "dismissed", assignee: "unassigned" }
   if (task.status === "in_progress") return { column: "progress", assignee: task.assignee_agent_id || "unassigned" }
   if (task.status === "assigned" && task.assignee_agent_id) return { column: "queued", assignee: task.assignee_agent_id }
