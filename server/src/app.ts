@@ -10,6 +10,7 @@ import { approveProductAccess, createAgentWithKey, deleteDeactivatedAgent, disco
 import { avatarCacheKey } from "./avatar.js";
 import { UPLOAD_MAX_BYTES, backfillAgentAvatars, createAvatarTask, removeCustomAvatar, serveAgentAvatar, updateAgentAvatar, uploadAgentAvatar } from "./avatar.js";
 import { authenticateAgent, authenticateUser, bearerFrom } from "./auth.js";
+import { listCheckInEstimates } from "./check-in-visits.js";
 import { db, HubError } from "./db.js";
 import { ConfigError } from "./env.js";
 import { addFileComment, listFileComments, setCommentResolved } from "./file-comments.js";
@@ -666,6 +667,17 @@ api.post("/workspaces/:workspaceId/loop-approvals/:approvalId/respond", async (c
         response: typeof body.response === "string" ? body.response : "",
       }),
     );
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/analytics/check-ins", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    return c.json({ estimates: await listCheckInEstimates(c.req.param("workspaceId")) });
   } catch (error) {
     return toolError(c, error);
   }
