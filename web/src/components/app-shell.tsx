@@ -6,7 +6,7 @@ import { CommandPalette } from "@/components/command-palette"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/dialog"
 import { supabase } from "@/lib/supabase"
-import { useOpenApprovals, useTasks } from "@/lib/queries"
+import { useBoardTasks, useOpenApprovals, useTasks } from "@/lib/queries"
 import { useTheme } from "@/lib/theme"
 import { cn } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
@@ -33,11 +33,15 @@ export function AppShell({ children }: { children: ReactNode }) {
   const paths = usePaths()
   const { demo, email, basePath, workspace } = useWorkspace()
   const { data: tasks } = useTasks()
+  const board = useBoardTasks()
   const approvals = useOpenApprovals()
   const { resolved, setTheme } = useTheme()
   const [menu, setMenu] = useState(false)
   const [palette, setPalette] = useState(false)
-  const needsYou = (tasks?.filter((task) => task.status === "awaiting_human").length ?? 0) + (approvals.data?.length ?? 0)
+  const needsYou =
+    (tasks?.filter((task) => task.status === "awaiting_human" || (task.status === "in_review" && task.requires_review)).length ?? 0) +
+    ((board.data ?? []).filter((task) => task.status === "in_review").length) +
+    (approvals.data?.length ?? 0)
   const pathFor = (id: string) => paths[id as keyof typeof paths] as string
 
   useEffect(() => {
@@ -63,13 +67,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="min-h-dvh overflow-x-clip bg-background text-foreground">
-      {demo ? (
-        <div className="bg-amber-100 px-4 py-2 text-center text-xs text-amber-950 dark:bg-amber-950 dark:text-amber-100">
-          Sample workspace for {productName}. Nothing you change here is saved.
-        </div>
-      ) : null}
-      <div className="md:grid md:grid-cols-[15rem_minmax(0,1fr)]">
-        <aside className="sticky top-0 hidden h-dvh flex-col border-r bg-sidebar md:flex">
+      <aside className="fixed inset-y-0 left-0 z-20 hidden h-dvh w-60 flex-col border-r bg-sidebar md:flex">
           <div className="flex h-14 items-center px-3 text-sm font-semibold">{productName}</div>
           <div className="px-3">
             <p className="truncate text-sm font-medium">{workspace.name}</p>
@@ -98,6 +96,12 @@ export function AppShell({ children }: { children: ReactNode }) {
             {email ? <p className="truncate px-3 text-xs text-muted-foreground">{email}</p> : null}
           </div>
         </aside>
+      <div className="md:pl-60">
+        {demo ? (
+          <div className="bg-amber-100 px-4 py-2 text-center text-xs text-amber-950 dark:bg-amber-950 dark:text-amber-100">
+            Sample workspace for {productName}. Nothing you change here is saved.
+          </div>
+        ) : null}
         <div className="min-w-0">
           <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b bg-background/95 px-2 backdrop-blur md:hidden">
             <p className="min-w-0 flex-1 truncate text-sm font-medium">{workspace.name}</p>

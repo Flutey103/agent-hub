@@ -8,7 +8,9 @@ import { Check, ChevronDown } from "lucide-react"
 import * as React from "react"
 import { cn } from "@/lib/utils"
 
-export const DropdownMenu = Dropdown.Root
+export function DropdownMenu({ modal = false, ...props }: React.ComponentProps<typeof Dropdown.Root>) {
+  return <Dropdown.Root modal={modal} {...props} />
+}
 export const DropdownMenuTrigger = Dropdown.Trigger
 
 export function DropdownMenuContent({ className, ...props }: React.ComponentProps<typeof Dropdown.Content>) {

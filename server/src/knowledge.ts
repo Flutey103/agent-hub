@@ -94,8 +94,33 @@ function present(document: DocumentRow, version: VersionRow | null) {
     created_by_user: document.created_by_user,
     created_by_agent: document.created_by_agent,
     updated_at: document.updated_at,
-    version: version ? { id: version.id, version: version.version, summary: version.summary, token_count: version.token_count, mime: version.mime, source: version.source, status: version.status } : null,
+    version: version
+      ? {
+          id: version.id,
+          version: version.version,
+          summary: version.summary,
+          token_count: version.token_count,
+          mime: version.mime,
+          source: version.source,
+          status: version.status,
+          filename: version.original_file_path ? version.original_file_path.split("/").pop() || null : null,
+        }
+      : null,
   };
+}
+
+/** Current Knowledge documents only. General sections and pending drafts are not attachable. */
+export async function approvedKnowledge(workspaceId: string, ids: string[]): Promise<{ id: string; title: string }[]> {
+  const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
+  if (!unique.length) return [];
+  const documents = await documentsIn(workspaceId);
+  const allowed = new Map(
+    documents
+      .filter((document) => (document.kind ?? "document") === "document" && document.current_version_id)
+      .map((document) => [document.id, document.title]),
+  );
+  if (unique.some((id) => !allowed.has(id))) throw new HubError("Attach documents from Knowledge only", 400);
+  return unique.map((id) => ({ id, title: allowed.get(id) ?? "Document" }));
 }
 
 export async function knowledgeLibrary(workspaceId: string, query = "") {

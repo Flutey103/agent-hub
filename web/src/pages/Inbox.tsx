@@ -10,7 +10,7 @@ import { Textarea } from "@/components/ui/input"
 import { EmptyState, ErrorText, LoadingBlock, PageHeader, StatusLabel } from "@/components/ui-bits"
 import { AgentAvatar, AgentIdentity, approvalAgent } from "@/components/agent-avatar"
 import { lineDiff } from "../../../shared/knowledge"
-import { useAgents, useOpenApprovals, usePendingKnowledge, useServiceNotices, useTasks } from "@/lib/queries"
+import { useAgents, useBoardTasks, useOpenApprovals, usePendingKnowledge, useServiceNotices, useTasks } from "@/lib/queries"
 import { serverPost, serverSend } from "@/lib/api"
 import { demoRunAttachments, demoRuns, demoTaskRequests } from "@/lib/demo-data"
 import { supabase } from "@/lib/supabase"
@@ -26,15 +26,18 @@ export default function InboxPage() {
   const qc = useQueryClient()
   const locked = usePreviewLock()
   const tasksQuery = useTasks()
+  const boardQuery = useBoardTasks()
   const approvals = useOpenApprovals()
   const pendingKnowledge = usePendingKnowledge()
   const notices = useServiceNotices()
   const agents = useAgents()
-  const waiting = (tasksQuery.data ?? []).filter((task) => task.status === "awaiting_human")
+  const waiting = (tasksQuery.data ?? []).filter((task) => task.status === "awaiting_human" || (task.status === "in_review" && task.requires_review))
+  const boardReviews = (boardQuery.data ?? []).filter((task) => task.status === "in_review")
   const deliveries = waiting.filter((task) => task.system_kind === "loop_delivery")
   const items = waiting.filter((task) => task.system_kind !== "loop_delivery")
   const [selected, setSelected] = useState<string | null>(null)
   const [changesFor, setChangesFor] = useState<Task | null>(null)
+  const [boardChanges, setBoardChanges] = useState<string | null>(null)
   const [note, setNote] = useState("")
   const [busy, setBusy] = useState(false)
   const active = items.find((task) => task.id === selected) ?? items[0]
@@ -94,6 +97,36 @@ export default function InboxPage() {
       await serverPost(`/workspaces/${workspaceId}/loop-deliveries/${task.id}/dismiss`)
       await refreshWork(qc)
       toast("Dismissed")
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function approveBoard(taskId: string) {
+    if (locked("Approving")) return
+    setBusy(true)
+    try {
+      await serverPost(`/workspaces/${workspaceId}/board/${taskId}/complete`, { result_note: "Approved" })
+      await qc.invalidateQueries({ queryKey: ["board"] })
+      toast("Approved")
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function sendBoardBack() {
+    if (!boardChanges) return
+    if (locked("Sending changes")) return
+    setBusy(true)
+    try {
+      await serverPost(`/workspaces/${workspaceId}/board/${boardChanges}/changes`, { note })
+      await qc.invalidateQueries({ queryKey: ["board"] })
+      setBoardChanges(null)
+      toast("Sent back")
     } catch (error) {
       toast.error((error as Error).message)
     } finally {
@@ -181,6 +214,21 @@ export default function InboxPage() {
           })}
         </section>
       ) : null}
+      {boardReviews.length > 0 ? (
+        <section className="mb-6 space-y-3">
+          <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Needs your approval</h2>
+          {boardReviews.map((task) => (
+            <article key={task.id} className="rounded-lg border p-3">
+              <div className="text-sm font-medium">{task.title}</div>
+              <p className="mt-1 text-sm text-muted-foreground">{task.result_note || task.details}</p>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <Button disabled={busy} onClick={() => void approveBoard(task.id)}>Approve</Button>
+                <Button variant="outline" disabled={busy} onClick={() => { setBoardChanges(task.id); setNote("") }}>Request changes</Button>
+              </div>
+            </article>
+          ))}
+        </section>
+      ) : null}
       {(approvals.data ?? []).length > 0 ? (
         <section className="mb-6 space-y-3">
           <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Loop approvals</h2>
@@ -199,7 +247,7 @@ export default function InboxPage() {
               <article key={task.id} className={`rounded-lg border p-3 ${active?.id === task.id ? "border-foreground" : ""}`}>
                 <button type="button" className="w-full text-left" onClick={() => setSelected(task.id)}>
                   <div className="text-sm font-medium">{task.title}</div>
-                  <p className="mt-1 line-clamp-3 text-xs text-muted-foreground">{task.brief}</p>
+                  <p className="mt-1 line-clamp-3 text-xs text-muted-foreground">{task.result_summary || task.brief}</p>
                   <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                     <StatusLabel status={task.status} />
                     <span>{PRIORITY_LABEL[task.priority]}</span>
@@ -223,6 +271,7 @@ export default function InboxPage() {
               <>
                 <h2 className="text-base font-semibold">{active.title}</h2>
                 <p className="mt-3 text-sm whitespace-pre-wrap">{active.brief}</p>
+                {active.result_summary ? <p className="mt-3 text-sm whitespace-pre-wrap text-muted-foreground">{active.result_summary}</p> : null}
                 <Link className="mt-4 inline-flex min-h-11 items-center text-sm underline-offset-4 hover:underline" to={paths.task(active.id)}>
                   Open the full task
                 </Link>
@@ -231,7 +280,11 @@ export default function InboxPage() {
           </aside>
         </div>
       ) : null}
-      <ResponsiveDialog open={Boolean(changesFor)} onOpenChange={(open) => !open && setChangesFor(null)} title="Request changes" description="The task goes back to the queue with your note.">
+      <ResponsiveDialog open={Boolean(boardChanges)} onOpenChange={(open) => !open && setBoardChanges(null)} title="Request changes" description="The task goes back to the assistant with your note.">
+        <Textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="What should change?" />
+        <Button className="mt-3 w-full" disabled={busy} onClick={() => void sendBoardBack()}>Send back</Button>
+      </ResponsiveDialog>
+      <ResponsiveDialog open={Boolean(changesFor)} onOpenChange={(open) => !open && setChangesFor(null)} title="Request changes" description="The task goes back to the assistant with your note.">
         <Textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="What should change?" />
         <Button className="mt-3 w-full" disabled={busy} onClick={() => void sendBack()}>
           Send back
