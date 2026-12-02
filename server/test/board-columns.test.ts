@@ -47,10 +47,11 @@ test("filters combine and a loop card is not treated as movable", () => {
     abandonedCount: 0,
     abandonedAt: null,
     abandonedBy: null,
+    archived: false,
   }
   assert.equal(card.movable, false)
-  assert.equal(matchesFilters(card, { assignee: "claude", kind: "loop", loop: "loop-1", status: "progress", priority: "2", due: "none", q: "digest" }), true)
-  assert.equal(matchesFilters(card, { assignee: "any", kind: "board", loop: "any", status: "any", priority: "any", due: "any", q: "" }), false)
+  assert.equal(matchesFilters(card, { assignee: "claude", kind: "loop", loop: "loop-1", status: "progress", priority: "2", due: "none", q: "digest", view: "active" }), true)
+  assert.equal(matchesFilters(card, { assignee: "any", kind: "board", loop: "any", status: "any", priority: "any", due: "any", q: "", view: "active" }), false)
   const locked = statusChoices({ kind: "system", column: "queued", rawStatus: "queued" })
   assert.equal(locked[0]?.disabled, true)
   const board = statusChoices({ kind: "board", column: "queued", rawStatus: "assigned" })

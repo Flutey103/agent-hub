@@ -21,6 +21,8 @@ interface WorkspaceContextValue {
   basePath: string
   userId: string | null
   email: string | null
+  displayName: string | null
+  avatarUrl: string | null
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null)
@@ -89,6 +91,8 @@ function DemoWorkspace({ children, role = "owner" }: { children: ReactNode; role
         basePath: "/preview",
         userId: demoUserId,
         email: demoEmail,
+        displayName: "Jordan",
+        avatarUrl: null,
       }}
     >
       {children}
@@ -175,11 +179,23 @@ function LiveWorkspace({ session, children }: { session: Session | null; childre
         basePath: "",
         userId: session?.user.id ?? null,
         email: session?.user.email ?? null,
+        displayName: userLabel(session),
+        avatarUrl: userAvatar(session),
       }}
     >
       {children}
     </WorkspaceContext.Provider>
   )
+}
+
+function userLabel(session: Session | null): string | null {
+  const meta = (session?.user.user_metadata ?? {}) as { full_name?: string; name?: string }
+  return meta.full_name || meta.name || null
+}
+
+function userAvatar(session: Session | null): string | null {
+  const meta = (session?.user.user_metadata ?? {}) as { avatar_url?: string; picture?: string }
+  return meta.avatar_url || meta.picture || null
 }
 
 export function useWorkspace(): WorkspaceContextValue {

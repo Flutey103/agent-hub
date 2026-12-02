@@ -95,6 +95,8 @@ export interface Task {
   updated_at: string;
   completed_at: string | null;
   completed_by_agent_id?: string | null;
+  archived_at?: string | null;
+  input_document_ids?: string[];
   system_kind?: "system_capability_sync" | "system_health_check" | "design_system_share" | "loop_delivery" | string | null;
 }
 
@@ -138,6 +140,7 @@ export interface Loop {
   schedule_timezone?: string | null;
   overlap_policy?: "wait" | "stack";
   max_queued?: number;
+  archived_at?: string | null;
 }
 
 export interface HandoffNote {

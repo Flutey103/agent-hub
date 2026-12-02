@@ -1006,6 +1006,19 @@ export const demoKnowledgeDocuments = [
     updated_at: ago(5 * 60 * minute),
     version: { id: "ver-policy-1", version: 1, summary: "Support policy. Reply within one working day.", token_count: 36, mime: "text/markdown", source: "upload", status: "current", filename: "support-policy.md" },
   },
+  {
+    id: "doc-briefing",
+    title: "Weekly briefing sample",
+    description: "A finished loop file kept in Knowledge.",
+    kind: "document" as const,
+    sort_order: 0,
+    section_key: null,
+    auto_accept: false,
+    created_by_user: demoUserId,
+    created_by_agent: null as string | null,
+    updated_at: ago(80 * minute),
+    version: { id: "ver-briefing-1", version: 1, summary: "The sample briefing.", token_count: 20, mime: "text/markdown", source: "promoted", status: "current", filename: "briefing-sample.md" },
+  },
 ]
 
 export const demoKnowledgeBodies: Record<string, { markdown: string; versions: { id: string; version: number; status: string; summary: string; token_count: number; source: string; markdown: string; created_by_agent: string | null; created_at: string }[] }> = {
@@ -1338,6 +1351,7 @@ for (let day = 0; day < 21; day += 1) {
     output_artifact_ids: [],
     result_summary: "Sample.",
     completed_by_agent_id: "agent-claude",
+    archived_at: day === 0 ? at : null,
     completed_at: at,
     created_at: ago(day * 24 * 60 * minute + 2 * 60 * minute),
     updated_at: at,

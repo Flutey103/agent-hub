@@ -89,6 +89,31 @@ function abandonedClaimNotice(count: number | undefined, at: string | null | und
   };
 }
 
+async function withoutArchivedLoops(tasks: Task[]): Promise<Task[]> {
+  const runIds = [...new Set(tasks.map((task) => task.loop_run_id).filter((id): id is string => Boolean(id)))];
+  if (!runIds.length) return tasks;
+  const runs = await db.from("loop_runs").select("id, loop_id").in("id", runIds);
+  if (runs.error) return tasks;
+  const loopIds = [...new Set(((runs.data ?? []) as { loop_id: string }[]).map((run) => run.loop_id))];
+  if (!loopIds.length) return tasks;
+  const loops = await db.from("loops").select("id, archived_at").in("id", loopIds);
+  if (loops.error) return tasks;
+  const hidden = new Set(((loops.data ?? []) as { id: string; archived_at?: string | null }[]).filter((loop) => loop.archived_at).map((loop) => loop.id));
+  if (!hidden.size) return tasks;
+  const hiddenRuns = new Set(((runs.data ?? []) as { id: string; loop_id: string }[]).filter((run) => hidden.has(run.loop_id)).map((run) => run.id));
+  return tasks.filter((task) => !task.loop_run_id || !hiddenRuns.has(task.loop_run_id));
+}
+
+async function assertLoopNotArchived(workspaceId: string, loopRunId: string | null): Promise<void> {
+  if (!loopRunId) return;
+  const run = await db.from("loop_runs").select("loop_id").eq("id", loopRunId).eq("workspace_id", workspaceId).maybeSingle();
+  if (run.error || !run.data) return;
+  const loopId = (run.data as { loop_id?: string }).loop_id;
+  if (!loopId) return;
+  const loop = await db.from("loops").select("archived_at").eq("id", loopId).eq("workspace_id", workspaceId).maybeSingle();
+  if ((loop.data as { archived_at?: string | null } | null)?.archived_at) throw new HubError("This loop was deleted", 404);
+}
+
 export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolean } = {}) {
   await recordCheckIn(agent);
   await sweepExpiredLeases();
@@ -104,13 +129,15 @@ export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolea
   if (openRuns.error) throw new HubError(openRuns.error.message, 500);
   const openRunIds = new Set(((openRuns.data ?? []) as { id: string }[]).map((run) => run.id));
   const runStarted = new Map(((openRuns.data ?? []) as { id: string; started_at?: string }[]).map((run) => [run.id, run.started_at ?? ""]));
-  const tasks = ((data ?? []) as Task[]).filter((task) => {
+  const visible = await withoutArchivedLoops(((data ?? []) as Task[]).filter((task) => {
     if (task.workspace_id !== workspaceId) return false;
+    if (task.archived_at) return false;
     if (task.loop_run_id && !openRunIds.has(task.loop_run_id)) return false;
     if (task.dedupe_key && !task.assignee_agent_id && task.status === "queued") return false;
     if (task.owner_scope_user_id && task.assignee_agent_id !== agent.id && task.owner_scope_user_id !== agent.created_by) return false;
     return true;
-  });
+  }));
+  const tasks = visible;
   const filtered = opts.include_claimed === false ? tasks.filter((t) => t.status === "queued") : tasks;
   const queue = [];
   for (const t of filtered) {
@@ -179,9 +206,10 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
   if (!task?.id) {
     throw new HubError("Task is not available to claim (already claimed, not yet scheduled, or outside your capabilities)", 409);
   }
-  if (task.workspace_id !== workspaceId) {
+  if (task.workspace_id !== workspaceId || task.archived_at) {
     throw new HubError("Task is not available to claim (already claimed, not yet scheduled, or outside your capabilities)", 409);
   }
+  await assertLoopNotArchived(workspaceId, task.loop_run_id);
   if (task.loop_run_id) await noteLoopPickup(agent, task);
   const inputs = await latestArtifactsByIds(workspaceId, task.input_artifact_ids);
   const parent = task.parent_task_id

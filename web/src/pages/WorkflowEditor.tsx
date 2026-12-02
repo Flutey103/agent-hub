@@ -10,6 +10,7 @@ import { demoLoops } from "@/lib/demo-data"
 import { AgentAvatar } from "@/components/agent-avatar"
 import { ActivateSwitch } from "@/components/activate-switch"
 import { Button } from "@/components/ui/button"
+import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { Field, Input, Textarea } from "@/components/ui/input"
 import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverPost, serverSend } from "@/lib/api"
@@ -20,7 +21,7 @@ import { usePreviewLock } from "@/lib/task-actions"
 import { cn, usePageTitle } from "@/lib/utils"
 import { loadMismatch } from "../../../shared/analytics"
 import { checkInSummary, hasCheckInSchedule } from "@/lib/check-in"
-import { usePaths, useWorkspace } from "@/lib/workspace"
+import { useCanAdmin, usePaths, useWorkspace } from "@/lib/workspace"
 
 interface DraftStep {
   kind: "agent" | "approval"
@@ -67,6 +68,7 @@ export default function WorkflowEditorPage() {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const { workspaceId, demo } = useWorkspace()
+  const canAdmin = useCanAdmin()
   const locked = usePreviewLock()
   const agentsQuery = useAgents()
   const loopList = useLoops()
@@ -82,6 +84,7 @@ export default function WorkflowEditorPage() {
   const [overlap, setOverlap] = useState<"wait" | "stack">("wait")
   const [maxQueued, setMaxQueued] = useState(5)
   const [scheduleReady, setScheduleReady] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
 
   const detail = useQuery({
     queryKey: ["loop-detail", workspaceId, id, demo],
@@ -252,6 +255,10 @@ export default function WorkflowEditorPage() {
         title={sample ? sampleLoop?.name || "Loop" : name || "Loop"}
         description={sample ? "Sample loop. Nothing you change here is saved. A loop runs only when it is Active and an assistant checks in." : "Steps run in order. Turn it Active for an assistant to pick up the next check-in. An approval stops in your inbox."}
         actions={
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+          {canAdmin && id ? (
+            <Button variant="outline" className="w-full sm:w-auto" onClick={() => setConfirmDelete(true)}>Delete</Button>
+          ) : null}
           <ActivateSwitch
             active={sample ? Boolean(sampleLoop?.is_active) : Boolean(detail.data?.loop.is_active)}
             disabled={busy}
@@ -274,6 +281,7 @@ export default function WorkflowEditorPage() {
                 .finally(() => setBusy(false))
             }}
           />
+          </div>
         }
       />
       {(() => {
@@ -443,6 +451,30 @@ export default function WorkflowEditorPage() {
           }}
         />
       </section>
+      <ResponsiveDialog open={confirmDelete} onOpenChange={setConfirmDelete} title="Delete this loop?" description="The loop leaves the list. Assistants will not see it, and no new run will be scheduled. Runs, files, and tasks that already exist stay.">
+        <div className="grid gap-2">
+          <Button
+            variant="destructive"
+            className="w-full"
+            disabled={busy}
+            onClick={() => {
+              if (!id || locked("Deleting a loop")) return
+              setBusy(true)
+              void serverPost(`/workspaces/${workspaceId}/loops/${id}/archive`)
+                .then(async () => {
+                  toast("Loop deleted")
+                  await qc.invalidateQueries({ queryKey: ["loops"] })
+                  navigate(paths.loops)
+                })
+                .catch((saveError: Error) => setError(saveError.message))
+                .finally(() => setBusy(false))
+            }}
+          >
+            Delete loop
+          </Button>
+          <Button variant="outline" className="w-full" onClick={() => setConfirmDelete(false)}>Keep it</Button>
+        </div>
+      </ResponsiveDialog>
     </div>
   )
 }

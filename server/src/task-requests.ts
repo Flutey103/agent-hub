@@ -478,6 +478,18 @@ export async function sendHumanTaskBack(input: { userId: string; workspaceId: st
   return loadTaskForMove(input.workspaceId, task.id);
 }
 
+export async function setTaskArchived(input: { userId: string; workspaceId: string; taskId: string; archived: boolean }) {
+  await requireMembership(input.userId, input.workspaceId);
+  const task = await loadTaskForMove(input.workspaceId, input.taskId);
+  if (input.archived && task.status !== "done" && task.status !== "cancelled") {
+    throw new HubError("Only a finished or cancelled task can be archived", 409);
+  }
+  const archivedAt = input.archived ? task.archived_at || new Date().toISOString() : null;
+  const saved = await db.from("tasks").update({ archived_at: archivedAt }).eq("id", task.id).eq("workspace_id", input.workspaceId).select("id, archived_at, status").single();
+  if (saved.error || !saved.data) throw new HubError(saved.error?.message ?? "Could not archive the task", 500);
+  return saved.data as { id: string; archived_at: string | null; status: string };
+}
+
 export async function dismissHumanTask(input: { userId: string; workspaceId: string; taskId: string }) {
   await requireMembership(input.userId, input.workspaceId);
   const task = await loadTaskForMove(input.workspaceId, input.taskId);

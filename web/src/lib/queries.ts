@@ -314,7 +314,12 @@ export function useLoops() {
   const { workspaceId, demo } = useWorkspace()
   return useQuery({
     queryKey: ["loops", workspaceId, demo],
-    queryFn: () => (demo ? (inDemoWorkspace(workspaceId) ? demoLoops : []) : rows<Loop>(supabase.from("loops").select("*").eq("workspace_id", workspaceId).order("name"))),
+    queryFn: () =>
+      demo
+        ? inDemoWorkspace(workspaceId)
+          ? demoLoops.filter((loop) => !loop.archived_at)
+          : []
+        : rows<Loop>(supabase.from("loops").select("*").eq("workspace_id", workspaceId).is("archived_at", null).order("name")),
   })
 }
 
