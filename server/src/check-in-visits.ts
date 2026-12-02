@@ -1,5 +1,5 @@
-import { usualCheckIn, VISIT_DEBOUNCE_MS } from "../../shared/usual-check-in.js";
-import { db } from "./db.js";
+import { estimatedNextCheckIn, usualCheckIn, VISIT_DEBOUNCE_MS, type NextCheckInEstimate } from "../../shared/usual-check-in.js";
+import { db, HubError } from "./db.js";
 import type { Agent } from "./types.js";
 
 /** A list_my_tasks call is one visit, unless this assistant already visited in the last 15 minutes. */
@@ -30,6 +30,33 @@ export async function recordListMyTasksVisit(agent: Agent): Promise<void> {
   } catch (error) {
     console.error(JSON.stringify({ message: "check-in visit failed", agentId: agent.id, error: error instanceof Error ? error.message : String(error) }));
   }
+}
+
+export async function listCheckInEstimates(workspaceId: string, now = new Date()): Promise<{ id: string; estimate: NextCheckInEstimate }[]> {
+  const since = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
+  const [agents, visits] = await Promise.all([
+    db.from("agents").select("id, is_active, last_check_in_at, check_in_timezone").eq("workspace_id", workspaceId),
+    db.from("agent_check_ins").select("agent_id, checked_in_at").eq("workspace_id", workspaceId).gte("checked_in_at", since).order("checked_in_at", { ascending: true }),
+  ]);
+  if (agents.error) throw new HubError(agents.error.message, 500);
+  if (visits.error) throw new HubError(visits.error.message, 500);
+  const byAgent = new Map<string, string[]>();
+  for (const row of (visits.data ?? []) as { agent_id: string; checked_in_at: string }[]) {
+    const list = byAgent.get(row.agent_id) ?? [];
+    list.push(row.checked_in_at);
+    byAgent.set(row.agent_id, list);
+  }
+  return ((agents.data ?? []) as { id: string; is_active: boolean; last_check_in_at: string | null; check_in_timezone: string | null }[])
+    .filter((agent) => agent.is_active)
+    .map((agent) => ({
+      id: agent.id,
+      estimate: estimatedNextCheckIn({
+        times: byAgent.get(agent.id) ?? [],
+        lastCheckInAt: agent.last_check_in_at,
+        timeZone: agent.check_in_timezone,
+        now,
+      }),
+    }));
 }
 
 async function cacheUsualInterval(workspaceId: string, agentId: string, now: Date) {
