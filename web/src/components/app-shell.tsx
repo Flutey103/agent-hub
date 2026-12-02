@@ -6,7 +6,7 @@ import { CommandPalette } from "@/components/command-palette"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/dialog"
 import { supabase } from "@/lib/supabase"
-import { useBoardTasks, useOpenApprovals, useTasks } from "@/lib/queries"
+import { useOpenApprovals, useTasks } from "@/lib/queries"
 import { useTheme } from "@/lib/theme"
 import { cn } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
@@ -33,14 +33,12 @@ export function AppShell({ children }: { children: ReactNode }) {
   const paths = usePaths()
   const { demo, email, basePath, workspace } = useWorkspace()
   const { data: tasks } = useTasks()
-  const board = useBoardTasks()
   const approvals = useOpenApprovals()
   const { resolved, setTheme } = useTheme()
   const [menu, setMenu] = useState(false)
   const [palette, setPalette] = useState(false)
   const needsYou =
     (tasks?.filter((task) => task.status === "awaiting_human" || (task.status === "in_review" && task.requires_review) || ((task.abandoned_count ?? 0) >= 3 && !["done", "cancelled", "failed"].includes(task.status))).length ?? 0) +
-    ((board.data ?? []).filter((task) => task.status === "in_review" || ((task.abandoned_count ?? 0) >= 3 && task.status !== "done" && task.status !== "dismissed")).length) +
     (approvals.data?.length ?? 0)
   const pathFor = (id: string) => paths[id as keyof typeof paths] as string
 

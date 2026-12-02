@@ -176,6 +176,9 @@ export function statusChoices(input: { kind: WorkKind; column: BoardColumnId; ra
   const choices: StatusChoice[] = [
     { id: "complete", label: "Mark complete", prominent: true, current: input.rawStatus === "done", disabled: !open, reason: open ? undefined : "This task is closed." },
   ]
+  if (input.kind === "task" && input.column !== "todo") {
+    choices.push({ id: "todo", label: "To do", disabled: !open, reason: open ? undefined : "This task is closed." })
+  }
   if (input.column === "todo") choices.push({ id: "todo", label: "To do", current: true, disabled: true })
   if (input.column === "progress") choices.push({ id: "progress", label: "In progress", current: true, disabled: true, reason: "An assistant is working on this." })
   if (input.column === "review") choices.push({ id: "review", label: "Review", current: true, disabled: true })

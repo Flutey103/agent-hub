@@ -99,6 +99,8 @@ export interface Task {
   requested_by_agent_id?: string | null;
   owner_scope_user_id?: string | null;
   review_round?: number;
+  dedupe_key?: string | null;
+  legacy_board_task_id?: string | null;
 }
 
 export interface Artifact {

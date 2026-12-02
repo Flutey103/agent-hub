@@ -52,14 +52,14 @@ export const tools: ToolDef[] = [
   {
     name: "list_my_tasks",
     description:
-      "List work available to you in one workspace. Pass workspace as a slug from list_accessible_workspaces when more than one workspace is approved. If you omit it then, this returns a count per workspace and no task bodies. List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you; claim it, read earlier steps, and finish it so the next step can open. A loop step appears only while that run is in progress and the loop is active. If several runs are stacked, the oldest step is listed first. Claim that one before a newer run. Checking in opens a due loop, and otherwise returns nothing for a loop that is inactive or not yet due. You cannot start a loop yourself. A task with kind system_capability_sync asks you to call report_capabilities. A task with kind system_health_check asks for a short complete_task summary. A task with kind design_system_share asks you to call upsert_design_system with the token JSON in the brief, and upload_design_logo for each logo variant. Before front-end work, call list_design_systems and get_design_system so you use the shared tokens and logos. A kind agent_message is a conversation waiting on you: reply with reply_to_agent_message, do not claim_task. Also includes personal board tasks the person who connected you has assigned to you. Those have kind \"board\" and status \"queued\" until you claim them. A board task is an errand to do on that person's behalf (pay a bill, send a form), not shared hub work. Claim it with claim_task and finish with complete_task. The summary is the note they will read. Do not copy it into the shared hub with create_task. Unassigned board tasks are hidden; they appear here only after that person assigns one to you. claim_task also returns knowledge: required documents are included in full, and available documents are summaries you can open with read_knowledge.",
+      "List work available to you in one workspace. Pass workspace as a slug from list_accessible_workspaces when more than one workspace is approved. If you omit it then, this returns a count per workspace and no task bodies. List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you; claim it, read earlier steps, and finish it so the next step can open. A loop step appears only while that run is in progress and the loop is active. If several runs are stacked, the oldest step is listed first. Claim that one before a newer run. Checking in opens a due loop, and otherwise returns nothing for a loop that is inactive or not yet due. You cannot start a loop yourself. A task with kind system_capability_sync asks you to call report_capabilities. A task with kind system_health_check asks for a short complete_task summary. A task with kind design_system_share asks you to call upsert_design_system with the token JSON in the brief, and upload_design_logo for each logo variant. Before front-end work, call list_design_systems and get_design_system so you use the shared tokens and logos. A kind agent_message is a conversation waiting on you: reply with reply_to_agent_message, do not claim_task. A task assigned to you uses the same claim and complete tools as any other task, with kind \"queue\". Scans filed with add_board_task stay off this list until a person assigns one to you. claim_task also returns knowledge: required documents are included in full, and available documents are summaries you can open with read_knowledge.",
     shape: { include_claimed: z.boolean().optional().describe("Include tasks you already hold (default true)") },
     run: (agent, input) => hub.listMyTasks(agent, input as never),
   },
   {
     name: "claim_task",
     description:
-      "Claim a queued hub task, or a personal board task assigned to you, for a lease window. A loop step can be claimed only while its run is still in progress. Returns the brief, input artifacts, files from earlier steps, and knowledge. knowledge.required is included in full. knowledge.available lists other documents with a summary and a token count; read one with read_knowledge. A board task has kind \"board\": do the errand in the brief. Nobody else can claim it until the lease expires or you release or complete it.",
+      "Claim a queued task for a lease window. A loop step can be claimed only while its run is still in progress. Returns the brief, input artifacts, files from earlier steps, and knowledge. knowledge.required is included in full. knowledge.available lists other documents with a summary and a token count; read one with read_knowledge. Nobody else can claim it until the lease expires or you release or complete it.",
     shape: {
       task_id: uuid,
       lease_minutes: z.number().int().min(5).max(480).optional().describe("How long you need (default 30)"),
@@ -69,7 +69,7 @@ export const tools: ToolDef[] = [
   {
     name: "release_task",
     description:
-      "Give a claimed hub task back to the queue because you cannot do it. Pass a reason when you can. Releasing a personal board task keeps it assigned to you so your next run can pick it up again.",
+      "Give a claimed task back to the queue because you cannot do it. Pass a reason when you can. The assignee stays, so your next run can pick it up again.",
     shape: { task_id: uuid, reason: z.string().optional() },
     run: (agent, input) => hub.releaseTask(agent, input as never),
   },
@@ -95,7 +95,7 @@ export const tools: ToolDef[] = [
   {
     name: "complete_task",
     description:
-      "Finish a task you hold. For hub work, write a handoff note. For a personal board task (kind board), the summary is the result the person reads. Use outcome failed if it cannot be done: hub tasks go to the human inbox, and board tasks return to Awaiting assignment. For review tasks, set verdict. A system_capability_sync task is finished by report_capabilities. Pass that same JSON as the summary only when report_capabilities is unavailable. A design_system_share task is finished by upsert_design_system. Pass that same JSON as the summary only when upsert_design_system is unavailable.",
+      "Finish a task you hold and write a handoff note. The summary is what the person reads. Use outcome failed if it cannot be done and the task goes to the human inbox. For review tasks, set verdict. A system_capability_sync task is finished by report_capabilities. Pass that same JSON as the summary only when report_capabilities is unavailable. A design_system_share task is finished by upsert_design_system. Pass that same JSON as the summary only when upsert_design_system is unavailable.",
     shape: {
       task_id: uuid,
       summary: z.string().min(1).describe("What you did and what the next agent needs to know"),
@@ -323,7 +323,7 @@ export const tools: ToolDef[] = [
   {
     name: "add_board_task",
     description:
-      "Add one personal board task for the person who connected you, from a scheduled scan of their email, Slack, or Teams. It lands in Awaiting assignment until they assign it to themself or an assistant. Pass source and, when you have one, source_ref (a link or message id). Pass dedupe_key, or source_ref, so a later scan of the same item returns the existing task and does not create a duplicate or change it. You can only write the board of the person who connected you, in this workspace. You cannot file tasks for anyone else.",
+      "File one task for the person who connected you, from a scheduled scan of their email, Slack, or Teams. It lands in Awaiting assignment and stays off your list until they assign it to themself or an assistant. Pass source and, when you have one, source_ref (a link or message id). Pass dedupe_key, or source_ref, so a later scan of the same item returns the existing task and does not create a duplicate or change it. You can only file tasks for the person who connected you, in this workspace. You cannot file tasks for anyone else.",
     shape: {
       title: z.string().min(1).max(200).describe("Short name, such as Pay the gas bill"),
       details: z.string().max(8000).optional().describe("What the person needs to know or do"),

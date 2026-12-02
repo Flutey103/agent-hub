@@ -3,7 +3,7 @@
  * The service role bypasses RLS, so every read and write is filtered by the
  * acting agent's workspace.
  */
-import { claimBoardTask, completeBoardTaskForAgent, expireBoardLeases, listAssignedBoardTasks, releaseBoardTask } from "./board.js";
+import { expireBoardLeases } from "./board.js";
 import { db, HubError, must } from "./db.js";
 import { env } from "./env.js";
 import { recordCheckIn } from "./check-ins.js";
@@ -104,7 +104,13 @@ export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolea
   if (openRuns.error) throw new HubError(openRuns.error.message, 500);
   const openRunIds = new Set(((openRuns.data ?? []) as { id: string }[]).map((run) => run.id));
   const runStarted = new Map(((openRuns.data ?? []) as { id: string; started_at?: string }[]).map((run) => [run.id, run.started_at ?? ""]));
-  const tasks = ((data ?? []) as Task[]).filter((task) => task.workspace_id === workspaceId && (!task.loop_run_id || openRunIds.has(task.loop_run_id)));
+  const tasks = ((data ?? []) as Task[]).filter((task) => {
+    if (task.workspace_id !== workspaceId) return false;
+    if (task.loop_run_id && !openRunIds.has(task.loop_run_id)) return false;
+    if (task.dedupe_key && !task.assignee_agent_id && task.status === "queued") return false;
+    if (task.owner_scope_user_id && task.assignee_agent_id !== agent.id && task.owner_scope_user_id !== agent.created_by) return false;
+    return true;
+  });
   const filtered = opts.include_claimed === false ? tasks.filter((t) => t.status === "queued") : tasks;
   const queue = [];
   for (const t of filtered) {
@@ -139,9 +145,7 @@ export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolea
     if (started !== 0) return started;
     return (left.step_index ?? 0) - (right.step_index ?? 0);
   });
-  const board = await listAssignedBoardTasks(agent);
-  const boardItems = opts.include_claimed === false ? board.filter((task) => task.status === "queued") : board;
-  return [...queue, ...boardItems];
+  return queue;
 }
 
 async function assertOldestLoopStep(agent: Agent, taskId: string) {
@@ -173,14 +177,6 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
   if (error) throw new HubError(error.message, 500);
   const task = data as Task | null;
   if (!task?.id) {
-    const board = await claimBoardTask(agent, input.task_id, lease);
-    if (board) {
-      const design = await logosForClaim(workspaceId, { title: board.task.title, brief: board.task.brief });
-      return attachDesign({
-        ...board,
-        knowledge: await knowledgeForClaim({ workspaceId, taskId: input.task_id, boardOwnerId: agent.created_by }),
-      }, design);
-    }
     throw new HubError("Task is not available to claim (already claimed, not yet scheduled, or outside your capabilities)", 409);
   }
   if (task.workspace_id !== workspaceId) {
@@ -273,7 +269,7 @@ export async function releaseTask(agent: Agent, input: { task_id: string; reason
   const workspaceId = workspaceOf(agent);
   const existing = await db.from("tasks").select("id").eq("id", input.task_id).eq("workspace_id", workspaceId).maybeSingle();
   if (existing.error) throw new HubError(existing.error.message, 500);
-  if (!existing.data) return releaseBoardTask(agent, input.task_id, input.reason);
+  if (!existing.data) throw new HubError("Task not found. Old board tasks are copied into tasks by the unify migration.", 404);
   const task = await getTaskOwned(agent, input.task_id);
   if (task.status !== "claimed") throw new HubError(`Task is ${task.status}, not claimed`, 409);
   const { error } = await db
@@ -351,7 +347,7 @@ export async function completeTask(
   const workspaceId = workspaceOf(agent);
   const existing = await db.from("tasks").select("id").eq("id", input.task_id).eq("workspace_id", workspaceId).maybeSingle();
   if (existing.error) throw new HubError(existing.error.message, 500);
-  if (!existing.data) return completeBoardTaskForAgent(agent, input);
+  if (!existing.data) throw new HubError("Task not found. Old board tasks are copied into tasks by the unify migration.", 404);
   const task = await getTaskOwned(agent, input.task_id);
   if (task.status !== "claimed") throw new HubError(`Task is ${task.status}, not claimed`, 409);
   if (task.system_kind === "system_capability_sync") {

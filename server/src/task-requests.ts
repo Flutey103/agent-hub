@@ -1,7 +1,7 @@
 import { db, HubError } from "./db.js";
 import { approvedKnowledge } from "./knowledge.js";
 import { requireMembership, requireWorkspaceAdmin } from "./tenant.js";
-import type { Agent } from "./types.js";
+import type { Agent, Task } from "./types.js";
 
 const PENDING_CAP = 5;
 const REQUEST_DAYS = 7;
@@ -299,6 +299,25 @@ export async function listMyRequests(agent: Agent) {
   return { requests: listed.data ?? [] };
 }
 
+function parseDue(value: string | null | undefined): string | null {
+  const raw = value?.trim() ?? "";
+  if (!raw) return null;
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.test(raw) ? `${raw}T00:00:00.000Z` : raw;
+  const time = Date.parse(iso);
+  if (Number.isNaN(time)) throw new HubError("due_at must be an ISO date or timestamp", 400);
+  return new Date(time).toISOString();
+}
+
+async function loadTaskForMove(workspaceId: string, taskId: string): Promise<Task> {
+  const byId = await db.from("tasks").select("*").eq("id", taskId).eq("workspace_id", workspaceId).maybeSingle();
+  if (byId.error) throw new HubError(byId.error.message, 500);
+  if (byId.data) return byId.data as Task;
+  const legacy = await db.from("tasks").select("*").eq("legacy_board_task_id", taskId).eq("workspace_id", workspaceId).maybeSingle();
+  if (legacy.error) throw new HubError(legacy.error.message, 500);
+  if (legacy.data) return legacy.data as Task;
+  throw new HubError("Task not found. Old board tasks are copied into tasks by the unify migration.", 404);
+}
+
 export async function createHumanTask(input: {
   userId: string;
   workspaceId: string;
@@ -313,6 +332,7 @@ export async function createHumanTask(input: {
   requiresReview?: boolean;
   documentIds?: string[];
   inputArtifactIds?: string[];
+  dueAt?: string | null;
 }) {
   await requireMembership(input.userId, input.workspaceId);
   const title = clean(input.title, "Title", 200);
@@ -347,14 +367,137 @@ export async function createHumanTask(input: {
     created_by: input.userId,
     review_by_capability: input.reviewBy ?? null,
     requires_review: input.requiresReview === true,
+    due_at: parseDue(input.dueAt),
     input_document_ids: attached.map((document) => document.id),
     input_artifact_ids: input.inputArtifactIds ?? [],
+    output_artifact_ids: [],
   };
-  const inserted = await db.from("tasks").insert(row).select("id").single();
+  const inserted = await db.from("tasks").insert(row).select("id, title, brief, status, due_at, requires_review, assignee_agent_id, is_human").single();
   if (inserted.error || !inserted.data) throw new HubError(inserted.error?.message ?? "Could not create the task", 500);
-  const id = (inserted.data as { id: string }).id;
-  await db.from("activity").insert({ workspace_id: input.workspaceId, task_id: id, event: "created", detail: { by: "human" } });
-  return { id, pending_approval: false as const };
+  const saved = inserted.data as { id: string; title: string; brief: string; status: string; due_at: string | null; requires_review: boolean; assignee_agent_id: string | null; is_human: boolean };
+  await db.from("activity").insert({ workspace_id: input.workspaceId, task_id: saved.id, event: "created", detail: { by: "human" } });
+  return { ...saved, pending_approval: false as const };
+}
+
+/** Move one task between unassigned, the signed-in person, and one of their assistants. */
+export async function moveHumanTask(input: {
+  userId: string;
+  workspaceId: string;
+  taskId: string;
+  self?: boolean;
+  unassigned?: boolean;
+  agentId?: string | null;
+}) {
+  await requireMembership(input.userId, input.workspaceId);
+  const task = await loadTaskForMove(input.workspaceId, input.taskId);
+  if (task.loop_run_id || task.system_kind) throw new HubError("Only the assistant can change this", 409);
+  if (task.status === "done" || task.status === "cancelled" || task.status === "failed") throw new HubError("This task is closed", 409);
+  const now = new Date().toISOString();
+  let patch: Record<string, unknown>;
+  if (input.unassigned) {
+    patch = {
+      status: "queued",
+      is_human: false,
+      assignee_agent_id: null,
+      claimed_by: null,
+      lease_expires_at: null,
+      owner_scope_user_id: task.owner_scope_user_id ?? task.created_by ?? input.userId,
+      updated_at: now,
+    };
+  } else if (input.self) {
+    patch = {
+      status: "awaiting_human",
+      is_human: true,
+      assignee_agent_id: null,
+      claimed_by: null,
+      lease_expires_at: null,
+      updated_at: now,
+    };
+  } else if (input.agentId) {
+    const target = await loadTarget(input.workspaceId, input.agentId);
+    if (target.created_by && target.created_by !== input.userId) {
+      throw new HubError("That assistant belongs to someone else. Send a task request so their owner can approve it.", 403);
+    }
+    patch = {
+      status: "queued",
+      is_human: false,
+      assignee_agent_id: target.id,
+      assignee_capability: null,
+      claimed_by: null,
+      lease_expires_at: null,
+      updated_at: now,
+    };
+  } else {
+    throw new HubError("Choose yourself, an assistant, or unassigned", 400);
+  }
+  const previousAssignee = task.assignee_agent_id;
+  const saved = await db.from("tasks").update(patch).eq("id", task.id).eq("workspace_id", input.workspaceId).select("*").single();
+  if (saved.error || !saved.data) throw new HubError(saved.error?.message ?? "Could not update the task", 500);
+  if (input.agentId && previousAssignee !== input.agentId) {
+    await db.from("activity").insert({
+      workspace_id: input.workspaceId,
+      task_id: task.id,
+      event: "assigned",
+      detail: { agent_id: input.agentId, by: input.userId },
+    });
+  }
+  return saved.data as Task;
+}
+
+export async function editHumanTask(input: {
+  userId: string;
+  workspaceId: string;
+  taskId: string;
+  title?: string;
+  brief?: string;
+  dueAt?: string | null;
+  requiresReview?: boolean;
+}) {
+  await requireMembership(input.userId, input.workspaceId);
+  const task = await loadTaskForMove(input.workspaceId, input.taskId);
+  const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (typeof input.title === "string") patch.title = clean(input.title, "Title", 200);
+  if (typeof input.brief === "string") patch.brief = clean(input.brief, "Brief", 8000);
+  if (input.dueAt !== undefined) patch.due_at = parseDue(input.dueAt);
+  if (typeof input.requiresReview === "boolean") patch.requires_review = input.requiresReview;
+  const saved = await db.from("tasks").update(patch).eq("id", task.id).eq("workspace_id", input.workspaceId).select("*").single();
+  if (saved.error || !saved.data) throw new HubError(saved.error?.message ?? "Could not update the task", 500);
+  return saved.data as Task;
+}
+
+export async function finishHumanTask(input: { userId: string; email?: string | null; workspaceId: string; taskId: string; summary?: string }) {
+  const task = await loadTaskForMove(input.workspaceId, input.taskId);
+  const { completeHumanTask } = await import("./loops.js");
+  await completeHumanTask(task.id, input.summary?.trim() || "Done", { id: input.userId, email: input.email });
+  return loadTaskForMove(input.workspaceId, task.id);
+}
+
+export async function sendHumanTaskBack(input: { userId: string; workspaceId: string; taskId: string; note: string }) {
+  const task = await loadTaskForMove(input.workspaceId, input.taskId);
+  await requestHumanChanges(input.userId, input.workspaceId, task.id, input.note);
+  return loadTaskForMove(input.workspaceId, task.id);
+}
+
+export async function dismissHumanTask(input: { userId: string; workspaceId: string; taskId: string }) {
+  await requireMembership(input.userId, input.workspaceId);
+  const task = await loadTaskForMove(input.workspaceId, input.taskId);
+  if (task.status === "cancelled") return task;
+  const saved = await db
+    .from("tasks")
+    .update({
+      status: "cancelled",
+      assignee_agent_id: null,
+      is_human: false,
+      claimed_by: null,
+      lease_expires_at: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", task.id)
+    .eq("workspace_id", input.workspaceId)
+    .select("*")
+    .single();
+  if (saved.error || !saved.data) throw new HubError(saved.error?.message ?? "Could not cancel the task", 500);
+  return saved.data as Task;
 }
 
 export async function cancelHumanTask(userId: string, workspaceId: string, taskId: string): Promise<void> {

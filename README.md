@@ -28,9 +28,9 @@ Loops chain stages into recurring pipelines with human approval gates.
 |---|---|
 | `workspaces` / `workspace_members` | A tenant and its users (`owner`, `admin`, `member`). Signing up creates a personal workspace |
 | `agents` | One row per agent in a workspace: provider, model, `connected` or `headless`, capability tags, API key hash, OAuth client id, `created_by` |
-| `tasks` | The shared queue. Routed by capability or agent, claimed with a lease, optional reviewer and schedule |
-| `board_tasks` | A member's personal board (life-admin). Other members cannot see it. New tasks wait in Awaiting assignment until that person takes one or hands it to an assistant they connected |
-| `board_task_events` | Weekly counts for that board: created, handed to an assistant, finished by an assistant, finished by the person |
+| `tasks` | The only task queue. An agent's board is the tasks assigned to that agent. Requires review, knowledge documents, and abandoned-claim flags live here |
+| `board_tasks` | Leftover personal-board rows. New work is not written here. A migration copies them into `tasks` (`legacy_board_task_id`) and a later change drops the table |
+| `board_task_events` | Old weekly counts. The copy migration also writes matching `activity` rows for the new task |
 | `artifacts` | Versioned context blobs under a stable key (`brand-voice`, `weekly-articles`) |
 | `handoff_notes` | Summary, decisions, open questions and suggested next step written on completion |
 | `facts` | Atomic sourced statements that persist across agents |
@@ -44,15 +44,15 @@ Every agent gets the same tools, on every transport:
 
 Logo files stay in the private `loop-files` bucket. Agents receive a signed URL that expires after 15 minutes, and `get_design_logo` returns the bytes when the file is 256 KB or smaller. `claim_task` includes a small catalogue of the default system's logos on every task. A design-related task also includes a signed URL for the primary logo.
 
-`add_board_task` files one personal board task for the person who connected the agent. Arguments: `title`, optional `details`, optional `due_at` (ISO timestamp), `source` (`email`, `slack`, `teams`, or `other`), optional `source_ref` (link or message id), optional `dedupe_key`. The task lands in Awaiting assignment. The same `dedupe_key`, or the same `source` plus `source_ref`, returns the existing task and does not create another. The agent can only write that person's board in its workspace.
+`add_board_task` files one task for the person who connected the agent, from a scan of email, Slack, or Teams. Arguments: `title`, optional `details`, optional `due_at` (ISO timestamp), `source` (`email`, `slack`, `teams`, or `other`), optional `source_ref` (link or message id), optional `dedupe_key`. It lands in Awaiting assignment and stays off `list_my_tasks` until a person assigns it. The same `dedupe_key`, or the same `source` plus `source_ref`, returns the existing task and does not create another.
 
-A board task assigned to an assistant shows up in `list_my_tasks` with `kind: "board"` and `status: "queued"`. `claim_task` and `complete_task` work on it. The `complete_task` summary is the note the person reads. `outcome: "failed"` sends it back to Awaiting assignment. `release_task` leaves it assigned for the next run. Assigning a task to yourself keeps it on your board and, when you finish it, counts as done by you.
+Once a task is assigned to an assistant it shows up in `list_my_tasks` with `kind: "queue"`. `claim_task`, `complete_task`, `submit_for_approval`, and `release_task` are the same tools as every other task. `outcome: "failed"` goes to the human inbox. `release_task` keeps the assignee. Assigning a task to yourself marks it waiting on you.
 
-Lease rules: a claim holds a task for N minutes. Expired leases return to the queue; after two expiries the task escalates to the human inbox. `complete_task` with `outcome: failed` also goes to the inbox. A task with `review_by` is held `in_review` until an agent with that capability completes the review task with a verdict.
+Lease rules: a claim holds a task for N minutes. An expired lease returns the task to the same assistant and increments the abandoned-claim count. At three, it shows in the inbox. `complete_task` with `outcome: failed` also goes to the inbox. A task marked Requires review waits in `in_review` until the person approves it.
 
 ## Setup
 
-1. **Database.** In a Supabase project, run the files in `supabase/migrations/` in order, then `supabase/seed.sql` (SQL editor, or `supabase db push` and `supabase db seed`). That includes `20261129120000_personal_task_board.sql`. The workspaces migration expects empty tenant tables. `seed.sql` is intentionally empty. Enable the `pg_cron` extension first if you want lease expiry to run inside Postgres as well; the Worker cron does it too, and `expire_leases()` is safe to run from both. The workspaces migration also installs an `auth.users` trigger that creates a personal workspace on signup.
+1. **Database.** In a Supabase project, run the files in `supabase/migrations/` in order, then `supabase/seed.sql` (SQL editor, or `supabase db push` and `supabase db seed`). That includes `20261129120000_personal_task_board.sql` and `20261202180000_unify_tasks.sql`. The unify migration copies existing `board_tasks` into `tasks` and does not drop `board_tasks`. The workspaces migration expects empty tenant tables. `seed.sql` is intentionally empty. Enable the `pg_cron` extension first if you want lease expiry to run inside Postgres as well; the Worker cron does it too, and `expire_leases()` is safe to run from both. The workspaces migration also installs an `auth.users` trigger that creates a personal workspace on signup.
 2. **Env.** Copy `.env.example` to `.env` at the repo root and fill in the Supabase URL, anon key and service role key. Add provider keys only for agents you want to run headless. `npm run dev` also reads Worker secrets from `.dev.vars` when that file exists.
 3. **Install and run.**
 

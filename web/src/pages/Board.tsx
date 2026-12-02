@@ -25,8 +25,7 @@ import { usePaths, useWorkspace } from "@/lib/workspace"
 const FILTER_KEY = "agent-hub.board-filters"
 const KIND_OPTIONS = [
   { value: "any", label: "Any kind" },
-  { value: "board", label: "Board" },
-  { value: "task", label: "Shared task" },
+  { value: "task", label: "Task" },
   { value: "loop", label: "Loop step" },
   { value: "approval", label: "Approval" },
   { value: "system", label: "System" },
@@ -61,7 +60,6 @@ export default function BoardPage() {
   const [params, setParams] = useSearchParams()
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [mobileColumn, setMobileColumn] = useState<BoardColumnId>("todo")
-  const [creating, setCreating] = useState(false)
   const [selected, setSelected] = useState<BoardTask | null>(null)
   const tasks = tasksQuery.data ?? []
   const weeks = useMemo(
@@ -73,7 +71,7 @@ export default function BoardPage() {
   const mine = activeAgents.filter((agent) => !agent.created_by || agent.created_by === userId)
   const cards = useMemo(
     () => buildCards({
-      board: tasks,
+      board: [],
       hub: hubQuery.data ?? [],
       systems: systemQuery.data ?? [],
       approvals: approvals.data ?? [],
@@ -153,7 +151,11 @@ export default function BoardPage() {
         await Promise.all([qc.invalidateQueries({ queryKey: ["loop-approvals"] }), refreshWork(qc)])
         return
       }
-      if (choice.id === "complete") {
+      if (choice.id === "todo" && card.kind === "task") {
+        qc.setQueryData<Task[]>(taskKey, (current) => current?.map((item) => (item.id === card.id ? { ...item, status: "queued", is_human: false, assignee_agent_id: null, claimed_by: null, updated_at: now } : item)))
+        await serverSend("POST", `/workspaces/${workspaceId}/tasks/${card.id}/assign`, { unassigned: true })
+        toast("Moved to To do")
+      } else if (choice.id === "complete") {
         qc.setQueryData<Task[]>(taskKey, (current) => current?.map((item) => (item.id === card.id ? { ...item, status: "done", completed_by_agent_id: null, updated_at: now } : item)))
         await approveTask(card.id, "Marked done")
         toast("Marked done")
@@ -177,6 +179,43 @@ export default function BoardPage() {
 
   async function refresh() {
     await Promise.all([qc.invalidateQueries({ queryKey: ["board"] }), qc.invalidateQueries({ queryKey: ["board-events"] })])
+  }
+
+  async function assignHub(card: WorkCard, choice: "me" | "unassigned" | string) {
+    if (!userId || locked("Assigning a task")) return
+    const other = activeAgents.find((agent) => agent.id === choice && agent.created_by && agent.created_by !== userId)
+    if (other) {
+      try {
+        await serverSend("POST", `/workspaces/${workspaceId}/task-requests`, {
+          title: card.title,
+          brief: card.detail || card.title,
+          agent_id: other.id,
+        })
+        toast(`Request sent. Waiting on ${other.name}'s owner.`)
+        await qc.invalidateQueries({ queryKey: ["task-requests"] })
+      } catch (error) {
+        toast.error((error as Error).message)
+      }
+      return
+    }
+    const taskKey = ["tasks", workspaceId, demo] as const
+    const snapshot = qc.getQueryData<Task[]>(taskKey)
+    const now = new Date().toISOString()
+    qc.setQueryData<Task[]>(taskKey, (current) => current?.map((item) => {
+      if (item.id !== card.id) return item
+      if (choice === "unassigned") return { ...item, status: "queued", is_human: false, assignee_agent_id: null, claimed_by: null, updated_at: now }
+      if (choice === "me") return { ...item, status: "awaiting_human", is_human: true, assignee_agent_id: null, claimed_by: null, updated_at: now }
+      return { ...item, status: "queued", is_human: false, assignee_agent_id: choice, claimed_by: null, updated_at: now }
+    }))
+    try {
+      if (choice === "unassigned") await serverSend("POST", `/workspaces/${workspaceId}/tasks/${card.id}/assign`, { unassigned: true })
+      else if (choice === "me") await serverSend("POST", `/workspaces/${workspaceId}/tasks/${card.id}/assign`, { self: true })
+      else await serverSend("POST", `/workspaces/${workspaceId}/tasks/${card.id}/assign`, { agent_id: choice })
+      await refreshWork(qc)
+    } catch (error) {
+      qc.setQueryData(taskKey, snapshot)
+      toast.error((error as Error).message)
+    }
   }
 
   async function quickAssign(task: BoardTask, choice: "me" | "unassigned" | string) {
@@ -210,21 +249,18 @@ export default function BoardPage() {
     }
   }
 
-  if (tasksQuery.isLoading || hubQuery.isLoading) return <LoadingBlock />
-  if (tasksQuery.error) return <ErrorText message={tasksQuery.error.message} />
+  if (hubQuery.isLoading) return <LoadingBlock />
+  if (hubQuery.error) return <ErrorText message={hubQuery.error.message} />
 
   return (
     <div>
       <PageHeader
         title="Board"
-        description="Everything in one place. Work waiting on you, work queued for an assistant, and loop steps move themselves as their state changes."
+        description="Every task, including work assigned to an assistant. Moving a card updates that same task."
         actions={
-          <div className="grid w-full gap-2 sm:flex sm:w-auto">
-            <Button className="w-full sm:w-auto" onClick={() => setCreating(true)}>New task</Button>
-            <Button variant="outline" className="w-full sm:w-auto" asChild>
-              <Link to={paths.newTask}>Shared task</Link>
-            </Button>
-          </div>
+          <Button className="w-full sm:w-auto" asChild>
+            <Link to={paths.newTask}>New task</Link>
+          </Button>
         }
       />
       <section className="mb-4 grid grid-cols-2 gap-2 lg:grid-cols-4" aria-label="This week">
@@ -260,7 +296,7 @@ export default function BoardPage() {
         ))}
       </ColumnScroller>
       {visibleCards.length === 0 ? (
-        <EmptyState title="Nothing matches" body="Add a personal task, or clear a filter. Loop steps and reviews appear here on their own as they move." action={{ label: "New task", onClick: () => setCreating(true) }} />
+        <EmptyState title="Nothing matches" body="Create a task, or clear a filter. Loop steps and reviews appear here on their own as they move." action={{ label: "New task", to: paths.newTask }} />
       ) : (
         <ColumnScroller contentClassName="flex gap-3">
           {columns.map((column) => {
@@ -291,7 +327,10 @@ export default function BoardPage() {
                             else if (card.kind === "approval") navigate(paths.inbox)
                             else navigate(paths.task(card.id))
                           }}
-                          onAssign={(choice) => task && void quickAssign(task, choice)}
+                          onAssign={(choice) => {
+                            if (card.kind === "task") void assignHub(card, choice)
+                            else if (task) void quickAssign(task, choice)
+                          }}
                           onStatus={(choice, note) => void changeStatus(card, task, choice, note)}
                         />
                       )
@@ -303,16 +342,6 @@ export default function BoardPage() {
           })}
         </ColumnScroller>
       )}
-      <CreateDialog
-        open={creating}
-        onOpenChange={setCreating}
-        onCreate={async (input) => {
-          if (locked("Adding a task")) return
-          await serverSend("POST", `/workspaces/${workspaceId}/board`, input)
-          toast("Task added")
-          await refresh()
-        }}
-      />
       <TaskDialog
         key={selected?.id ?? "closed"}
         task={selected}
@@ -404,7 +433,7 @@ function WorkCardView({
   })
   return (
     <article className="relative min-w-0 rounded-lg border">
-      {card.movable && task && userId ? <QuickAssign task={task} agents={agents} roster={roster} email={email} userId={userId} onAssign={onAssign} /> : null}
+      {card.movable && userId && (card.kind === "task" || task) ? <QuickAssign card={card} agents={agents} roster={roster} email={email} userId={userId} onAssign={onAssign} /> : null}
       <button type="button" onClick={onOpen} className={cn("block w-full min-w-0 p-3 text-left hover:bg-accent", card.movable && "pr-12")}>
         <div className="text-sm font-medium">{card.title}</div>
         {card.detail ? <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{card.detail}</p> : null}
@@ -649,10 +678,10 @@ function buildCards(input: {
       priority: task.priority,
       dueAt: task.due_at,
       loopId: loop?.id ?? null,
-      sourceLabel: systemLabel ?? (loop ? `${loop.name}${step ? ` · ${step.title}` : ""}` : "Shared task"),
+      sourceLabel: systemLabel ?? (loop ? `${loop.name}${step ? ` · ${step.title}` : ""}` : "Task"),
       statusLabel: task.status === "failed" ? "Failed" : BOARD_COLUMNS.find((column) => column.id === place.column)?.label ?? "",
       updatedAt: task.updated_at,
-      movable: false,
+      movable: kind === "task" && ["queued", "claimed", "awaiting_human", "in_review"].includes(task.status),
       rawStatus: task.status,
       loopRunId: task.loop_run_id,
       stepPosition: task.stage_index,
@@ -712,28 +741,28 @@ function personName(email: string | null): string {
 }
 
 function QuickAssign({
-  task,
+  card,
   agents,
   roster,
   email,
   userId,
   onAssign,
 }: {
-  task: BoardTask
+  card: WorkCard
   agents: Agent[]
   roster: Agent[]
   email: string | null
   userId: string
   onAssign: (choice: "me" | "unassigned" | string) => void
 }) {
-  const assignee = roster.find((agent) => agent.id === (task.claimed_by ?? task.assignee_agent_id))
-  const mine = Boolean(task.assignee_user_id) && !assignee
-  const held = task.status === "assigned" || task.status === "in_progress"
+  const assignee = roster.find((agent) => agent.id === card.assignee)
+  const mine = card.assignee === "me"
+  const held = card.assignee !== "unassigned"
   return (
     <div className="absolute top-0 right-0 z-10">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <button type="button" className="inline-flex size-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent" aria-label={`Assign ${task.title}`}>
+          <button type="button" className="inline-flex size-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent" aria-label={`Assign ${card.title}`}>
             {assignee ? <AgentAvatar name={assignee.name} avatarUrl={assignee.avatar_url} seed={assignee.id} size="sm" /> : mine ? <AgentAvatar name={personName(email)} seed={userId} size="sm" /> : <Plus className="size-4" />}
           </button>
         </DropdownMenuTrigger>
@@ -765,62 +794,6 @@ function QuickAssign({
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
-  )
-}
-
-function CreateDialog({
-  open,
-  onOpenChange,
-  onCreate,
-}: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  onCreate: (input: { title: string; details: string; due_at: string | null; requires_review: boolean }) => Promise<void>
-}) {
-  const [title, setTitle] = useState("")
-  const [details, setDetails] = useState("")
-  const [due, setDue] = useState("")
-  const [requiresReview, setRequiresReview] = useState(false)
-  const [busy, setBusy] = useState(false)
-
-  async function submit() {
-    const trimmed = title.trim()
-    if (!trimmed) {
-      toast.error("Add a title")
-      return
-    }
-    setBusy(true)
-    try {
-      await onCreate({ title: trimmed, details: details.trim(), due_at: due ? `${due}T12:00:00.000Z` : null, requires_review: requiresReview })
-      setTitle("")
-      setDetails("")
-      setDue("")
-      onOpenChange(false)
-    } catch (error) {
-      toast.error((error as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <ResponsiveDialog open={open} onOpenChange={onOpenChange} title="New task" description="This stays on your board. Other people in the workspace cannot see it.">
-      <div className="space-y-3">
-        <Field label="Title">
-          <Input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={200} placeholder="Pay the gas bill" />
-        </Field>
-        <Field label="Details">
-          <Textarea value={details} onChange={(event) => setDetails(event.target.value)} maxLength={8000} placeholder="What needs to happen" />
-        </Field>
-        <Field label="Due date">
-          <Input type="date" value={due} onChange={(event) => setDue(event.target.value)} />
-        </Field>
-        <ReviewCheck checked={requiresReview} onChange={setRequiresReview} />
-        <Button className="w-full" disabled={busy} onClick={() => void submit()}>
-          Add task
-        </Button>
-      </div>
-    </ResponsiveDialog>
   )
 }
 
