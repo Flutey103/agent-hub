@@ -26,6 +26,9 @@ export interface BoardListItem {
   kind: "board";
   source: BoardTaskSource;
   source_ref: string | null;
+  abandoned?: true;
+  abandoned_count?: number;
+  message?: string;
 }
 
 function nowIso(): string {
@@ -398,6 +401,18 @@ async function findByDedupe(workspaceId: string, ownerId: string, key: string): 
   return (existing.data as BoardTask | null) ?? null;
 }
 
+function abandonedFields(row: { abandoned_count?: number; last_abandoned_at?: string | null }) {
+  const count = row.abandoned_count ?? 0;
+  if (!count) return {};
+  const when = row.last_abandoned_at ? new Date(row.last_abandoned_at).toISOString() : "an earlier check-in";
+  const times = count === 1 ? "1 time" : `${count} times`;
+  return {
+    abandoned: true as const,
+    abandoned_count: count,
+    message: `You claimed this task at ${when} but didn't complete or release it (abandoned ${times}). Finish it this check-in, or call release_task with a reason if you can't.`,
+  };
+}
+
 function listItem(row: BoardTask): BoardListItem {
   return {
     id: row.id,
@@ -409,6 +424,7 @@ function listItem(row: BoardTask): BoardListItem {
     lease_expires_at: row.lease_expires_at,
     brief_preview: (row.details || row.title).slice(0, 240),
     kind: "board",
+    ...abandonedFields(row),
     source: row.source,
     source_ref: row.source_ref,
   };
@@ -417,6 +433,7 @@ function listItem(row: BoardTask): BoardListItem {
 /** Assigned personal tasks this agent should pick up. Unassigned inbox rows stay hidden. */
 export async function listAssignedBoardTasks(agent: Agent): Promise<BoardListItem[]> {
   if (!agent.workspace_id || !agent.created_by) return [];
+  await expireBoardLeases().catch(() => undefined);
   const result = await db
     .from("board_tasks")
     .select("*")
@@ -427,6 +444,9 @@ export async function listAssignedBoardTasks(agent: Agent): Promise<BoardListIte
   if (result.error) throw new HubError(result.error.message, 500);
   const rows = ((result.data ?? []) as BoardTask[]).filter((row) => row.status === "assigned" || (row.status === "in_progress" && row.claimed_by === agent.id));
   rows.sort((left, right) => {
+    const leftAbandoned = (left.abandoned_count ?? 0) > 0 ? 0 : 1;
+    const rightAbandoned = (right.abandoned_count ?? 0) > 0 ? 0 : 1;
+    if (leftAbandoned !== rightAbandoned) return leftAbandoned - rightAbandoned;
     if (left.due_at && right.due_at && left.due_at !== right.due_at) return left.due_at < right.due_at ? -1 : 1;
     if (left.due_at && !right.due_at) return -1;
     if (!left.due_at && right.due_at) return 1;
@@ -450,6 +470,7 @@ export function boardClaimPayload(row: BoardTask) {
       kind: "board" as const,
       source: row.source,
       source_ref: row.source_ref,
+      ...abandonedFields(row),
     },
     inputs: [] as [],
     instructions:
@@ -540,7 +561,7 @@ export async function completeBoardTaskForAgent(
   return { ok: true, task_id: row.id, status: waiting ? "in_review" : failed ? "inbox" : "done", kind: "board" };
 }
 
-export async function releaseBoardTask(agent: Agent, taskId: string): Promise<{ ok: true; task_id: string; status: "assigned"; kind: "board" }> {
+export async function releaseBoardTask(agent: Agent, taskId: string, reason?: string): Promise<{ ok: true; task_id: string; status: "assigned"; kind: "board" }> {
   if (!agent.workspace_id || !agent.created_by) throw new HubError("Task not found", 404);
   const found = await db.from("board_tasks").select("id, owner_user_id, status, claimed_by").eq("id", taskId).eq("workspace_id", agent.workspace_id).maybeSingle();
   if (found.error) throw new HubError(found.error.message, 500);
@@ -549,7 +570,7 @@ export async function releaseBoardTask(agent: Agent, taskId: string): Promise<{ 
   if (row.status !== "in_progress" || row.claimed_by !== agent.id) throw new HubError("You have not claimed this board task", 409);
   const updated = await db
     .from("board_tasks")
-    .update({ status: "assigned", claimed_by: null, lease_expires_at: null, updated_at: nowIso() })
+    .update({ status: "assigned", claimed_by: null, lease_expires_at: null, last_release_reason: reason?.trim() || null, updated_at: nowIso() })
     .eq("id", row.id)
     .eq("workspace_id", agent.workspace_id)
     .eq("status", "in_progress")
@@ -561,28 +582,36 @@ export async function releaseBoardTask(agent: Agent, taskId: string): Promise<{ 
   return { ok: true, task_id: row.id, status: "assigned", kind: "board" };
 }
 
-/** Expired personal-task leases. Two expiries send the card back to the inbox. */
+/** Expired personal-task leases. Each expiry counts once and the task stays with the same assistant. */
 export async function expireBoardLeases(now = new Date()): Promise<number> {
   const stamp = now.toISOString();
-  const found = await db.from("board_tasks").select("id, claim_count").eq("status", "in_progress").lte("lease_expires_at", stamp);
+  const found = await db.from("board_tasks").select("id, workspace_id, owner_user_id, assignee_agent_id, claimed_by, abandoned_count").eq("status", "in_progress").lte("lease_expires_at", stamp);
   if (found.error) throw new HubError(found.error.message, 500);
   let count = 0;
-  for (const row of (found.data ?? []) as { id: string; claim_count: number }[]) {
-    const giveBack = (row.claim_count ?? 0) >= 2;
-    const patch = giveBack
-      ? {
-          status: "inbox",
-          assignee_agent_id: null,
-          assignee_user_id: null,
-          claimed_by: null,
-          lease_expires_at: null,
-          result_note: "Returned to Awaiting assignment after the assistant did not finish.",
-          updated_at: stamp,
-        }
-      : { status: "assigned", claimed_by: null, lease_expires_at: null, updated_at: stamp };
-    const updated = await db.from("board_tasks").update(patch).eq("id", row.id).eq("status", "in_progress").select("id");
+  for (const row of (found.data ?? []) as { id: string; workspace_id: string; owner_user_id: string; assignee_agent_id: string | null; claimed_by: string | null; abandoned_count?: number }[]) {
+    const holder = row.claimed_by ?? row.assignee_agent_id;
+    const updated = await db
+      .from("board_tasks")
+      .update({
+        status: "assigned",
+        assignee_agent_id: row.assignee_agent_id ?? holder,
+        claimed_by: null,
+        lease_expires_at: null,
+        abandoned_count: (row.abandoned_count ?? 0) + 1,
+        last_abandoned_at: stamp,
+        last_abandoned_by: holder,
+        updated_at: stamp,
+      })
+      .eq("id", row.id)
+      .eq("status", "in_progress")
+      .lte("lease_expires_at", stamp)
+      .select("id, workspace_id, owner_user_id, abandoned_count")
+      .maybeSingle();
     if (updated.error) throw new HubError(updated.error.message, 500);
-    count += Array.isArray(updated.data) ? updated.data.length : 0;
+    if (!updated.data) continue;
+    count += 1;
+    const saved = updated.data as BoardTask;
+    await recordEvent(saved, "abandoned", holder);
   }
   return count;
 }

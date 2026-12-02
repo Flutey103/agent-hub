@@ -44,6 +44,9 @@ test("filters combine and a loop card is not treated as movable", () => {
     loopRunId: "run-1",
     stepPosition: 0,
     completedByAgentId: null,
+    abandonedCount: 0,
+    abandonedAt: null,
+    abandonedBy: null,
   }
   assert.equal(card.movable, false)
   assert.equal(matchesFilters(card, { assignee: "claude", kind: "loop", loop: "loop-1", status: "progress", priority: "2", due: "none", q: "digest" }), true)

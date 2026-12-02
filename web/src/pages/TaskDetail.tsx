@@ -46,6 +46,7 @@ export default function TaskDetailPage() {
   const roster = agents.data
   const assignee = findAgent(roster, task.assignee_agent_id)
   const claimed = findAgent(roster, task.claimed_by)
+  const abandonedBy = findAgent(roster, task.last_abandoned_by ?? null)
   const named = (agentId: string | null) => findAgent(roster, agentId)
   const inputs = (artifacts.data ?? []).filter((artifact) => task.input_artifact_ids.includes(artifact.id))
   const outputs = (artifacts.data ?? []).filter((artifact) => task.output_artifact_ids.includes(artifact.id))
@@ -137,6 +138,13 @@ export default function TaskDetailPage() {
             <span className="inline-flex items-center gap-1.5">
               Assignee {assignee ? <AgentIdentity agent={assignee} /> : task.is_human ? "You" : (task.assignee_capability ?? "Anyone")}
             </span>
+            {(task.abandoned_count ?? 0) > 0 ? (
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-950 dark:bg-amber-950 dark:text-amber-100">
+                Claimed but not completed · {task.abandoned_count}
+                {abandonedBy ? ` · ${abandonedBy.name}` : ""}
+                {task.last_abandoned_at ? ` · ${timeAgo(task.last_abandoned_at)}` : ""}
+              </span>
+            ) : null}
             {claimed ? (
               <span className="inline-flex items-center gap-1.5">
                 Claimed by <AgentIdentity agent={claimed} />

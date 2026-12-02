@@ -69,7 +69,7 @@ export const tools: ToolDef[] = [
   {
     name: "release_task",
     description:
-      "Give a claimed hub task back to the queue because you cannot do it. Releasing a personal board task keeps it assigned to you so your next run can pick it up again.",
+      "Give a claimed hub task back to the queue because you cannot do it. Pass a reason when you can. Releasing a personal board task keeps it assigned to you so your next run can pick it up again.",
     shape: { task_id: uuid, reason: z.string().optional() },
     run: (agent, input) => hub.releaseTask(agent, input as never),
   },

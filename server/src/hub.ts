@@ -3,7 +3,7 @@
  * The service role bypasses RLS, so every read and write is filtered by the
  * acting agent's workspace.
  */
-import { claimBoardTask, completeBoardTaskForAgent, listAssignedBoardTasks, releaseBoardTask } from "./board.js";
+import { claimBoardTask, completeBoardTaskForAgent, expireBoardLeases, listAssignedBoardTasks, releaseBoardTask } from "./board.js";
 import { db, HubError, must } from "./db.js";
 import { env } from "./env.js";
 import { recordCheckIn } from "./check-ins.js";
@@ -65,8 +65,33 @@ async function taskInWorkspace(taskId: string, workspaceId: string): Promise<voi
 
 // ---------------------------------------------------------------------------
 
+async function sweepExpiredLeases(): Promise<void> {
+  const expired = await db.rpc("expire_leases");
+  if (expired.error && !String(expired.error.message).includes("unknown rpc")) {
+    console.error(JSON.stringify({ message: "lease expiry failed", error: expired.error.message }));
+  }
+  try {
+    await expireBoardLeases();
+  } catch (error) {
+    console.error(JSON.stringify({ message: "board lease expiry failed", error: error instanceof Error ? error.message : String(error) }));
+  }
+}
+
+function abandonedClaimNotice(count: number | undefined, at: string | null | undefined) {
+  const times = count ?? 0;
+  if (!times) return {};
+  const when = at ? new Date(at).toISOString() : "an earlier check-in";
+  const label = times === 1 ? "1 time" : `${times} times`;
+  return {
+    abandoned: true as const,
+    abandoned_count: times,
+    message: `You claimed this task at ${when} but didn't complete or release it (abandoned ${label}). Finish it this check-in, or call release_task with a reason if you can't.`,
+  };
+}
+
 export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolean } = {}) {
   await recordCheckIn(agent);
+  await sweepExpiredLeases();
   const workspaceId = workspaceOf(agent);
   try {
     await startDueLoops(workspaceId);
@@ -96,6 +121,7 @@ export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolea
       step_index: t.stage_index,
       loop_run_id: t.loop_run_id,
       requested_by: t.requested_by_user_id || t.requested_by_agent_id ? { user_id: t.requested_by_user_id ?? null, agent_id: t.requested_by_agent_id ?? null } : null,
+      ...abandonedClaimNotice(t.abandoned_count, t.last_abandoned_at),
     };
     if (!t.loop_run_id) {
       queue.push(item);
@@ -105,6 +131,9 @@ export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolea
     queue.push(extra ? { ...item, ...extra } : item);
   }
   queue.sort((left, right) => {
+    const leftAbandoned = "abandoned" in left && left.abandoned ? 0 : 1;
+    const rightAbandoned = "abandoned" in right && right.abandoned ? 0 : 1;
+    if (leftAbandoned !== rightAbandoned) return leftAbandoned - rightAbandoned;
     if (left.kind !== "loop_step" || right.kind !== "loop_step") return 0;
     const started = (runStarted.get(left.loop_run_id ?? "") ?? "").localeCompare(runStarted.get(right.loop_run_id ?? "") ?? "");
     if (started !== 0) return started;
@@ -135,6 +164,7 @@ async function assertOldestLoopStep(agent: Agent, taskId: string) {
 }
 
 export async function claimTask(agent: Agent, input: { task_id: string; lease_minutes?: number }) {
+  await sweepExpiredLeases();
   const workspaceId = workspaceOf(agent);
   await assertLoopTaskClaimable(workspaceId, input.task_id);
   await assertOldestLoopStep(agent, input.task_id);
@@ -187,10 +217,11 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
       review_by_capability: task.review_by_capability,
       parent_task: parent,
       kind: task.system_kind ? task.system_kind : task.loop_run_id ? ("loop_step" as const) : ("queue" as const),
+      ...abandonedClaimNotice(task.abandoned_count, task.last_abandoned_at),
     },
     inputs: inputs.map((a) => ({ id: a.id, key: a.key, version: a.version, title: a.title, kind: a.kind, content: a.content, metadata: a.metadata })),
     instructions:
-      "Do the work described in brief. Read knowledge.required before you start. That includes General sections set to always include. knowledge.available can be opened with read_knowledge. Save any output with put_artifact (pass task_id so it is attached). record_fact stores a fact and adds it to the General section Recorded facts. Finish with complete_task including a handoff note. Call release_task if you cannot do it.",
+      "Do the work described in brief. Read knowledge.required before you start. That includes General sections set to always include. knowledge.available can be opened with read_knowledge. Save any output with put_artifact (pass task_id so it is attached). record_fact stores a fact and adds it to the General section Recorded facts. Finish with complete_task including a handoff note. Call release_task with a reason if you cannot do it. Every claimed task must end in complete_task, submit_for_approval, or release_task before this check-in ends. Do not hand the work off to another environment mid-task.",
     knowledge,
   };
   if (task.system_kind === "system_capability_sync") {
@@ -242,12 +273,12 @@ export async function releaseTask(agent: Agent, input: { task_id: string; reason
   const workspaceId = workspaceOf(agent);
   const existing = await db.from("tasks").select("id").eq("id", input.task_id).eq("workspace_id", workspaceId).maybeSingle();
   if (existing.error) throw new HubError(existing.error.message, 500);
-  if (!existing.data) return releaseBoardTask(agent, input.task_id);
+  if (!existing.data) return releaseBoardTask(agent, input.task_id, input.reason);
   const task = await getTaskOwned(agent, input.task_id);
   if (task.status !== "claimed") throw new HubError(`Task is ${task.status}, not claimed`, 409);
   const { error } = await db
     .from("tasks")
-    .update({ status: "queued", claimed_by: null, lease_expires_at: null })
+    .update({ status: "queued", claimed_by: null, lease_expires_at: null, last_release_reason: input.reason?.trim() || null })
     .eq("id", task.id)
     .eq("workspace_id", task.workspace_id);
   if (error) throw new HubError(error.message, 500);

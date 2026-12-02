@@ -48,6 +48,10 @@ export interface BoardTask {
   assignee_user_id?: string | null
   claimed_by: string | null
   lease_expires_at?: string | null
+  abandoned_count?: number
+  last_abandoned_at?: string | null
+  last_abandoned_by?: string | null
+  last_release_reason?: string | null
   claim_count?: number
   result_note: string | null
   requires_review?: boolean
@@ -71,6 +75,10 @@ export interface Task {
   is_human: boolean;
   claimed_by: string | null;
   lease_expires_at: string | null;
+  abandoned_count?: number;
+  last_abandoned_at?: string | null;
+  last_abandoned_by?: string | null;
+  last_release_reason?: string | null;
   claim_count: number;
   scheduled_for: string | null;
   due_at: string | null;

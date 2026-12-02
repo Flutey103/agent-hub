@@ -33,6 +33,9 @@ export interface WorkCard {
   stepPosition: number | null
   /** Set when an assistant finished a shared task. */
   completedByAgentId: string | null
+  abandonedCount: number
+  abandonedAt: string | null
+  abandonedBy: string | null
 }
 
 /** Short label for a finished card. Failed work is not "done by" anyone. */
