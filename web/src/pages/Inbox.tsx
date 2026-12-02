@@ -497,12 +497,35 @@ function fileBadge(contentType?: string): string {
   return "TXT"
 }
 
+interface ChecklistPick {
+  id: string
+  agent_item_id?: string
+  title: string
+  body?: string
+  selected?: boolean | null
+  note?: string | null
+  edited_title?: string | null
+  edited_body?: string | null
+}
+
 function ApprovalCard({
   approval,
   agentName,
   avatarUrl,
 }: {
-  approval: { id: string; summary: string; loop_id?: string; loop_run_id?: string; step_position?: number; loop_name?: string; files?: { id: string; name: string; content_type?: string }[]; agent_id: string | null }
+  approval: {
+    id: string
+    summary: string
+    loop_id?: string
+    loop_run_id?: string
+    step_position?: number
+    loop_name?: string
+    files?: { id: string; name: string; content_type?: string }[]
+    agent_id: string | null
+    expected_output?: string | null
+    output_spec?: { allow_edits?: boolean; pick?: "single" | "multi" } | null
+    checklist?: ChecklistPick[]
+  }
   agentName: string | null
   avatarUrl?: string | null
 }) {
@@ -512,6 +535,9 @@ function ApprovalCard({
   const locked = usePreviewLock()
   const [response, setResponse] = useState("")
   const [busy, setBusy] = useState(false)
+  const [picks, setPicks] = useState<ChecklistPick[]>(approval.checklist ?? [])
+  const checklist = approval.expected_output === "checklist" || (approval.checklist?.length ?? 0) > 0
+  const chosen = picks.filter((item) => item.selected).length
 
   async function act(kind: "approve" | "respond") {
     if (locked(kind === "approve" ? "Approving" : "Sending a response")) return
@@ -521,8 +547,13 @@ function ApprovalCard({
     }
     setBusy(true)
     try {
-      if (kind === "approve") await serverPost(`/workspaces/${workspaceId}/loop-approvals/${approval.id}/approve`)
-      else await serverPost(`/workspaces/${workspaceId}/loop-reworks`, { loop_run_id: approval.loop_run_id, step_position: Math.max(0, (approval.step_position ?? 1) - 1), note: response.trim() })
+      if (kind === "approve") {
+        await serverPost(`/workspaces/${workspaceId}/loop-approvals/${approval.id}/approve`, {
+          items: picks.map((item) => ({ id: item.agent_item_id || item.id, selected: Boolean(item.selected), note: item.note, edited_title: item.edited_title, edited_body: item.edited_body })),
+        })
+      } else if (checklist) {
+        await serverPost(`/workspaces/${workspaceId}/loop-approvals/${approval.id}/respond`, { response: response.trim() })
+      } else await serverPost(`/workspaces/${workspaceId}/loop-reworks`, { loop_run_id: approval.loop_run_id, step_position: Math.max(0, (approval.step_position ?? 1) - 1), note: response.trim() })
       await qc.invalidateQueries({ queryKey: ["loop-approvals"] })
       await qc.invalidateQueries({ queryKey: ["tasks"] })
       toast(kind === "approve" ? "Approved" : "Sent back to the assistant who did this step")
@@ -537,6 +568,36 @@ function ApprovalCard({
     <article className="rounded-lg border p-3">
       <div className="text-sm font-medium">{approval.loop_name ?? "Loop approval"}</div>
       <p className="mt-2 text-sm whitespace-pre-wrap">{approval.summary}</p>
+      {checklist ? (
+        <ul className="mt-3 space-y-2">
+          {picks.map((item, index) => (
+            <li key={item.id} className="rounded-md border p-2">
+              <label className="flex min-h-11 items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-1 size-4"
+                  checked={Boolean(item.selected)}
+                  onChange={(event) => setPicks((current) => current.map((row, rowIndex) => {
+                    if (rowIndex !== index) return approval.output_spec?.pick === "single" && event.target.checked ? { ...row, selected: false } : row
+                    return { ...row, selected: event.target.checked }
+                  }))}
+                />
+                <span className="min-w-0">
+                  <span className="font-medium">{item.edited_title || item.title}</span>
+                  {item.body ? <span className="mt-1 block text-muted-foreground">{item.edited_body || item.body}</span> : null}
+                </span>
+              </label>
+              {approval.output_spec?.allow_edits && item.selected ? (
+                <div className="mt-2 grid gap-2">
+                  <input className="h-11 rounded-md border px-3 text-sm" value={item.edited_title ?? item.title} onChange={(event) => setPicks((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, edited_title: event.target.value } : row))} />
+                  <textarea className="min-h-11 rounded-md border px-3 py-2 text-sm" value={item.edited_body ?? item.body ?? ""} onChange={(event) => setPicks((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, edited_body: event.target.value } : row))} />
+                </div>
+              ) : null}
+              <input className="mt-2 h-11 w-full rounded-md border px-3 text-sm" placeholder="Note for this item" value={item.note ?? ""} onChange={(event) => setPicks((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, note: event.target.value } : row))} />
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {agentName ? (
         <p className="mt-2 inline-flex items-center gap-2 text-xs text-muted-foreground">
           <AgentAvatar name={agentName} avatarUrl={avatarUrl} seed={approval.agent_id ?? agentName} size="sm" />
@@ -555,11 +616,11 @@ function ApprovalCard({
       ) : null}
       <Textarea className="mt-3" value={response} onChange={(event) => setResponse(event.target.value)} placeholder="Response, if you want the assistant to try again" />
       <div className="mt-3 grid grid-cols-2 gap-2">
-        <Button disabled={busy} onClick={() => void act("approve")}>
+        <Button disabled={busy || (checklist && chosen === 0)} onClick={() => void act("approve")}>
           Approve
         </Button>
         <Button variant="outline" disabled={busy} onClick={() => void act("respond")}>
-          Request rework
+          {checklist && chosen === 0 ? "Send back with a note" : "Request rework"}
         </Button>
       </div>
     </article>

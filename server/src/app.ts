@@ -550,10 +550,18 @@ api.post("/workspaces/:workspaceId/loops/:loopId/steps", async (c) => {
       userId: user.id,
       workspaceId: c.req.param("workspaceId"),
       loopId: c.req.param("loopId"),
-      steps: steps.filter((step): step is { kind: "agent" | "approval"; title: string; instructions?: string; agent_id?: string | null } => {
-        if (!step || typeof step !== "object") return false;
-        const row = step as { kind?: unknown; title?: unknown };
-        return (row.kind === "agent" || row.kind === "approval") && typeof row.title === "string";
+      steps: steps.flatMap((step) => {
+        if (!step || typeof step !== "object") return [];
+        const row = step as { kind?: unknown; title?: unknown; instructions?: unknown; agent_id?: unknown; expected_output?: unknown; output_spec?: unknown };
+        if ((row.kind !== "agent" && row.kind !== "approval") || typeof row.title !== "string") return [];
+        return [{
+          kind: row.kind,
+          title: row.title,
+          instructions: typeof row.instructions === "string" ? row.instructions : undefined,
+          agent_id: typeof row.agent_id === "string" ? row.agent_id : null,
+          expected_output: typeof row.expected_output === "string" ? row.expected_output : undefined,
+          output_spec: row.output_spec,
+        }];
       }),
     });
     return c.json(saved);
@@ -565,8 +573,11 @@ api.post("/workspaces/:workspaceId/loops/:loopId/steps", async (c) => {
 api.post("/workspaces/:workspaceId/loop-approvals/:approvalId/approve", async (c) => {
   const user = await authenticateUser(c.req.raw);
   if (user instanceof Response) return user;
+  const body = c.req.header("content-type")?.includes("json") ? await readJson(c) : {};
+  if (body instanceof Response) return body;
+  const picks = Array.isArray((body as { items?: unknown }).items) ? ((body as { items: { id: string; selected?: boolean; note?: string; edited_title?: string; edited_body?: string }[] }).items) : undefined;
   try {
-    return c.json(await approveLoopApproval({ userId: user.id, workspaceId: c.req.param("workspaceId"), approvalId: c.req.param("approvalId") }));
+    return c.json(await approveLoopApproval({ userId: user.id, workspaceId: c.req.param("workspaceId"), approvalId: c.req.param("approvalId"), picks }));
   } catch (error) {
     return toolError(c, error);
   }

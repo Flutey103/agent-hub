@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
 import { scheduleOf, type LoopSchedule } from "../../../shared/loop-schedule"
+import { OUTPUT_BLURB, OUTPUT_KINDS, OUTPUT_LABEL, asKind, normalizeSpec, type OutputKind, type OutputSpec } from "../../../shared/loop-output"
 import { KnowledgeLinks } from "@/components/knowledge-links"
 import { LoopScheduleForm } from "@/components/loop-schedule-form"
 import { demoLoops } from "@/lib/demo-data"
@@ -12,6 +13,7 @@ import { ActivateSwitch } from "@/components/activate-switch"
 import { Button } from "@/components/ui/button"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { Field, Input, Textarea } from "@/components/ui/input"
+import { Select } from "@/components/ui/menu"
 import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverPost, serverSend } from "@/lib/api"
 import { RunHistory } from "@/components/run-history"
@@ -28,6 +30,8 @@ interface DraftStep {
   title: string
   instructions: string
   agent_id: string
+  expected_output: OutputKind
+  output_spec: OutputSpec
 }
 
 interface DetailFile {
@@ -58,7 +62,8 @@ interface DetailApproval {
   agent_id: string | null
 }
 
-const emptyAgent = (): DraftStep => ({ kind: "agent", title: "", instructions: "", agent_id: "" })
+const emptyAgent = (): DraftStep => ({ kind: "agent", title: "", instructions: "", agent_id: "", expected_output: "brief", output_spec: {} })
+const emptyApproval = (): DraftStep => ({ kind: "approval", title: "Review the checklist", instructions: "", agent_id: "", expected_output: "brief", output_spec: {} })
 
 export default function WorkflowEditorPage() {
   const { id } = useParams()
@@ -85,6 +90,7 @@ export default function WorkflowEditorPage() {
   const [maxQueued, setMaxQueued] = useState(5)
   const [scheduleReady, setScheduleReady] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [optionsFor, setOptionsFor] = useState<number | null>(null)
 
   const detail = useQuery({
     queryKey: ["loop-detail", workspaceId, id, demo],
@@ -106,14 +112,14 @@ export default function WorkflowEditorPage() {
   useEffect(() => {
     if (loaded || creating) return
     if (sample) {
-      setSteps(demoLoopSteps.filter((step) => step.loop_id === id).map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions, agent_id: step.agent_id ?? "" })))
+      setSteps(demoLoopSteps.filter((step) => step.loop_id === id).map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions, agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec) })))
       setName(sampleLoop?.name ?? "")
       setLoaded(true)
       return
     }
     if (detail.data) {
       setName(detail.data.loop.name)
-      setSteps(detail.data.steps.map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions ?? "", agent_id: step.agent_id ?? "" })))
+      setSteps(detail.data.steps.map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions ?? "", agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec) })))
       setLoaded(true)
     }
   }, [creating, detail.data, id, loaded, sample, sampleLoop])
@@ -229,7 +235,14 @@ export default function WorkflowEditorPage() {
     setError(null)
     try {
       await serverPost(`/workspaces/${workspaceId}/loops/${id}/steps`, {
-        steps: steps.map((step) => ({ kind: step.kind, title: step.title.trim(), instructions: step.instructions.trim(), agent_id: step.kind === "agent" ? step.agent_id : null })),
+        steps: steps.map((step) => ({
+          kind: step.kind,
+          title: step.title.trim(),
+          instructions: step.instructions.trim(),
+          agent_id: step.kind === "agent" ? step.agent_id : null,
+          expected_output: step.kind === "agent" ? step.expected_output : "brief",
+          output_spec: step.kind === "agent" ? step.output_spec : {},
+        })),
       })
       toast("Steps saved")
     } catch (saveError) {
@@ -241,6 +254,14 @@ export default function WorkflowEditorPage() {
 
   if (!demo && detail.isLoading) return <LoadingBlock />
   if (!demo && detail.error) return <ErrorText message={detail.error.message} />
+
+  function setReturn(index: number, kind: OutputKind) {
+    setSteps((current) => {
+      const next = current.map((step, item) => (item === index ? { ...step, expected_output: kind, output_spec: normalizeSpec(kind, step.output_spec) } : step))
+      if (kind === "checklist" && next[index + 1]?.kind !== "approval") next.splice(index + 1, 0, emptyApproval())
+      return next
+    })
+  }
 
   function update(index: number, patch: Partial<DraftStep>) {
     setSteps((current) => current.map((step, item) => (item === index ? { ...step, ...patch } : step)))
@@ -396,6 +417,55 @@ export default function WorkflowEditorPage() {
                         {!hasCheckInSchedule(owner) ? " This step waits until you set a check-in schedule." : ""}
                       </p>
                     ) : null}
+                    <div className="mt-3 grid gap-2">
+                      <Field label="Return type">
+                        <Select
+                          value={step.expected_output}
+                          onValueChange={(value) => setReturn(index, asKind(value))}
+                          options={OUTPUT_KINDS.map((kind) => ({ value: kind, label: `${OUTPUT_LABEL[kind]} — ${OUTPUT_BLURB[kind]}` }))}
+                        />
+                      </Field>
+                      <p className="text-sm text-muted-foreground">{OUTPUT_BLURB[step.expected_output]}</p>
+                      {step.expected_output === "csv" || step.expected_output === "checklist" ? (
+                        <div>
+                          <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={() => setOptionsFor((current) => (current === index ? null : index))}>
+                            {optionsFor === index ? "Hide options" : "Options"}
+                          </Button>
+                          {optionsFor === index ? (
+                            <div className="mt-2 grid gap-2">
+                              {step.expected_output === "csv" ? (
+                                <Field label="CSV columns" hint="One column name per line. Leave empty to accept any header.">
+                                  <Textarea
+                                    value={(step.output_spec.columns ?? []).join("\n")}
+                                    onChange={(event) => update(index, { output_spec: { columns: event.target.value.split("\n").map((column) => column.trim()).filter(Boolean) } })}
+                                  />
+                                </Field>
+                              ) : (
+                                <>
+                                  <Field label="Minimum items">
+                                    <Input type="number" min={1} max={50} value={step.output_spec.min_items ?? 1} onChange={(event) => update(index, { output_spec: normalizeSpec("checklist", { ...step.output_spec, min_items: Number(event.target.value) }) })} />
+                                  </Field>
+                                  <Field label="Maximum items">
+                                    <Input type="number" min={1} max={50} value={step.output_spec.max_items ?? 20} onChange={(event) => update(index, { output_spec: normalizeSpec("checklist", { ...step.output_spec, max_items: Number(event.target.value) }) })} />
+                                  </Field>
+                                  <Field label="Picks">
+                                    <Select
+                                      value={step.output_spec.pick ?? "multi"}
+                                      onValueChange={(value) => update(index, { output_spec: { ...step.output_spec, pick: value === "single" ? "single" : "multi" } })}
+                                      options={[{ value: "multi", label: "Several items" }, { value: "single", label: "One item" }]}
+                                    />
+                                  </Field>
+                                  <label className="flex min-h-11 items-center gap-2 text-sm">
+                                    <input type="checkbox" checked={step.output_spec.allow_edits === true} onChange={(event) => update(index, { output_spec: { ...step.output_spec, allow_edits: event.target.checked } })} />
+                                    Allow edits while approving
+                                  </label>
+                                </>
+                              )}
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
                   </div>
                 ) : (
                   <p className="text-sm text-muted-foreground">When this opens, the previous assistant's summary and files land in your inbox.</p>
@@ -416,7 +486,7 @@ export default function WorkflowEditorPage() {
         <Button variant="outline" onClick={() => setSteps((current) => [...current, emptyAgent()])}>
           Add step
         </Button>
-        <Button variant="outline" onClick={() => setSteps((current) => [...current, { kind: "approval", title: "Approval", instructions: "", agent_id: "" }])}>
+        <Button variant="outline" onClick={() => setSteps((current) => [...current, emptyApproval()])}>
           Add approval
         </Button>
       </div>

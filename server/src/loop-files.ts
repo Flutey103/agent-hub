@@ -2,6 +2,8 @@
  * Loop run files live in the private Supabase Storage bucket `loop-files`.
  * The browser never receives the service key. It gets a short-lived signed URL.
  */
+import mammoth from "mammoth";
+import { parseCsv } from "../../shared/loop-output.js";
 import { db, HubError } from "./db.js";
 
 export const LOOP_FILE_BUCKET = "loop-files";
@@ -9,12 +11,15 @@ export const LOOP_FILE_MAX_BYTES = 8 * 1024 * 1024;
 export const SIGNED_URL_SECONDS = 15 * 60;
 export const TEXT_PREVIEW_LIMIT = 200_000;
 
+export const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
 const ALLOWED_TYPES = new Set([
   "text/plain",
   "text/markdown",
   "text/csv",
   "application/json",
   "application/pdf",
+  DOCX_TYPE,
   "image/png",
   "image/jpeg",
   "image/webp",
@@ -34,7 +39,7 @@ export function setLoopStorageForTests(storage: StorageDouble | null): void {
   testStorage = storage;
 }
 
-export function assertLoopFileInput(filename: string, mediaType: string, base64: string): { name: string; bytes: Uint8Array } {
+export function assertLoopFileInput(filename: string, mediaType: string, base64: string, columns?: string[]): { name: string; bytes: Uint8Array } {
   const name = filename.trim().replace(/\\/g, "/").split("/").pop()?.replace(/[^\w.\- ()]+/g, "") ?? "";
   if (!name || name.length > 120) throw new HubError("File name must be 1-120 characters", 400);
   if (!ALLOWED_TYPES.has(mediaType)) throw new HubError("That file type is not accepted", 400);
@@ -46,7 +51,37 @@ export function assertLoopFileInput(filename: string, mediaType: string, base64:
     throw new HubError("File contents must be base64", 400);
   }
   if (bytes.byteLength < 1 || bytes.byteLength > LOOP_FILE_MAX_BYTES) throw new HubError("Files must be 8 MB or smaller", 400);
+  assertFileSignature(mediaType, bytes, columns);
   return { name, bytes };
+}
+
+export function assertFileSignature(mediaType: string, bytes: Uint8Array, columns?: string[]): void {
+  if (mediaType === "application/pdf") {
+    const head = new TextDecoder().decode(bytes.slice(0, 5));
+    if (!head.startsWith("%PDF")) throw new HubError("That file is not a PDF.", 400);
+  }
+  if (mediaType === DOCX_TYPE) {
+    const zip = bytes[0] === 0x50 && bytes[1] === 0x4b;
+    const marker = new TextDecoder().decode(bytes).includes("word/document.xml");
+    if (!zip || !marker) throw new HubError("That file is not a Word document.", 400);
+  }
+  if (mediaType === "text/csv" && columns?.length) {
+    const rows = parseCsv(new TextDecoder().decode(bytes));
+    const header = rows[0] ?? [];
+    if (header.length !== columns.length || header.some((cell, index) => cell !== columns[index])) {
+      throw new HubError(`The CSV header must be ${columns.join(", ")}.`, 400);
+    }
+  }
+}
+
+export async function docxPreview(bytes: Uint8Array): Promise<string | null> {
+  try {
+    const extracted = await mammoth.extractRawText({ buffer: Buffer.from(bytes) });
+    const text = extracted.value.replace(/\u0000/g, "").trim();
+    return text ? text.slice(0, TEXT_PREVIEW_LIMIT) : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function storeLoopObject(path: string, bytes: Uint8Array, contentType: string): Promise<void> {

@@ -232,6 +232,7 @@ export const demoTaskRequests = {
 }
 
 export const demoRunAttachments = [
+  { id: "file-csv", loop_id: "loop-weekly", loop_run_id: "run-done", name: "sources.csv", content_type: "text/csv", size_bytes: 96, step_position: 0 },
   { id: "file-pdf", loop_id: "loop-weekly", loop_run_id: "run-done", name: "brief-sample.pdf", content_type: "application/pdf", size_bytes: 184320, step_position: 2 },
   { id: "file-md", loop_id: "loop-weekly", loop_run_id: "run-done", name: "briefing-sample.md", content_type: "text/markdown", size_bytes: 2480, step_position: 2 },
   { id: "file-stop", loop_id: "loop-paused", loop_run_id: "run-catalog", name: "import-error.txt", content_type: "text/plain", size_bytes: 420, step_position: 0 },
@@ -452,7 +453,9 @@ export const demoTasks: Task[] = [
     review_by_capability: null,
     input_artifact_ids: [],
     output_artifact_ids: [],
-    result_summary: null,
+    result_summary: "## What changed\n\nTwo sources moved this week. The clinic note shipped, and the vendor list is unchanged.",
+    expected_output: "csv",
+    output_spec: { columns: ["Source", "Note"] },
     created_at: ago(26 * 60 * minute),
     updated_at: ago(90 * minute),
     completed_at: ago(90 * minute),
@@ -805,6 +808,26 @@ export const demoLoopSteps = [
 ]
 
 export const demoApprovals = [
+  {
+    id: "appr-checklist",
+    loop_id: "loop-weekly",
+    loop_run_id: "run-live",
+    loop_name: "Weekly briefing (sample)",
+    step_position: 1,
+    summary: "Pick the notes to hand to the next step. Nothing is sent until you approve.",
+    status: "open" as const,
+    response: null as string | null,
+    agent_id: "agent-claude",
+    created_at: ago(10 * minute),
+    expected_output: "checklist",
+    output_spec: { allow_edits: true, pick: "multi" as const },
+    checklist: [
+      { id: "c1", agent_item_id: "c1", title: "Publish the clinic note", body: "Short post for the newsletter.", selected: true },
+      { id: "c2", agent_item_id: "c2", title: "Hold the pricing change", body: "Wait for the review.", selected: true },
+      { id: "c3", agent_item_id: "c3", title: "Skip the vendor recap", body: "Nothing new this week.", selected: false },
+    ],
+    files: [] as { id: string; name: string; content_type: string }[],
+  },
   {
     id: "appr-sample",
     loop_id: "loop-weekly",
