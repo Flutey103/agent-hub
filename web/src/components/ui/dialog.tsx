@@ -14,10 +14,15 @@ export function DialogContent({ className, children, ...props }: React.Component
       <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/40" />
       <DialogPrimitive.Content
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 max-h-[min(90vh,40rem)] w-[min(100%-1.5rem,32rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border bg-background p-4 shadow-lg sm:p-6",
+          "fixed top-1/2 left-1/2 z-50 max-h-[min(90vh,40rem)] w-[min(100%-1.5rem,32rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border bg-background p-4 shadow-lg outline-none sm:p-6",
           className,
         )}
         {...props}
+        tabIndex={-1}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus({ preventScroll: true })
+        }}
       >
         {children}
         <DialogPrimitive.Close asChild>
@@ -63,6 +68,11 @@ export function SheetContent({ side = "bottom", className, children, ...props }:
           className,
         )}
         {...props}
+        tabIndex={-1}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus({ preventScroll: true })
+        }}
       >
         {side === "bottom" ? <div className="mx-auto mb-3 h-1 w-10 shrink-0 rounded-full bg-border" /> : null}
         {children}

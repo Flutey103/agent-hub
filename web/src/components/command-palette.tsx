@@ -48,7 +48,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   return (
     <ResponsiveDialog open={open} onOpenChange={onOpenChange} title={`Search ${productName}`} description="Jump to a page, create something, or switch workspace.">
       <Command label="Command menu" className="min-w-0">
-        <Command.Input placeholder="Jump to, create, or switch workspace" autoFocus />
+        <Command.Input placeholder="Jump to, create, or switch workspace" />
         <Command.List className="mt-2 max-h-[50vh] overflow-y-auto">
           <Command.Empty>Nothing matches.</Command.Empty>
           <Command.Group heading="Go to">
