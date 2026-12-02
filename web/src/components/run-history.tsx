@@ -2,6 +2,8 @@ import { Check, CircleAlert } from "lucide-react"
 import { useMemo, useState } from "react"
 import { Link } from "react-router-dom"
 import { countCompletedSteps, formatRunDuration, RUN_BADGE_LABEL, runBadge, runTrigger, stepState, STEP_STATE_LABEL, type RunBadge, type StepState } from "../../../shared/run-history"
+import { OUTPUT_LABEL, asKind } from "../../../shared/loop-output"
+import { MarkdownView } from "@/components/markdown-view"
 import { AgentAvatar } from "@/components/agent-avatar"
 import { Button } from "@/components/ui/button"
 import { useIsDesktop } from "@/lib/media"
@@ -32,6 +34,7 @@ export interface HistoryTask {
   loop_run_id: string
   assignee_agent_id: string | null
   completed_at?: string | null
+  expected_output?: string | null
 }
 
 export interface HistoryApproval {
@@ -181,7 +184,10 @@ function StepBody({ item, loopId, taskPath, filePath, onRework, runId }: { item:
         {item.agent ? ` · ${item.agent.name}` : item.step.kind === "approval" ? " · You" : ""}
         {when ? ` · ${timeAgo(when)}` : ""}
       </p>
-      {summary ? <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{summary}</p> : null}
+      {item.task?.expected_output ? <p className="mt-1 text-xs text-muted-foreground">{OUTPUT_LABEL[asKind(item.task.expected_output)]}</p> : null}
+      {summary && item.task?.expected_output === "brief" ? <div className="mt-1 line-clamp-6 text-xs"><MarkdownView content={summary} /></div> : summary ? <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{summary}</p> : null}
+      {item.task?.expected_output === "csv" ? <p className="mt-1 text-xs text-muted-foreground">CSV table is on the task.</p> : null}
+      {item.task?.expected_output === "checklist" ? <p className="mt-1 text-xs text-muted-foreground">Checklist picks are on the task.</p> : null}
       {item.approval?.summary && item.approval.summary !== summary ? <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{item.approval.summary}</p> : null}
     </>
   )

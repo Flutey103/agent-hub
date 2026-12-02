@@ -12,7 +12,7 @@ import { createKnowledgeForAgent, readKnowledge, searchKnowledgeDocuments, updat
 import { recordCheckIn } from "./check-ins.js";
 import { recordListMyTasksVisit } from "./check-in-visits.js";
 import { agentAddFileComment, replyToComment, setCommentResolved, listFileComments } from "./file-comments.js";
-import { attachHeldFile, submitLoopForApproval } from "./loops.js";
+import { attachHeldFile, putLoopChecklist, submitLoopForApproval } from "./loops.js";
 import { setMyAvatar } from "./avatar.js";
 import { waitUntil } from "./context.js";
 import { db, HubError } from "./db.js";
@@ -52,14 +52,14 @@ export const tools: ToolDef[] = [
   {
     name: "list_my_tasks",
     description:
-      "List work available to you in one workspace. Pass workspace as a slug from list_accessible_workspaces when more than one workspace is approved. If you omit it then, this returns a count per workspace and no task bodies. List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you; claim it, read earlier steps, and finish it so the next step can open. A loop step appears only while that run is in progress and the loop is active. If several runs are stacked, the oldest step is listed first. Claim that one before a newer run. Checking in opens a due loop, and otherwise returns nothing for a loop that is inactive or not yet due. You cannot start a loop yourself. A task with kind system_capability_sync asks you to call report_capabilities. A task with kind system_health_check asks for a short complete_task summary. A task with kind design_system_share asks you to call upsert_design_system with the token JSON in the brief, and upload_design_logo for each logo variant. Before front-end work, call list_design_systems and get_design_system so you use the shared tokens and logos. A kind agent_message is a conversation waiting on you: reply with reply_to_agent_message, do not claim_task. A task assigned to you uses the same claim and complete tools as any other task, with kind \"queue\". Scans filed with add_board_task stay off this list until a person assigns one to you. claim_task also returns knowledge: required documents are included in full, and available documents are summaries you can open with read_knowledge.",
+      "List work available to you in one workspace. Pass workspace as a slug from list_accessible_workspaces when more than one workspace is approved. If you omit it then, this returns a count per workspace and no task bodies. List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you. It includes expected_output and output_spec. Claim it, read earlier steps, and finish it so the next step can open. A loop step appears only while that run is in progress and the loop is active. If several runs are stacked, the oldest step is listed first. Claim that one before a newer run. Checking in opens a due loop, and otherwise returns nothing for a loop that is inactive or not yet due. You cannot start a loop yourself. A task with kind system_capability_sync asks you to call report_capabilities. A task with kind system_health_check asks for a short complete_task summary. A task with kind design_system_share asks you to call upsert_design_system with the token JSON in the brief, and upload_design_logo for each logo variant. Before front-end work, call list_design_systems and get_design_system so you use the shared tokens and logos. A kind agent_message is a conversation waiting on you: reply with reply_to_agent_message, do not claim_task. A task assigned to you uses the same claim and complete tools as any other task, with kind \"queue\". Scans filed with add_board_task stay off this list until a person assigns one to you. claim_task also returns knowledge: required documents are included in full, and available documents are summaries you can open with read_knowledge.",
     shape: { include_claimed: z.boolean().optional().describe("Include tasks you already hold (default true)") },
     run: (agent, input) => hub.listMyTasks(agent, input as never),
   },
   {
     name: "claim_task",
     description:
-      "Claim a queued task for a lease window. A loop step can be claimed only while its run is still in progress. Returns the brief, input artifacts, files from earlier steps, and knowledge. knowledge.required is included in full. knowledge.available lists other documents with a summary and a token count; read one with read_knowledge. Nobody else can claim it until the lease expires or you release or complete it.",
+      "Claim a queued task for a lease window. A loop step can be claimed only while its run is still in progress. Returns the brief, expected_output, output_spec, input artifacts, files from earlier steps, and knowledge. knowledge.required is included in full. knowledge.available lists other documents with a summary and a token count; read one with read_knowledge. Nobody else can claim it until the lease expires or you release or complete it.",
     shape: {
       task_id: uuid,
       lease_minutes: z.number().int().min(5).max(480).optional().describe("How long you need (default 30)"),
@@ -345,12 +345,22 @@ export const tools: ToolDef[] = [
   {
     name: "put_loop_file",
     description:
-      "Attach a file to the loop step or personal board task you currently hold. Images, PDF, markdown, text, code, csv, and json can be viewed in the app. Maximum 8 MB. Call this before complete_task or submit_for_approval so later steps and approvals can see the file.",
+      "Attach a file to the loop step or personal board task you currently hold. Images, PDF, Word, markdown, text, csv, and json can be viewed in the app. Maximum 8 MB, and 10 files on a run. Large base64 payloads are impractical; keep files small. Call this before complete_task or submit_for_approval when the step expects a PDF, Word document, or CSV.",
     shape: {
       task_id: uuid,
       filename: z.string().min(1).max(120),
       content_base64: z.string().min(1),
-      media_type: z.enum(["text/plain", "text/markdown", "text/csv", "application/json", "application/pdf", "image/png", "image/jpeg", "image/webp"]),
+      media_type: z.enum([
+        "text/plain",
+        "text/markdown",
+        "text/csv",
+        "application/json",
+        "application/pdf",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "image/png",
+        "image/jpeg",
+        "image/webp",
+      ]),
     },
     run: (agent, input) =>
       attachHeldFile(agent, {
@@ -358,6 +368,30 @@ export const tools: ToolDef[] = [
         filename: String(input.filename),
         content_base64: String(input.content_base64),
         media_type: String(input.media_type),
+      }),
+  },
+  {
+    name: "put_loop_checklist",
+    description:
+      "Replace the checklist for the step you hold. Each item needs an id, a title, and an optional body. This writes the current round and leaves earlier rounds in place. An empty list is rejected. A person then picks from the list. Do not use this for a brief, PDF, Word, or CSV step.",
+    shape: {
+      task_id: uuid,
+      items: z.array(z.object({
+        id: z.string().min(1).max(80),
+        title: z.string().min(1).max(200),
+        body: z.string().max(4000).optional(),
+        metadata: z.record(z.unknown()).optional(),
+      })).min(1).max(50),
+    },
+    run: (agent, input) =>
+      putLoopChecklist(agent, {
+        task_id: String(input.task_id),
+        items: (input.items as { id: string; title: string; body?: string; metadata?: Record<string, unknown> }[]).map((item) => ({
+          id: item.id,
+          title: item.title,
+          body: item.body,
+          metadata: item.metadata,
+        })),
       }),
   },
   {

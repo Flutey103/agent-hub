@@ -64,6 +64,7 @@ async function database(): Promise<PGlite> {
     "supabase/migrations/20261202160000_abandoned_claims.sql",
     "supabase/migrations/20261202180000_unify_tasks.sql",
     "supabase/migrations/20261202200000_archive_tasks_and_loops.sql",
+    "supabase/migrations/20261202220000_loop_return_types.sql",
   ]) {
     await db.exec(readFileSync(resolve(root, file), "utf8"));
   }

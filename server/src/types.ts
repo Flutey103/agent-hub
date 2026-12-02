@@ -102,6 +102,8 @@ export interface Task {
   dedupe_key?: string | null;
   legacy_board_task_id?: string | null;
   archived_at?: string | null;
+  expected_output?: string | null;
+  output_spec?: Record<string, unknown> | null;
 }
 
 export interface Artifact {

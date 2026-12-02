@@ -8,6 +8,7 @@ import { AgentAvatar, AgentIdentity, findAgent } from "@/components/agent-avatar
 import { DeleteIconButton } from "@/components/delete-icon-button"
 import { KnowledgeLinks } from "@/components/knowledge-links"
 import { TaskDocuments } from "@/components/task-documents"
+import { StepOutput } from "@/components/step-output"
 import { MarkdownView } from "@/components/markdown-view"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { Button } from "@/components/ui/button"
@@ -182,6 +183,7 @@ export default function TaskDetailPage() {
           </div>
         </div>
         <KnowledgeLinks entityType="task" entityId={task.id} inherit={["workspace", "board"]} title="Knowledge for this task" />
+        <StepOutput task={task} />
         <TaskDocuments task={task} />
         <section className="rounded-lg border p-4">
           <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Brief</h2>

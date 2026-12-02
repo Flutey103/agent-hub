@@ -14,7 +14,8 @@ import { logosForClaim } from "./design-systems.js";
 import { appendRecordedFact, approvedKnowledge, knowledgeForClaim } from "./knowledge.js";
 import { upsertDesignSystem } from "./design-systems.js";
 import { noteLoopPickup } from "./loop-service.js";
-import { advanceLoop, assertLoopTaskClaimable, failLastLoopStep, loopClaimExtras, startDueLoops } from "./loops.js";
+import { advanceLoop, assertLoopOutput, assertLoopTaskClaimable, failLastLoopStep, loopClaimExtras, startDueLoops } from "./loops.js";
+import { OUTPUT_EXPECTATION, asKind } from "../../shared/loop-output.js";
 import type { Agent, Artifact, Task } from "./types.js";
 
 function workspaceOf(agent: Agent): string {
@@ -149,7 +150,9 @@ export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolea
       capability: t.assignee_capability,
       due_at: t.due_at,
       lease_expires_at: t.lease_expires_at,
-      brief_preview: t.brief.slice(0, 240),
+      brief_preview: (t.expected_output && !t.brief.includes("Expected output:") ? `${OUTPUT_EXPECTATION[asKind(t.expected_output)]}\n${t.brief}` : t.brief).slice(0, 240),
+      expected_output: t.expected_output ?? null,
+      output_spec: t.output_spec ?? null,
       kind: t.system_kind ? t.system_kind : t.loop_run_id ? ("loop_step" as const) : t.parent_task_id && t.request_id ? ("review" as const) : ("queue" as const),
       step_index: t.stage_index,
       loop_run_id: t.loop_run_id,
@@ -241,6 +244,8 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
       review_by_capability: task.review_by_capability,
       parent_task: parent,
       kind: task.system_kind ? task.system_kind : task.loop_run_id ? ("loop_step" as const) : ("queue" as const),
+      expected_output: task.expected_output ?? null,
+      output_spec: task.output_spec ?? null,
       ...abandonedClaimNotice(task.abandoned_count, task.last_abandoned_at),
     },
     inputs: inputs.map((a) => ({ id: a.id, key: a.key, version: a.version, title: a.title, kind: a.kind, content: a.content, metadata: a.metadata })),
@@ -378,6 +383,7 @@ export async function completeTask(
   if (!existing.data) throw new HubError("Task not found. Old board tasks are copied into tasks by the unify migration.", 404);
   const task = await getTaskOwned(agent, input.task_id);
   if (task.status !== "claimed") throw new HubError(`Task is ${task.status}, not claimed`, 409);
+  if ((input.outcome ?? "done") !== "failed" && task.loop_run_id) await assertLoopOutput(task, input.summary);
   if (task.system_kind === "system_capability_sync") {
     let raw: unknown = input.summary;
     try {

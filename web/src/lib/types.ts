@@ -97,6 +97,8 @@ export interface Task {
   completed_by_agent_id?: string | null;
   archived_at?: string | null;
   input_document_ids?: string[];
+  expected_output?: string | null;
+  output_spec?: { columns?: string[]; min_items?: number; max_items?: number; pick?: "single" | "multi"; allow_edits?: boolean } | null;
   system_kind?: "system_capability_sync" | "system_health_check" | "design_system_share" | "loop_delivery" | string | null;
 }
 

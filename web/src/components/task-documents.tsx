@@ -37,7 +37,7 @@ export function TaskDocuments({ task }: { task: Task }) {
       return (data ?? []) as LoopFile[]
     },
   })
-  if (!finished) return null
+  if (!finished || task.expected_output) return null
   const documents = knowledge.data?.documents ?? []
   const attached = (task.input_document_ids ?? [])
     .map((id) => documents.find((document) => document.id === id))
