@@ -49,6 +49,7 @@ test("filters combine and a loop card is not treated as movable", () => {
     abandonedBy: null,
     archived: false,
     outputLabel: "Brief",
+    systemKind: null,
   }
   assert.equal(card.movable, false)
   assert.equal(matchesFilters(card, { assignee: "claude", kind: "loop", loop: "loop-1", status: "progress", priority: "2", due: "none", q: "digest", view: "active" }), true)
@@ -121,4 +122,42 @@ test("a loop step stays on the assignee board from queue through done", () => {
     ...context,
   })
   assert.equal(repeated.filter((card) => card.loopRunId === "run-1" && card.stepPosition === 1).length, 1)
+})
+
+test("a design-system build stays visible when the board is filtered to tasks", () => {
+  const context = { loops: [], runs: [], steps: [] }
+  const build = hubWorkCards({
+    hub: [{
+      id: "build-1",
+      title: "Build a design system from the repo",
+      brief: "Draft.",
+      status: "queued",
+      assignee_agent_id: "claude",
+      is_human: false,
+      system_kind: "design_system_build",
+      priority: 2,
+      updated_at: "2026-12-03T12:00:00.000Z",
+    }],
+    ...context,
+  })
+  assert.equal(build[0]?.column, "queued")
+  assert.equal(build[0]?.assignee, "claude")
+  assert.equal(build[0]?.sourceLabel, "Build design system")
+  assert.equal(build[0]?.movable, false)
+  assert.equal(statusChoices({ kind: build[0]!.kind, column: "queued", rawStatus: "queued" })[0]?.disabled, true)
+  assert.equal(matchesFilters(build[0]!, EMPTY_FILTERS), true)
+  assert.equal(matchesFilters(build[0]!, { ...EMPTY_FILTERS, kind: "task", assignee: "claude" }), true)
+
+  const share = hubWorkCards({
+    hub: [{ id: "share-1", title: "Share the design system", brief: "Tokens.", status: "queued", assignee_agent_id: "claude", system_kind: "design_system_share", updated_at: "2026-12-03T12:00:00.000Z" }],
+    ...context,
+  })
+  assert.equal(matchesFilters(share[0]!, { ...EMPTY_FILTERS, kind: "task" }), true)
+
+  const sync = hubWorkCards({
+    hub: [{ id: "sync-1", title: "Sync capabilities", brief: "Catalogue.", status: "queued", assignee_agent_id: "claude", system_kind: "system_capability_sync", updated_at: "2026-12-03T12:00:00.000Z" }],
+    ...context,
+  })
+  assert.equal(matchesFilters(sync[0]!, { ...EMPTY_FILTERS, kind: "task" }), false)
+  assert.equal(matchesFilters(sync[0]!, EMPTY_FILTERS), true)
 })

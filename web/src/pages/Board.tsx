@@ -84,16 +84,24 @@ export default function BoardPage() {
   )
   const visibleCards = cards.filter((card) => matchesFilters(card, filters))
   const columns = filters.status === "any" ? BOARD_COLUMNS : BOARD_COLUMNS.filter((column) => column.id === filters.status)
-  const focusColumn = BOARD_COLUMNS.find((column) => column.id !== "done" && column.id !== "dismissed" && visibleCards.some((card) => card.column === column.id))
+  const requestedColumn = BOARD_COLUMNS.find((column) => column.id === params.get("column")) ?? null
+  const focusColumn = requestedColumn
+    ?? BOARD_COLUMNS.find((column) => column.id !== "done" && column.id !== "dismissed" && visibleCards.some((card) => card.column === column.id))
     ?? BOARD_COLUMNS.find((column) => visibleCards.some((card) => card.column === column.id))
   const focusedAssignee = useRef<string | null>(null)
   useEffect(() => {
-    if (filters.assignee === "any" || !focusColumn || focusedAssignee.current === filters.assignee) return
+    if (!requestedColumn) return
+    setMobileColumn(requestedColumn.id)
+    const frame = requestAnimationFrame(() => scrollBoardColumn(requestedColumn.id))
+    return () => cancelAnimationFrame(frame)
+  }, [requestedColumn])
+  useEffect(() => {
+    if (requestedColumn || filters.assignee === "any" || !focusColumn || focusedAssignee.current === filters.assignee) return
     focusedAssignee.current = filters.assignee
     setMobileColumn(focusColumn.id)
     const frame = requestAnimationFrame(() => scrollBoardColumn(focusColumn.id))
     return () => cancelAnimationFrame(frame)
-  }, [filters.assignee, focusColumn])
+  }, [filters.assignee, focusColumn, requestedColumn])
 
   const restored = useRef(false)
   useEffect(() => {
@@ -702,6 +710,7 @@ function buildCards(input: {
       abandonedBy: task.last_abandoned_by ?? null,
       archived: false,
       outputLabel: null,
+      systemKind: null,
     })
   }
   cards.push(...hubWorkCards(input))

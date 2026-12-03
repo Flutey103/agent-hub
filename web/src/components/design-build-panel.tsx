@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
-import { useSearchParams } from "react-router-dom"
+import { useNavigate, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
 import { designSrcdoc } from "../../../shared/design-build"
 import { MarkdownView } from "@/components/markdown-view"
@@ -12,7 +12,7 @@ import { serverPost, serverSend } from "@/lib/api"
 import { useAgents } from "@/lib/queries"
 import { supabase } from "@/lib/supabase"
 import { usePreviewLock } from "@/lib/task-actions"
-import { useCanAdmin, useWorkspace } from "@/lib/workspace"
+import { useCanAdmin, usePaths, useWorkspace } from "@/lib/workspace"
 
 const COVERAGE = [
   ["tokens", "Tokens"],
@@ -52,6 +52,8 @@ interface BuildVersion {
 export function DesignBuildButton({ systemId, systemName }: { systemId: string | null; systemName: string | null }) {
   const canAdmin = useCanAdmin()
   const { workspaceId, demo } = useWorkspace()
+  const paths = usePaths()
+  const navigate = useNavigate()
   const locked = usePreviewLock()
   const agents = useAgents()
   const qc = useQueryClient()
@@ -83,9 +85,13 @@ export function DesignBuildButton({ systemId, systemName }: { systemId: string |
         system_id: target === "existing" ? systemId : null,
         name: target === "new" ? name : null,
       })
-      toast("The build is on that assistant's board")
+      toast("The build is in Queued on that assistant's board")
       setOpen(false)
-      await qc.invalidateQueries({ queryKey: ["tasks"] })
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["tasks"] }),
+        qc.invalidateQueries({ queryKey: ["system-tasks"] }),
+      ])
+      navigate(`${paths.board}?assignee=${encodeURIComponent(chosen)}&column=queued`)
     } catch (buildError) {
       setError(buildError instanceof Error ? buildError.message : "Could not start the build")
     } finally {
