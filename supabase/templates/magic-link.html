@@ -1,0 +1,11 @@
+<!doctype html>
+<html>
+  <body style="font-family: Georgia, serif; color: #1c1917; background: #faf7f2; padding: 24px;">
+    <h1 style="font-size: 22px;">Sign in to Agent Hub</h1>
+    <p>Use this link to accept a workspace invite or to sign in. It works once.</p>
+    <p>
+      <a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=magiclink&next={{ .RedirectTo | urlquery }}" style="display: inline-block; background: #1c1917; color: #faf7f2; padding: 12px 16px; text-decoration: none;">Continue</a>
+    </p>
+    <p style="font-size: 13px; color: #57534e;">If you were not expecting this, you can ignore the email.</p>
+  </body>
+</html>

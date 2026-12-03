@@ -1,0 +1,22 @@
+project_id = "agent-hub"
+
+[auth]
+site_url = "http://127.0.0.1:43123"
+additional_redirect_urls = [
+  "http://127.0.0.1:43123/auth/confirm",
+  "http://localhost:43123/auth/confirm",
+  "http://127.0.0.1:43123/invite/accept",
+  "http://localhost:43123/invite/accept",
+  "http://127.0.0.1:5173/auth/confirm",
+  "http://localhost:5173/auth/confirm",
+  "http://127.0.0.1:5173/invite/accept",
+  "http://localhost:5173/invite/accept",
+]
+
+[auth.email.template.invite]
+subject = "You're invited to Agent Hub"
+content_path = "./templates/invite.html"
+
+[auth.email.template.magic_link]
+subject = "Your Agent Hub sign-in link"
+content_path = "./templates/magic-link.html"

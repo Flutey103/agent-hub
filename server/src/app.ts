@@ -15,7 +15,7 @@ import { db, HubError } from "./db.js";
 import { ConfigError } from "./env.js";
 import { addFileComment, listFileComments, setCommentResolved } from "./file-comments.js";
 import { approveLoopApproval, archiveLoop, completeHumanTask, createNamedLoop, dismissLoopDelivery, listLoopDetail, listOpenApprovals, requestLoopDeliveryChanges, requestRework, respondToLoopApproval, saveLoopSchedule, saveLoopSteps, setLoopPaused, startLoop } from "./loops.js";
-import { acceptInviteAsNewUser, acceptInviteAsSignedIn, createInvite, listInvites, listPeople, previewInvite, promoteMember, reissueInvite, removeMember, renameWorkspace, revokeInvite } from "./invites.js";
+import { acceptInvite, createInvite, listInvites, listPeople, promoteMember, removeMember, renameWorkspace, resendInvite, revokeInvite } from "./invites.js";
 import { approveTaskRequest, cancelHumanTask, createHumanTask, declineTaskRequest, dismissHumanTask, editHumanTask, finishHumanTask, listTaskRequestsForUser, markTaskRequestSeen, moveHumanTask, requestHumanChanges, sendHumanTaskBack, setTaskArchived, updateAgentFields, withdrawTaskRequest } from "./task-requests.js";
 import type { ScheduleKind } from "../../shared/loop-schedule.js";
 import { handleMcp } from "./mcp.js";
@@ -448,7 +448,7 @@ api.post("/workspaces/:workspaceId/invites", async (c) => {
       userId: user.id,
       workspaceId: c.req.param("workspaceId"),
       email: typeof body.email === "string" ? body.email : "",
-      origin: new URL(c.req.url).origin,
+      role: typeof body.role === "string" ? body.role : undefined,
     }));
   } catch (error) {
     return toolError(c, error);
@@ -469,40 +469,26 @@ api.post("/workspaces/:workspaceId/invites/:inviteId/reissue", async (c) => {
   const user = await authenticateUser(c.req.raw);
   if (user instanceof Response) return user;
   try {
-    return c.json(await reissueInvite({
+    return c.json(await resendInvite({
       userId: user.id,
       workspaceId: c.req.param("workspaceId"),
       inviteId: c.req.param("inviteId"),
-      origin: new URL(c.req.url).origin,
     }));
   } catch (error) {
     return toolError(c, error);
   }
 });
 
-api.get("/invite/:token", async (c) => {
-  try {
-    return c.json(await previewInvite(c.req.param("token")));
-  } catch (error) {
-    return toolError(c, error);
-  }
-});
-
-api.post("/invite/:token/accept", async (c) => {
-  const body = await readJson(c);
-  if (body instanceof Response) return body;
-  try {
-    return c.json(await acceptInviteAsNewUser(c.req.param("token"), typeof body.password === "string" ? body.password : ""));
-  } catch (error) {
-    return toolError(c, error);
-  }
-});
-
-api.post("/invite/:token/join", async (c) => {
+api.post("/invites/:inviteId/accept", async (c) => {
   const user = await authenticateUser(c.req.raw);
   if (user instanceof Response) return user;
   try {
-    return c.json(await acceptInviteAsSignedIn(c.req.param("token"), user.id, user.email ?? null));
+    return c.json(await acceptInvite({
+      inviteId: c.req.param("inviteId"),
+      userId: user.id,
+      email: user.email ?? null,
+      emailConfirmed: Boolean(user.email_confirmed_at),
+    }));
   } catch (error) {
     return toolError(c, error);
   }

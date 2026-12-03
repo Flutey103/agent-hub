@@ -4,6 +4,7 @@ import { productName } from "../../../shared/brand"
 import { pricingEyebrow } from "@/config/pricing"
 import { Button } from "@/components/ui/button"
 import { Field, Input } from "@/components/ui/input"
+import { Select } from "@/components/ui/menu"
 import { PageHeader } from "@/components/ui-bits"
 import { checkEmailReset, signInErrorMessage } from "@/lib/auth-copy"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -140,13 +141,13 @@ function MembersPanel() {
   const invites = useQuery({
     queryKey: ["invites", workspaceId, demo],
     queryFn: async () => {
-      if (demo) return { invites: [{ id: "invite-ada", email: "ada@example.com", expires_at: new Date(Date.now() + 6 * 86400000).toISOString(), accepted_at: null, revoked_at: null }] }
-      return serverSend<{ invites: { id: string; email: string; expires_at: string; accepted_at: string | null; revoked_at: string | null }[] }>("GET", `/workspaces/${workspaceId}/invites`)
+      if (demo) return { invites: [{ id: "invite-ada", email: "ada@example.com", role: "member", status: "pending", expires_at: new Date(Date.now() + 6 * 86400000).toISOString() }] }
+      return serverSend<{ invites: { id: string; email: string; role: string; status: string; expires_at: string }[] }>("GET", `/workspaces/${workspaceId}/invites`)
     },
   })
   const [email, setEmail] = useState("")
-  const [link, setLink] = useState<string | null>(demo ? `${window.location.origin}/preview/invite/sample` : null)
-  const [copied, setCopied] = useState(false)
+  const [role, setRole] = useState("member")
+  const [sent, setSent] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const canAdmin = workspace.role === "owner" || workspace.role === "admin"
   const rows = people.data?.people ?? (fallback.data ?? []).map((member) => ({ ...member, email: null as string | null, name: null as string | null }))
@@ -156,8 +157,8 @@ function MembersPanel() {
     if (locked("Creating an invite")) return
     setError(null)
     try {
-      const created = await serverSend<{ link: string }>("POST", `/workspaces/${workspaceId}/invites`, { email })
-      setLink(created.link)
+      await serverSend("POST", `/workspaces/${workspaceId}/invites`, { email, role: workspace.role === "owner" ? role : "member" })
+      setSent(true)
       setEmail("")
       await qc.invalidateQueries({ queryKey: ["invites"] })
     } catch (inviteError) {
@@ -165,16 +166,10 @@ function MembersPanel() {
     }
   }
 
-  async function copy(value: string) {
-    await navigator.clipboard.writeText(value)
-    setCopied(true)
-    window.setTimeout(() => setCopied(false), 1500)
-  }
-
   return (
     <section className="space-y-3 rounded-lg border p-4">
       <h2 className="font-medium">Members</h2>
-      <p className="text-sm text-muted-foreground">Admins can invite someone with a link. The link is for one email and lasts 7 days. Nothing is emailed.</p>
+      <p className="text-sm text-muted-foreground">Owners and admins can invite by email. The message lasts 7 days and can be used once. An admin can invite a member. Only an owner can invite an admin.</p>
       <ul className="space-y-2">
         {rows.map((member) => (
           <li key={member.user_id} className="flex min-h-11 flex-col gap-2 rounded-md border px-3 py-2 text-sm sm:flex-row sm:items-center sm:justify-between">
@@ -195,25 +190,31 @@ function MembersPanel() {
         ))}
       </ul>
       {canAdmin ? (
-        <form className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]" onSubmit={(event) => void invite(event)}>
+        <form className="grid gap-2" onSubmit={(event) => void invite(event)}>
           <Field label="Invite by email">
             <Input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required placeholder="ada@example.com" />
           </Field>
-          <Button className="sm:self-end" type="submit">Create link</Button>
+          <Field label="Role">
+            <Select value={workspace.role === "owner" ? role : "member"} onValueChange={setRole} options={workspace.role === "owner" ? [{ value: "member", label: "Member" }, { value: "admin", label: "Admin" }] : [{ value: "member", label: "Member" }]} />
+          </Field>
+          <Button className="w-full sm:w-auto" type="submit">Send invite</Button>
         </form>
       ) : null}
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
-      {link ? (
-        <div className="space-y-2 rounded-md border p-3">
-          <p className="text-sm font-medium">Copy this link</p>
-          <code className="block overflow-wrap-anywhere text-sm">{link}</code>
-          <Button variant="outline" className="w-full sm:w-auto" onClick={() => void copy(link)}>{copied ? "Copied" : "Copy link"}</Button>
-        </div>
-      ) : null}
-      {(invites.data?.invites ?? []).filter((invite) => !invite.accepted_at && !invite.revoked_at).length ? (
-        <ul className="space-y-1 text-sm text-muted-foreground">
-          {(invites.data?.invites ?? []).filter((invite) => !invite.accepted_at && !invite.revoked_at).map((invite) => (
-            <li key={invite.id}>{invite.email} · expires {new Date(invite.expires_at).toLocaleDateString()}</li>
+      {sent ? <p className="text-sm text-muted-foreground">If this email can join, a message is on its way.</p> : null}
+      {(invites.data?.invites ?? []).filter((invite) => invite.status === "pending").length ? (
+        <ul className="space-y-2">
+          {(invites.data?.invites ?? []).filter((invite) => invite.status === "pending").map((invite) => (
+            <li key={invite.id} className="flex flex-col gap-2 rounded-md border px-3 py-2 text-sm sm:flex-row sm:items-center sm:justify-between">
+              <span className="min-w-0">
+                <span className="block truncate">{invite.email}</span>
+                <span className="text-xs text-muted-foreground">{invite.role} · expires {new Date(invite.expires_at).toLocaleDateString()}</span>
+              </span>
+              <span className="flex gap-2">
+                <Button variant="outline" className="h-9" onClick={() => locked("Resending") || void serverSend("POST", `/workspaces/${workspaceId}/invites/${invite.id}/reissue`).then(() => qc.invalidateQueries({ queryKey: ["invites"] }))}>Resend</Button>
+                <Button variant="outline" className="h-9" onClick={() => locked("Revoking") || void serverSend("POST", `/workspaces/${workspaceId}/invites/${invite.id}/revoke`).then(() => qc.invalidateQueries({ queryKey: ["invites"] }))}>Revoke</Button>
+              </span>
+            </li>
           ))}
         </ul>
       ) : null}

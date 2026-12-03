@@ -1,87 +1,97 @@
-import { useEffect, useState, type FormEvent } from "react"
+import { useState, type FormEvent } from "react"
 import { Link } from "react-router-dom"
 import { productName } from "../../../shared/brand"
 import { Button } from "@/components/ui/button"
 import { Field, Input } from "@/components/ui/input"
-import { SERVER_URL } from "@/lib/supabase"
+import { serverPost } from "@/lib/api"
+import { supabase, supabaseConfigured } from "@/lib/supabase"
 import { usePageTitle } from "@/lib/utils"
 
-export function InviteAcceptPage({ sample = false }: { sample?: boolean }) {
+type SampleState = "ready" | "expired" | "revoked" | "wrong"
+
+export function InviteAcceptPage({ sample = false, retired = false }: { sample?: boolean; retired?: boolean }) {
   usePageTitle(`Invite — ${productName}`)
-  const token = sample ? "sample" : window.location.pathname.split("/").pop() ?? ""
-  const preview = sample
-    ? { workspace_name: "Northwind Studio", email: "ada@example.com", account_exists: false }
-    : null
-  return <InviteForm token={token} initial={preview} />
+  const params = new URLSearchParams(window.location.search)
+  const inviteId = params.get("invite")
+  const sampleState = (params.get("state") as SampleState | null) ?? "ready"
+  if (retired) return <InviteMessage title="This link has expired" body="Ask an admin to send a new invite. Old copy links no longer work." />
+  if (sample) return <InviteMessage title="Join Northwind Studio" body={sampleCopy(sampleState)} />
+  return <LiveAccept inviteId={inviteId} />
 }
 
-function InviteForm({ token, initial }: { token: string; initial: { workspace_name: string; email: string; account_exists: boolean } | null }) {
-  const [info, setInfo] = useState(initial)
-  const [error, setError] = useState<string | null>(null)
+function sampleCopy(state: SampleState): string {
+  if (state === "expired") return "This invite has expired. Ask an admin to resend it."
+  if (state === "revoked") return "This invite was revoked. Ask an admin to send a new one."
+  if (state === "wrong") return "This invite is for a different account. Sign out and open the email again."
+  return "You are signed in as the invited email. Set a password to finish joining."
+}
+
+function InviteMessage({ title, body }: { title: string; body: string }) {
+  return (
+    <div className="flex min-h-dvh items-center justify-center px-4 py-8">
+      <div className="w-full max-w-md space-y-3 rounded-lg border p-6">
+        <h1 className="text-lg font-semibold">{title}</h1>
+        <p className="text-sm text-muted-foreground">{body}</p>
+        <Link className="inline-flex min-h-11 items-center text-sm underline" to="/login">Sign in</Link>
+      </div>
+    </div>
+  )
+}
+
+function LiveAccept({ inviteId }: { inviteId: string | null }) {
+  const [error, setError] = useState<string | null>(inviteId ? null : "This invite link is missing an id.")
   const [password, setPassword] = useState("")
-  const [done, setDone] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [done, setDone] = useState(false)
+  const needsPassword = sessionStorage.getItem("ah_invite_password") === "1"
 
-  useEffect(() => {
-    if (info || !token) return
-    let cancelled = false
-    void fetch(`${SERVER_URL}/api/invite/${token}`)
-      .then(async (response) => {
-        const body = await response.json().catch(() => ({}))
-        if (cancelled) return
-        if (!response.ok) setError((body as { error?: string }).error ?? "This invite is no longer valid")
-        else setInfo(body as { workspace_name: string; email: string; account_exists: boolean })
-      })
-      .catch((loadError: Error) => {
-        if (!cancelled) setError(loadError.message)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [info, token])
+  async function signOut() {
+    if (supabaseConfigured) await supabase.auth.signOut()
+    window.location.assign("/login")
+  }
 
-  async function createAccount(event: FormEvent) {
+  async function join(event: FormEvent) {
     event.preventDefault()
-    if (initial) return
+    if (!inviteId || !supabaseConfigured) return
     setBusy(true)
     setError(null)
-    const response = await fetch(`${SERVER_URL}/api/invite/${token}/accept`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ password }),
-    })
-    const body = await response.json().catch(() => ({}))
-    setBusy(false)
-    if (!response.ok) {
-      setError((body as { error?: string }).error ?? "Could not create the account")
-      return
+    try {
+      if (needsPassword) {
+        if (password.length < 8) throw new Error("Password must be at least 8 characters")
+        const updated = await supabase.auth.updateUser({ password })
+        if (updated.error) throw new Error(updated.error.message)
+        sessionStorage.removeItem("ah_invite_password")
+      }
+      await serverPost(`/invites/${inviteId}/accept`)
+      setDone(true)
+    } catch (joinError) {
+      setError(joinError instanceof Error ? joinError.message : "Could not join")
+    } finally {
+      setBusy(false)
     }
-    setDone(true)
   }
 
   return (
     <div className="flex min-h-dvh items-center justify-center px-4 py-8">
       <div className="w-full max-w-md space-y-4 rounded-lg border p-6">
-        <h1 className="text-lg font-semibold">Join {info?.workspace_name ?? productName}</h1>
+        <h1 className="text-lg font-semibold">Join {productName}</h1>
         {error ? <p className="text-sm text-destructive">{error}</p> : null}
-        {info ? (
-          <>
-            <p className="text-sm text-muted-foreground">This invite is for {info.email}. It cannot be used for a different account.</p>
-            {done ? (
-              <p className="text-sm">Account created. Sign in with that email to open the workspace.</p>
-            ) : info.account_exists ? (
-              <p className="text-sm">Sign in as {info.email}, then open this link again to join.</p>
+        {done ? (
+          <p className="text-sm">You have joined. Continue to the workspace.</p>
+        ) : (
+          <form className="space-y-3" onSubmit={(event) => void join(event)}>
+            {needsPassword ? (
+              <Field label="Password" hint="At least 8 characters. This is the first time this email has signed in.">
+                <Input type="password" value={password} onChange={(event) => setPassword(event.target.value)} required minLength={8} autoComplete="new-password" />
+              </Field>
             ) : (
-              <form className="space-y-3" onSubmit={(event) => void createAccount(event)}>
-                <Field label="Password" hint="At least 8 characters. This creates the account for the invited email.">
-                  <Input type="password" value={password} onChange={(event) => setPassword(event.target.value)} required minLength={8} autoComplete="new-password" />
-                </Field>
-                <Button className="w-full" disabled={busy || Boolean(initial)}>{busy ? "Creating…" : "Create account"}</Button>
-              </form>
+              <p className="text-sm text-muted-foreground">We'll add this signed-in email to the workspace if it matches the invite.</p>
             )}
-          </>
-        ) : null}
-        <Link className="inline-flex min-h-11 items-center text-sm underline" to="/login">Sign in</Link>
+            <Button className="w-full" disabled={busy || !inviteId}>{busy ? "Joining…" : "Join workspace"}</Button>
+          </form>
+        )}
+        {done ? <Link className="inline-flex min-h-11 items-center text-sm underline" to="/home">Open the workspace</Link> : null}
+        <Button variant="outline" className="w-full" type="button" onClick={() => void signOut()}>Sign out and try another account</Button>
       </div>
     </div>
   )
