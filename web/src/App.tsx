@@ -8,6 +8,7 @@ import { useRealtime } from "@/lib/queries"
 import { supabaseConfigured } from "@/lib/supabase"
 import { InviteOnlyScreen, usePaths, WorkspaceProvider } from "@/lib/workspace"
 import AnalyticsPage from "@/pages/Analytics"
+import AuthConfirmPage from "@/pages/AuthConfirm"
 import BoardPage from "@/pages/Board"
 import AgentsPage from "@/pages/Agents"
 import CheckInSetupPage from "@/pages/CheckInSetup"
@@ -139,8 +140,10 @@ function ShellRoutes({ signedIn }: { signedIn: boolean }) {
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/preview/invite-only" element={<InviteOnlyScreen />} />
+      <Route path="/auth/confirm" element={<AuthConfirmPage />} />
       <Route path="/preview/invite/sample" element={<InviteAcceptPage sample />} />
-      <Route path="/invite/:token" element={<InviteAcceptPage />} />
+      <Route path="/invite/accept" element={<InviteAcceptPage />} />
+      <Route path="/invite/:token" element={<InviteAcceptPage retired />} />
       <Route path="/preview/as-member" element={<PreviewLayout role="member" />}>
         <Route index element={<Navigate to="knowledge" replace />} />
         {appRoutes()}

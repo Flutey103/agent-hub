@@ -1,21 +1,38 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
+import { safeNext } from "../../shared/invite-redirect.js";
 import { db, HubError } from "./db.js";
+import { env } from "./env.js";
 import { requireWorkspaceAdmin } from "./tenant.js";
 
 const INVITE_DAYS = 7;
+const HOUR_MS = 60 * 60 * 1000;
+const SENT = { ok: true as const };
 
-function hashToken(token: string): string {
-  return createHash("sha256").update(token).digest("hex");
+export interface InviteDelivery {
+  findUser(email: string): Promise<{ id: string } | null>;
+  sendInvite(email: string, inviteId: string): Promise<void>;
+  sendMagicLink(email: string, inviteId: string): Promise<void>;
 }
 
-function newToken(): string {
-  return randomBytes(32).toString("base64url");
+let testDelivery: InviteDelivery | null = null;
+
+/** Tests supply this. Production uses the service-role auth admin API. */
+export function setInviteDeliveryForTests(delivery: InviteDelivery | null): void {
+  testDelivery = delivery;
 }
 
 function cleanEmail(email: string): string {
   const trimmed = email.trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed) || trimmed.length > 200) throw new HubError("Enter a valid email address");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed) || trimmed.length > 200) throw new HubError("Enter a valid email address", 400);
   return trimmed;
+}
+
+function cleanRole(role: string | undefined, actor: "owner" | "admin"): "member" | "admin" {
+  const value = role ?? "member";
+  if (value === "owner") throw new HubError("An invite cannot grant the owner role", 403);
+  if (value !== "member" && value !== "admin") throw new HubError("Choose member or admin", 400);
+  if (value === "admin" && actor !== "owner") throw new HubError("Only an owner can invite an admin", 403);
+  return value;
 }
 
 interface InviteRow {
@@ -23,124 +40,231 @@ interface InviteRow {
   workspace_id: string;
   email: string;
   role: string;
-  token_hash: string;
+  status: string;
   invited_by: string;
   expires_at: string;
   accepted_at: string | null;
+  accepted_by: string | null;
   revoked_at: string | null;
 }
 
-async function workspaceName(workspaceId: string): Promise<string> {
-  const found = await db.from("workspaces").select("name, archived_at").eq("id", workspaceId).maybeSingle();
+async function actorRole(userId: string, workspaceId: string): Promise<"owner" | "admin"> {
+  await requireWorkspaceAdmin(userId, workspaceId);
+  const found = await db.from("workspace_members").select("role").eq("workspace_id", workspaceId).eq("user_id", userId).maybeSingle();
   if (found.error) throw new HubError(found.error.message, 500);
-  const row = found.data as { name: string; archived_at?: string | null } | null;
-  if (!row || row.archived_at) throw new HubError("Not found", 404);
-  return row.name;
+  const role = (found.data as { role?: string } | null)?.role;
+  if (role !== "owner" && role !== "admin") throw new HubError("Only an owner or admin can do that", 403);
+  return role;
 }
 
-export async function createInvite(input: { userId: string; workspaceId: string; email: string; origin: string }) {
-  await requireWorkspaceAdmin(input.userId, input.workspaceId);
+function acceptRedirect(inviteId: string): string {
+  return `${env.publicUrl}/invite/accept?invite=${inviteId}`;
+}
+
+const liveDelivery: InviteDelivery = {
+  async findUser(email) {
+    const found = await db.rpc("auth_user_by_email", { p_email: email });
+    if (found.error) throw new HubError("Could not send the invite", 500);
+    const id = typeof found.data === "string" ? found.data : null;
+    return id ? { id } : null;
+  },
+  async sendInvite(email, inviteId) {
+    const sent = await db.auth.admin.inviteUserByEmail(email, {
+      redirectTo: acceptRedirect(inviteId),
+      data: { invite_id: inviteId },
+    });
+    if (sent.error) throw new HubError("Could not send the invite", 500);
+  },
+  async sendMagicLink(email, inviteId) {
+    const sent = await db.auth.signInWithOtp({
+      email,
+      options: {
+        shouldCreateUser: false,
+        emailRedirectTo: acceptRedirect(inviteId),
+        data: { invite_id: inviteId },
+      },
+    });
+    if (sent.error) throw new HubError("Could not send the invite", 500);
+  },
+};
+
+function delivery(): InviteDelivery {
+  return testDelivery ?? liveDelivery;
+}
+
+async function audit(workspaceId: string, event: string, detail: Record<string, unknown>) {
+  await db.from("activity").insert({ workspace_id: workspaceId, agent_id: null, task_id: null, event, detail, created_at: new Date().toISOString() });
+}
+
+async function recentSends(workspaceId: string) {
+  const listed = await db.from("activity").select("event, detail, created_at").eq("workspace_id", workspaceId).order("created_at", { ascending: false }).limit(200);
+  if (listed.error) throw new HubError(listed.error.message, 500);
+  const cutoff = Date.now() - HOUR_MS;
+  return ((listed.data ?? []) as { event: string; detail: { invite_id?: string }; created_at: string }[]).filter((row) => {
+    return (row.event === "invite_created" || row.event === "invite_resent") && new Date(row.created_at).getTime() >= cutoff;
+  });
+}
+
+async function assertWorkspaceRate(workspaceId: string) {
+  const recent = await recentSends(workspaceId);
+  if (recent.length >= 20) throw new HubError("Too many invites for this workspace. Try again in an hour.", 429);
+}
+
+async function assertInviteRate(workspaceId: string, inviteId: string) {
+  const recent = await recentSends(workspaceId);
+  const mine = recent.filter((row) => row.event === "invite_resent" && row.detail?.invite_id === inviteId);
+  if (mine.length >= 3) throw new HubError("This invite was resent too many times. Try again in an hour.", 429);
+}
+
+async function sendFor(email: string, inviteId: string, existing: { id: string } | null) {
+  if (existing) await delivery().sendMagicLink(email, inviteId);
+  else await delivery().sendInvite(email, inviteId);
+}
+
+export async function createInvite(input: { userId: string; workspaceId: string; email: string; role?: string }) {
+  const actor = await actorRole(input.userId, input.workspaceId);
   const email = cleanEmail(input.email);
-  const token = newToken();
+  const role = cleanRole(input.role, actor);
+  const member = await db.from("workspace_members").select("user_id").eq("workspace_id", input.workspaceId);
+  if (member.error) throw new HubError(member.error.message, 500);
+  const existingUser = await delivery().findUser(email);
+  const memberIds = new Set(((member.data ?? []) as { user_id: string }[]).map((row) => row.user_id));
+  if (existingUser && memberIds.has(existingUser.id)) return SENT;
+  await assertWorkspaceRate(input.workspaceId);
+  const pending = await db.from("workspace_invites").select("id, email, status").eq("workspace_id", input.workspaceId).eq("email", email).eq("status", "pending");
+  if (pending.error) throw new HubError(pending.error.message, 500);
+  const open = ((pending.data ?? []) as { id: string }[])[0];
+  if (open) {
+    await resendInvite({ userId: input.userId, workspaceId: input.workspaceId, inviteId: open.id });
+    return SENT;
+  }
   const inserted = await db
     .from("workspace_invites")
     .insert({
       workspace_id: input.workspaceId,
       email,
-      role: "member",
-      token_hash: hashToken(token),
+      role,
+      status: "pending",
+      token_hash: randomBytes(32).toString("hex"),
       invited_by: input.userId,
       expires_at: new Date(Date.now() + INVITE_DAYS * 24 * 60 * 60 * 1000).toISOString(),
     })
-    .select("id, email, expires_at")
+    .select("id")
     .single();
   if (inserted.error || !inserted.data) throw new HubError(inserted.error?.message ?? "Could not create the invite", 500);
-  const row = inserted.data as { id: string; email: string; expires_at: string };
-  return { id: row.id, email: row.email, expires_at: row.expires_at, link: `${input.origin.replace(/\/$/, "")}/invite/${token}` };
+  const id = (inserted.data as { id: string }).id;
+  try {
+    await sendFor(email, id, existingUser);
+  } catch (error) {
+    await db.from("workspace_invites").update({ status: "revoked", revoked_at: new Date().toISOString() }).eq("id", id);
+    await audit(input.workspaceId, "invite_failed", { invite_id: id, reason: "send" });
+    throw error instanceof HubError ? error : new HubError("Could not send the invite", 500);
+  }
+  await audit(input.workspaceId, "invite_created", { invite_id: id, role, by: input.userId });
+  return SENT;
 }
 
 export async function listInvites(userId: string, workspaceId: string) {
-  await requireWorkspaceAdmin(userId, workspaceId);
-  const listed = await db.from("workspace_invites").select("id, email, role, expires_at, accepted_at, revoked_at, created_at").eq("workspace_id", workspaceId).order("created_at", { ascending: false });
+  await actorRole(userId, workspaceId);
+  const listed = await db.from("workspace_invites").select("id, email, role, status, expires_at, accepted_at, revoked_at, created_at").eq("workspace_id", workspaceId).order("created_at", { ascending: false });
   if (listed.error) throw new HubError(listed.error.message, 500);
-  return { invites: listed.data ?? [] };
+  const rows = (listed.data ?? []) as unknown as InviteRow[];
+  const now = Date.now();
+  for (const row of rows) {
+    if (row.status === "pending" && new Date(row.expires_at).getTime() <= now) {
+      await db.from("workspace_invites").update({ status: "expired" }).eq("id", row.id).eq("status", "pending");
+      row.status = "expired";
+    }
+  }
+  return { invites: rows };
 }
 
 export async function revokeInvite(userId: string, workspaceId: string, inviteId: string) {
-  await requireWorkspaceAdmin(userId, workspaceId);
-  const saved = await db.from("workspace_invites").update({ revoked_at: new Date().toISOString() }).eq("id", inviteId).eq("workspace_id", workspaceId);
+  await actorRole(userId, workspaceId);
+  const saved = await db.from("workspace_invites").update({ status: "revoked", revoked_at: new Date().toISOString() }).eq("id", inviteId).eq("workspace_id", workspaceId).eq("status", "pending").select("id");
   if (saved.error) throw new HubError(saved.error.message, 500);
+  if (!saved.data || (Array.isArray(saved.data) && saved.data.length === 0)) throw new HubError("Not found", 404);
+  await audit(workspaceId, "invite_revoked", { invite_id: inviteId, by: userId });
   return { ok: true };
 }
 
-export async function reissueInvite(input: { userId: string; workspaceId: string; inviteId: string; origin: string }) {
-  await requireWorkspaceAdmin(input.userId, input.workspaceId);
-  const found = await db.from("workspace_invites").select("id, email").eq("id", input.inviteId).eq("workspace_id", input.workspaceId).maybeSingle();
+export async function resendInvite(input: { userId: string; workspaceId: string; inviteId: string }) {
+  await actorRole(input.userId, input.workspaceId);
+  await assertWorkspaceRate(input.workspaceId);
+  await assertInviteRate(input.workspaceId, input.inviteId);
+  const found = await db.from("workspace_invites").select("*").eq("id", input.inviteId).eq("workspace_id", input.workspaceId).maybeSingle();
   if (found.error) throw new HubError(found.error.message, 500);
-  const row = found.data as { id: string; email: string } | null;
-  if (!row) throw new HubError("Not found", 404);
-  await db.from("workspace_invites").update({ revoked_at: new Date().toISOString() }).eq("id", row.id);
-  return createInvite({ userId: input.userId, workspaceId: input.workspaceId, email: row.email, origin: input.origin });
+  const row = found.data as InviteRow | null;
+  if (!row || row.status === "accepted" || row.status === "revoked") throw new HubError("Not found", 404);
+  const expires = new Date(Date.now() + INVITE_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  const saved = await db.from("workspace_invites").update({ status: "pending", expires_at: expires, revoked_at: null }).eq("id", row.id).eq("workspace_id", input.workspaceId).select("id");
+  if (saved.error) throw new HubError(saved.error.message, 500);
+  try {
+    await sendFor(row.email, row.id, await delivery().findUser(row.email));
+  } catch (error) {
+    await audit(input.workspaceId, "invite_failed", { invite_id: row.id, reason: "resend" });
+    throw error instanceof HubError ? error : new HubError("Could not send the invite", 500);
+  }
+  await audit(input.workspaceId, "invite_resent", { invite_id: row.id, by: input.userId });
+  return SENT;
 }
 
-async function openInvite(token: string): Promise<InviteRow & { workspace_name: string }> {
-  const found = await db.from("workspace_invites").select("*").eq("token_hash", hashToken(token)).maybeSingle();
+async function loadInvite(id: string): Promise<InviteRow> {
+  const found = await db.from("workspace_invites").select("*").eq("id", id).maybeSingle();
   if (found.error) throw new HubError(found.error.message, 500);
   const invite = found.data as InviteRow | null;
-  if (!invite || invite.revoked_at || invite.accepted_at) throw new HubError("This invite is no longer valid", 404);
-  if (new Date(invite.expires_at).getTime() < Date.now()) throw new HubError("This invite has expired", 410);
-  const name = await workspaceName(invite.workspace_id);
-  return { ...invite, workspace_name: name };
+  if (!invite) throw new HubError("This invite is no longer valid", 404);
+  return invite;
 }
 
-async function accountExists(email: string): Promise<boolean> {
-  const listed = await db.auth.admin.listUsers({ page: 1, perPage: 200 });
-  if (listed.error) throw new HubError(listed.error.message, 500);
-  return (listed.data.users ?? []).some((user) => user.email?.toLowerCase() === email);
-}
-
-export async function previewInvite(token: string) {
-  const invite = await openInvite(token);
-  return {
-    workspace_name: invite.workspace_name,
-    email: invite.email,
-    account_exists: await accountExists(invite.email),
+export async function acceptInvite(input: { inviteId: string; userId: string; email: string | null; emailConfirmed: boolean }) {
+  const invite = await loadInvite(input.inviteId);
+  const email = input.email?.trim().toLowerCase() ?? "";
+  const fail = async (message: string, status: number) => {
+    await audit(invite.workspace_id, "invite_failed", { invite_id: invite.id, reason: message });
+    throw new HubError(message, status);
   };
-}
-
-async function addMember(invite: InviteRow, userId: string) {
-  const existing = await db.from("workspace_members").select("user_id").eq("workspace_id", invite.workspace_id).eq("user_id", userId).maybeSingle();
-  if (existing.error) throw new HubError(existing.error.message, 500);
-  if (!existing.data) {
-    const inserted = await db.from("workspace_members").insert({ workspace_id: invite.workspace_id, user_id: userId, role: "member" });
-    if (inserted.error) throw new HubError(inserted.error.message, 500);
+  if (!input.emailConfirmed) return fail("Confirm the email address before joining", 403);
+  if (invite.status === "revoked" || invite.revoked_at) return fail("This invite was revoked", 403);
+  if (invite.status === "accepted" || invite.accepted_at) return fail("This invite has already been used", 409);
+  if (invite.status === "expired" || new Date(invite.expires_at).getTime() <= Date.now()) {
+    await db.from("workspace_invites").update({ status: "expired" }).eq("id", invite.id).eq("status", "pending");
+    return fail("This invite has expired", 410);
   }
-  const saved = await db.from("workspace_invites").update({ accepted_at: new Date().toISOString() }).eq("id", invite.id);
-  if (saved.error) throw new HubError(saved.error.message, 500);
-}
-
-export async function acceptInviteAsNewUser(token: string, password: string) {
-  if (password.length < 8 || password.length > 200) throw new HubError("Password must be at least 8 characters");
-  const invite = await openInvite(token);
-  if (await accountExists(invite.email)) throw new HubError("That email already has an account. Sign in, then open this link again.", 409);
-  const created = await db.auth.admin.createUser({ email: invite.email, password, email_confirm: true });
-  if (created.error || !created.data.user) throw new HubError(created.error?.message ?? "Could not create the account", 500);
-  await addMember(invite, created.data.user.id);
-  return { ok: true, email: invite.email };
-}
-
-export async function acceptInviteAsSignedIn(token: string, userId: string, email: string | null) {
-  const invite = await openInvite(token);
-  if (!email || email.toLowerCase() !== invite.email) throw new HubError("Sign in as the invited email to join", 403);
-  await addMember(invite, userId);
+  if (!email || email !== invite.email) return fail("This invite is for a different account", 403);
+  const rpc = await db.rpc("accept_workspace_invite", { p_invite: invite.id, p_user: input.userId, p_email: email });
+  if (rpc.error && !String(rpc.error.message).includes("unknown rpc")) {
+    const message = rpc.error.message;
+    if (message.includes("email mismatch")) return fail("This invite is for a different account", 403);
+    if (message.includes("expired")) return fail("This invite has expired", 410);
+    if (message.includes("revoked")) return fail("This invite was revoked", 403);
+    return fail("This invite has already been used", 409);
+  }
+  if (rpc.error) {
+    const claimed = await db.from("workspace_invites").update({ status: "accepted", accepted_at: new Date().toISOString(), accepted_by: input.userId }).eq("id", invite.id).eq("status", "pending").select("id");
+    if (claimed.error) throw new HubError(claimed.error.message, 500);
+    if (!claimed.data || (Array.isArray(claimed.data) && claimed.data.length === 0)) return fail("This invite has already been used", 409);
+    const existing = await db.from("workspace_members").select("user_id").eq("workspace_id", invite.workspace_id).eq("user_id", input.userId).maybeSingle();
+    if (existing.error) throw new HubError(existing.error.message, 500);
+    if (!existing.data) {
+      const inserted = await db.from("workspace_members").insert({ workspace_id: invite.workspace_id, user_id: input.userId, role: invite.role === "admin" ? "admin" : "member" });
+      if (inserted.error) throw new HubError(inserted.error.message, 500);
+    }
+  }
+  await audit(invite.workspace_id, "invite_accepted", { invite_id: invite.id, by: input.userId });
   return { ok: true, workspace_id: invite.workspace_id };
 }
+
+export { safeNext };
 
 export async function listPeople(userId: string, workspaceId: string) {
   await requireWorkspaceAdmin(userId, workspaceId);
   const members = await db.from("workspace_members").select("user_id, role").eq("workspace_id", workspaceId);
   if (members.error) throw new HubError(members.error.message, 500);
   const rows = (members.data ?? []) as { user_id: string; role: string }[];
+  if (!db.auth.admin?.listUsers) {
+    return { people: rows.map((row) => ({ user_id: row.user_id, email: null, name: null, role: row.role })) };
+  }
   const listed = await db.auth.admin.listUsers({ page: 1, perPage: 200 });
   if (listed.error) throw new HubError(listed.error.message, 500);
   const byId = new Map((listed.data.users ?? []).map((user) => [user.id, user]));
@@ -148,12 +272,7 @@ export async function listPeople(userId: string, workspaceId: string) {
     people: rows.map((row) => {
       const user = byId.get(row.user_id);
       const meta = (user?.user_metadata ?? {}) as { full_name?: string; name?: string };
-      return {
-        user_id: row.user_id,
-        email: user?.email ?? null,
-        name: meta.full_name || meta.name || null,
-        role: row.role,
-      };
+      return { user_id: row.user_id, email: user?.email ?? null, name: meta.full_name || meta.name || null, role: row.role };
     }),
   };
 }
