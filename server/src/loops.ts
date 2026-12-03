@@ -466,6 +466,11 @@ export async function completeHumanTask(taskId: string, summary: string, user: {
   }
   if (!["awaiting_human", "in_review", "queued", "claimed"].includes(task.status)) throw new HubError(`Task is ${task.status}`, 409);
   const now = new Date().toISOString();
+  if (task.system_kind === "design_system_build") {
+    const { publishDesignBuild } = await import("./design-build.js");
+    await publishDesignBuild({ userId: user.id, workspaceId: task.workspace_id, taskId: task.id, makeDefault: false, summary });
+    return { ok: true };
+  }
   if (task.system_kind === "loop_delivery") {
     await db
       .from("tasks")

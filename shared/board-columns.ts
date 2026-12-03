@@ -226,6 +226,7 @@ function systemLabel(kind: string | null | undefined): string | null {
   if (kind === "system_capability_sync") return "Sync capabilities"
   if (kind === "system_health_check") return "Health check"
   if (kind === "design_system_share") return "Share the design system"
+  if (kind === "design_system_build") return "Build design system"
   if (kind) return "System task"
   return null
 }

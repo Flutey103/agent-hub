@@ -8,6 +8,7 @@ import { listMyRequests, listWorkspaceAgents, withdrawTaskRequest } from "./task
 import { addBoardTask } from "./board.js";
 import { storeCapabilityReport } from "./capability-sync.js";
 import { getDesignLogo, getDesignSystemForAgent, listDesignLogos, listDesignSystemsForAgent, saveDesignLogo, uploadDesignAsset, upsertDesignSystem } from "./design-systems.js";
+import { putDesignAsset, putDesignCard, putDesignComponent, putDesignGuide, putDesignScreen, putDesignTokens, submitDesignBuild } from "./design-build.js";
 import { createKnowledgeForAgent, readKnowledge, searchKnowledgeDocuments, updateKnowledgeForAgent, listKnowledge } from "./knowledge.js";
 import { recordCheckIn } from "./check-ins.js";
 import { recordListMyTasksVisit } from "./check-in-visits.js";
@@ -52,14 +53,14 @@ export const tools: ToolDef[] = [
   {
     name: "list_my_tasks",
     description:
-      "List work available to you in one workspace. Pass workspace as a slug from list_accessible_workspaces when more than one workspace is approved. If you omit it then, this returns a count per workspace and no task bodies. List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you. It includes expected_output, output_spec, and previous_output when the previous step left picks or a file. previous_output.items are the picked checklist items, and brief_preview includes that list. Those picks are the input for this step. Claim it, read earlier steps, and finish it so the next step can open. A loop step appears only while that run is in progress and the loop is active. If several runs are stacked, the oldest step is listed first. Claim that one before a newer run. Checking in opens a due loop, and otherwise returns nothing for a loop that is inactive or not yet due. You cannot start a loop yourself. A task with kind system_capability_sync asks you to call report_capabilities. A task with kind system_health_check asks for a short complete_task summary. A task with kind design_system_share asks you to call upsert_design_system with the token JSON in the brief, and upload_design_logo for each logo variant. Before front-end work, call list_design_systems and get_design_system so you use the shared tokens and logos. A kind agent_message is a conversation waiting on you: reply with reply_to_agent_message, do not claim_task. A task assigned to you uses the same claim and complete tools as any other task, with kind \"queue\". Scans filed with add_board_task stay off this list until a person assigns one to you. claim_task also returns knowledge: required documents are included in full, and available documents are summaries you can open with read_knowledge.",
+      "List work available to you in one workspace. Pass workspace as a slug from list_accessible_workspaces when more than one workspace is approved. If you omit it then, this returns a count per workspace and no task bodies. List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you. It includes expected_output, output_spec, and previous_output when the previous step left picks or a file. previous_output.items are the picked checklist items, and brief_preview includes that list. Those picks are the input for this step. Claim it, read earlier steps, and finish it so the next step can open. A loop step appears only while that run is in progress and the loop is active. If several runs are stacked, the oldest step is listed first. Claim that one before a newer run. Checking in opens a due loop, and otherwise returns nothing for a loop that is inactive or not yet due. You cannot start a loop yourself. A task with kind system_capability_sync asks you to call report_capabilities. A task with kind system_health_check asks for a short complete_task summary. A task with kind design_system_share asks you to call upsert_design_system with the token JSON in the brief, and upload_design_logo for each logo variant. A task with kind design_system_build is a draft built from a repo: use put_design_tokens, put_design_asset, put_design_card, put_design_component, put_design_screen, and put_design_guide, then submit_design_build. It is not live until a person approves it. Before front-end work, call list_design_systems and get_design_system so you use the shared tokens and logos. A kind agent_message is a conversation waiting on you: reply with reply_to_agent_message, do not claim_task. A task assigned to you uses the same claim and complete tools as any other task, with kind \"queue\". Scans filed with add_board_task stay off this list until a person assigns one to you. claim_task also returns knowledge: required documents are included in full, and available documents are summaries you can open with read_knowledge.",
     shape: { include_claimed: z.boolean().optional().describe("Include tasks you already hold (default true)") },
     run: (agent, input) => hub.listMyTasks(agent, input as never),
   },
   {
     name: "claim_task",
     description:
-      "Claim a queued task for a lease window. A loop step can be claimed only while its run is still in progress. Returns the brief, expected_output, output_spec, previous_output, input artifacts, files from earlier steps, and knowledge. previous_output.items are the picked checklist items (edited title and body when the step allowed edits, plus any note). Those picks are the input for this step. knowledge.required is included in full. knowledge.available lists other documents with a summary and a token count; read one with read_knowledge. Nobody else can claim it until the lease expires or you release or complete it.",
+      "Claim a queued task for a lease window. A loop step can be claimed only while its run is still in progress. A design_system_build task is a draft: use the put_design_* tools and submit_design_build, not upsert_design_system. Returns the brief, expected_output, output_spec, previous_output, input artifacts, files from earlier steps, and knowledge. previous_output.items are the picked checklist items (edited title and body when the step allowed edits, plus any note). Those picks are the input for this step. knowledge.required is included in full. knowledge.available lists other documents with a summary and a token count; read one with read_knowledge. Nobody else can claim it until the lease expires or you release or complete it.",
     shape: {
       task_id: uuid,
       lease_minutes: z.number().int().min(5).max(480).optional().describe("How long you need (default 30)"),
@@ -151,6 +152,71 @@ export const tools: ToolDef[] = [
         payload: input.payload,
         merge: input.merge === true,
       }),
+  },
+  {
+    name: "put_design_tokens",
+    description: "Replace the tokens on the design_system_build draft you hold. Send css (custom properties) or tokens (a JSON list of { name, value }). The server groups them as colour, font, spacing, radius, shadow, motion, or other. At most 500 tokens.",
+    shape: { task_id: uuid, css: z.string().max(500_000).optional(), tokens: z.array(z.record(z.unknown())).max(500).optional() },
+    run: (agent, input) => putDesignTokens(agent, { taskId: String(input.task_id), css: typeof input.css === "string" ? input.css : undefined, tokens: input.tokens }),
+  },
+  {
+    name: "put_design_asset",
+    description: "Add a font, logo, icon, or image to the design_system_build draft you hold. Fonts are woff2, woff, or ttf up to 1 MB. Images and logos are PNG, JPEG, WebP, or SVG up to 2 MB. SVGs are sanitised. The same file bytes are stored once per version.",
+    shape: {
+      task_id: uuid,
+      kind: z.enum(["font", "logo", "icon", "image"]),
+      name: z.string().min(1).max(120),
+      filename: z.string().min(1).max(120),
+      content_base64: z.string().min(1),
+      media_type: z.string().min(1).max(80),
+    },
+    run: (agent, input) => putDesignAsset(agent, { taskId: String(input.task_id), kind: String(input.kind), name: String(input.name), filename: String(input.filename), contentBase64: String(input.content_base64), mediaType: String(input.media_type) }),
+  },
+  {
+    name: "put_design_card",
+    description: "Add a static guideline card to the design_system_build draft you hold. HTML only, at most 200 KB. Scripts and event handlers are rejected. Pass a viewport and a group such as colours, type, or spacing.",
+    shape: {
+      task_id: uuid,
+      name: z.string().min(1).max(80),
+      group: z.string().min(1).max(40),
+      html: z.string().min(1),
+      viewport_width: z.number().int().optional(),
+      viewport_height: z.number().int().optional(),
+    },
+    run: (agent, input) => putDesignCard(agent, { taskId: String(input.task_id), name: String(input.name), group: String(input.group), html: String(input.html), viewport: { width: typeof input.viewport_width === "number" ? input.viewport_width : undefined, height: typeof input.viewport_height === "number" ? input.viewport_height : undefined } }),
+  },
+  {
+    name: "put_design_component",
+    description: "Add a component to the design_system_build draft you hold. Include props, a usage note, and static preview HTML. Optional source text is stored and not executed. At most 100 components.",
+    shape: {
+      task_id: uuid,
+      name: z.string().min(1).max(80),
+      group: z.string().max(40).optional(),
+      props: z.unknown().optional(),
+      usage: z.string().min(1).max(4000),
+      preview: z.string().min(1),
+      source: z.string().max(100_000).optional(),
+      paths: z.array(z.string().max(200)).max(20).optional(),
+    },
+    run: (agent, input) => putDesignComponent(agent, { taskId: String(input.task_id), name: String(input.name), group: typeof input.group === "string" ? input.group : "", props: input.props, usage: String(input.usage), preview: String(input.preview), source: typeof input.source === "string" ? input.source : "", paths: Array.isArray(input.paths) ? input.paths.map(String) : [] }),
+  },
+  {
+    name: "put_design_screen",
+    description: "Add a static UI-kit screen to the design_system_build draft you hold. HTML only. At most 30 screens.",
+    shape: { task_id: uuid, name: z.string().min(1).max(80), html: z.string().min(1), ui_kit: z.string().max(80).optional() },
+    run: (agent, input) => putDesignScreen(agent, { taskId: String(input.task_id), name: String(input.name), html: String(input.html), uiKit: typeof input.ui_kit === "string" ? input.ui_kit : "" }),
+  },
+  {
+    name: "put_design_guide",
+    description: "Add a markdown guide to the design_system_build draft you hold.",
+    shape: { task_id: uuid, name: z.string().min(1).max(80), markdown: z.string().min(1).max(100_000) },
+    run: (agent, input) => putDesignGuide(agent, { taskId: String(input.task_id), name: String(input.name), markdown: String(input.markdown) }),
+  },
+  {
+    name: "submit_design_build",
+    description: "Validate the design_system_build draft you hold and send it for a person's review. Colour tokens, type tokens, and a usage note plus preview on every component are required. This does not publish the draft.",
+    shape: { task_id: uuid },
+    run: (agent, input) => submitDesignBuild(agent, String(input.task_id)),
   },
   {
     name: "upload_design_asset",

@@ -244,6 +244,11 @@ export default function InboxPage() {
                 <Link className="mt-4 inline-flex min-h-11 items-center text-sm underline-offset-4 hover:underline" to={paths.task(active.id)}>
                   Open the full task
                 </Link>
+                {active.system_kind === "design_system_build" ? (
+                  <Link className="mt-2 inline-flex min-h-11 items-center text-sm underline-offset-4 hover:underline" to={`${paths.knowledge}?build=${active.id}`}>
+                    Open the draft preview
+                  </Link>
+                ) : null}
               </>
             ) : null}
           </aside>
