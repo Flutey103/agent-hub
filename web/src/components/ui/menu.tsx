@@ -263,7 +263,8 @@ export function Select({
           }}
           position="popper"
           sideOffset={4}
-          className="z-50 max-h-[min(20rem,70vh)] w-[var(--radix-select-trigger-width)] overflow-y-auto rounded-md border bg-popover p-1 shadow-md"
+          collisionPadding={8}
+          className="z-50 max-h-[min(20rem,70vh)] w-[var(--radix-select-trigger-width)] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-md border bg-popover p-1 shadow-md"
         >
           <SelectPrimitive.Viewport>
             {[...groups.entries()].map(([group, items]) => (

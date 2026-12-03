@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
 import { scheduleOf, type LoopSchedule } from "../../../shared/loop-schedule"
-import { OUTPUT_BLURB, OUTPUT_KINDS, OUTPUT_LABEL, asKind, normalizeSpec, type OutputKind, type OutputSpec } from "../../../shared/loop-output"
+import { OUTPUT_BLURB, OUTPUT_KINDS, OUTPUT_PICKER, asKind, normalizeSpec, type OutputKind, type OutputSpec } from "../../../shared/loop-output"
 import { KnowledgeLinks } from "@/components/knowledge-links"
 import { LoopScheduleForm } from "@/components/loop-schedule-form"
 import { demoLoops } from "@/lib/demo-data"
@@ -418,14 +418,13 @@ export default function WorkflowEditorPage() {
                       </p>
                     ) : null}
                     <div className="mt-3 grid gap-2">
-                      <Field label="Return type">
+                      <Field label="Return type" hint={OUTPUT_BLURB[step.expected_output]}>
                         <Select
                           value={step.expected_output}
                           onValueChange={(value) => setReturn(index, asKind(value))}
-                          options={OUTPUT_KINDS.map((kind) => ({ value: kind, label: `${OUTPUT_LABEL[kind]} — ${OUTPUT_BLURB[kind]}` }))}
+                          options={OUTPUT_KINDS.map((kind) => ({ value: kind, label: OUTPUT_PICKER[kind] }))}
                         />
                       </Field>
-                      <p className="text-sm text-muted-foreground">{OUTPUT_BLURB[step.expected_output]}</p>
                       {step.expected_output === "csv" || step.expected_output === "checklist" ? (
                         <div>
                           <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={() => setOptionsFor((current) => (current === index ? null : index))}>

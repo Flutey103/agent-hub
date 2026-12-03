@@ -10,6 +10,15 @@ export const OUTPUT_LABEL: Record<OutputKind, string> = {
   checklist: "Checklist",
 }
 
+/** One line in the return-type menu. The longer explanation stays under the field. */
+export const OUTPUT_PICKER: Record<OutputKind, string> = {
+  brief: "Brief",
+  pdf: "PDF report",
+  docx: "Word document",
+  csv: "CSV",
+  checklist: "Checklist",
+}
+
 export const OUTPUT_BLURB: Record<OutputKind, string> = {
   brief: "A short written answer in markdown. Files are optional.",
   pdf: "A PDF file plus a short summary.",

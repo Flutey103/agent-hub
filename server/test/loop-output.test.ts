@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dedupeBrief, parseCsv, picksFromBrief } from "../../shared/loop-output.js";
+import { OUTPUT_BLURB, OUTPUT_KINDS, OUTPUT_PICKER, dedupeBrief, parseCsv, picksFromBrief } from "../../shared/loop-output.js";
 import { HubError, setDbForTests } from "../src/db.js";
 import * as hub from "../src/hub.js";
 import { assertFileSignature } from "../src/loop-files.js";
@@ -12,6 +12,20 @@ const WS = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const USER = "11111111-1111-4111-8111-111111111111";
 const AGENT = "33333333-3333-4333-8333-333333333333";
 const LOOP = "99999999-9999-4999-8999-999999999999";
+
+test("return type menu labels stay on one line", () => {
+  assert.deepEqual(OUTPUT_PICKER, {
+    brief: "Brief",
+    pdf: "PDF report",
+    docx: "Word document",
+    csv: "CSV",
+    checklist: "Checklist",
+  });
+  for (const kind of OUTPUT_KINDS) {
+    assert.equal(OUTPUT_PICKER[kind].includes("—"), false);
+    assert.ok(!OUTPUT_PICKER[kind].includes(OUTPUT_BLURB[kind]));
+  }
+});
 
 test("a csv header must match the columns, and a pdf must start with %PDF", () => {
   assert.deepEqual(parseCsv("Source,Note\nClinic,Shipped\n"), [["Source", "Note"], ["Clinic", "Shipped"]]);

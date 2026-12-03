@@ -35,7 +35,7 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
     <label className="block min-w-0 space-y-1.5">
       <span className="text-sm font-medium">{label}</span>
       {children}
-      {hint ? <span className="block text-xs text-muted-foreground">{hint}</span> : null}
+      {hint ? <span className="block text-xs break-words text-muted-foreground">{hint}</span> : null}
     </label>
   )
 }
