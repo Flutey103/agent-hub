@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { columnForBoard, columnForHub, doneByLabel, hubKind, matchesFilters, statusChoices, type WorkCard } from "../../shared/board-columns.js"
+import { EMPTY_FILTERS, columnForBoard, columnForHub, doneByLabel, hubKind, hubWorkCards, matchesFilters, statusChoices, type WorkCard } from "../../shared/board-columns.js"
 
 test("board and hub work land in columns from their real state", () => {
   assert.equal(columnForBoard({ status: "inbox" }).column, "todo")
@@ -48,6 +48,7 @@ test("filters combine and a loop card is not treated as movable", () => {
     abandonedAt: null,
     abandonedBy: null,
     archived: false,
+    outputLabel: "Brief",
   }
   assert.equal(card.movable, false)
   assert.equal(matchesFilters(card, { assignee: "claude", kind: "loop", loop: "loop-1", status: "progress", priority: "2", due: "none", q: "digest", view: "active" }), true)
@@ -64,4 +65,60 @@ test("filters combine and a loop card is not treated as movable", () => {
   assert.equal(doneByLabel({ rawStatus: "done", completedBy: "agent", agentName: "Claude" }), "Claude")
   assert.equal(doneByLabel({ rawStatus: "done", completedBy: "human", agentName: null }), "you")
   assert.equal(doneByLabel({ rawStatus: "failed", completedBy: "agent", agentName: "Claude" }), null)
+  assert.equal(matchesFilters(card, { ...EMPTY_FILTERS, kind: "task" }), true)
+})
+
+test("a loop step stays on the assignee board from queue through done", () => {
+  const context = {
+    loops: [{ id: "loop-1", name: "Social Posts" }],
+    runs: [{ id: "run-1", loop_id: "loop-1" }],
+    steps: [
+      { loop_id: "loop-1", position: 0, title: "What's going on" },
+      { loop_id: "loop-1", position: 1, title: "Review" },
+    ],
+  }
+  const step = {
+    id: "step-task",
+    title: "Social Posts: What's going on",
+    brief: "Draft ten posts.",
+    assignee_agent_id: "claude",
+    is_human: false,
+    loop_run_id: "run-1",
+    stage_index: 0,
+    expected_output: "checklist",
+    priority: 3,
+    updated_at: "2026-12-02T22:38:00.000Z",
+  }
+  const queued = hubWorkCards({ hub: [{ ...step, status: "queued" }], ...context })
+  assert.equal(queued.length, 1)
+  assert.equal(queued[0]?.column, "queued")
+  assert.equal(queued[0]?.assignee, "claude")
+  assert.equal(queued[0]?.sourceLabel, "Social Posts · What's going on")
+  assert.equal(queued[0]?.outputLabel, "Checklist")
+  assert.equal(matchesFilters(queued[0]!, EMPTY_FILTERS), true)
+  assert.equal(matchesFilters(queued[0]!, { ...EMPTY_FILTERS, kind: "task", assignee: "claude" }), true)
+
+  const claimed = hubWorkCards({ hub: [{ ...step, status: "claimed", claimed_by: "claude" }], ...context })
+  assert.equal(claimed[0]?.column, "progress")
+  const done = hubWorkCards({ hub: [{ ...step, status: "done", completed_by_agent_id: "claude" }], ...context })
+  assert.equal(done[0]?.column, "done")
+  const cancelled = hubWorkCards({ hub: [{ ...step, status: "cancelled" }], ...context })
+  assert.equal(cancelled[0]?.column, "dismissed")
+  const archived = hubWorkCards({ hub: [{ ...step, status: "done", archived_at: "2026-12-03T00:00:00.000Z" }], ...context })
+  assert.equal(matchesFilters(archived[0]!, EMPTY_FILTERS), false)
+  assert.equal(matchesFilters(archived[0]!, { ...EMPTY_FILTERS, view: "archived" }), true)
+
+  const withApproval = hubWorkCards({
+    hub: [{ ...step, status: "done" }],
+    approvals: [{ id: "appr-1", summary: "Pick the posts", status: "open", loop_id: "loop-1", loop_name: "Social Posts", loop_run_id: "run-1", step_position: 1 }],
+    ...context,
+  })
+  assert.equal(withApproval.filter((card) => card.kind === "approval").length, 1)
+  assert.equal(withApproval.filter((card) => card.id === "step-task").length, 1)
+  const repeated = hubWorkCards({
+    hub: [{ ...step, status: "awaiting_human", is_human: true, stage_index: 1 }],
+    approvals: [{ id: "appr-1", summary: "Pick the posts", status: "open", loop_id: "loop-1", loop_name: "Social Posts", loop_run_id: "run-1", step_position: 1 }],
+    ...context,
+  })
+  assert.equal(repeated.filter((card) => card.loopRunId === "run-1" && card.stepPosition === 1).length, 1)
 })

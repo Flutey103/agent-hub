@@ -299,6 +299,13 @@ export default function AgentsPage() {
   )
 }
 
+function boardRank(status: string) {
+  if (status === "claimed") return 0
+  if (status === "queued") return 1
+  if (status === "in_review" || status === "awaiting_human") return 2
+  return 3
+}
+
 function AgentProfile({
   agent,
   snapshots,
@@ -358,7 +365,9 @@ function AgentProfile({
         overdue: pickup.overdue,
       }).body
     : null
-  const onTheirBoard = (assigned.data ?? []).filter((task) => !task.archived_at && (task.assignee_agent_id === agent.id || task.claimed_by === agent.id))
+  const onTheirBoard = (assigned.data ?? [])
+    .filter((task) => !task.archived_at && (task.assignee_agent_id === agent.id || task.claimed_by === agent.id))
+    .sort((left, right) => boardRank(left.status) - boardRank(right.status) || right.updated_at.localeCompare(left.updated_at))
   const advice = loadMismatch({
     agent,
     loops: loopList.data ?? [],
@@ -469,7 +478,7 @@ function AgentProfile({
               <li key={task.id}>
                 <Link className="flex min-h-11 items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm hover:bg-accent" to={paths.task(task.id)}>
                   <span className="min-w-0 truncate">{task.title}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">{task.status === "in_review" ? "In review" : task.status === "claimed" ? "In progress" : task.status === "done" ? "Done" : task.status === "queued" ? "To do" : task.status}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">{task.status === "in_review" ? "In review" : task.status === "claimed" ? "In progress" : task.status === "done" ? "Done" : task.status === "queued" ? "Queued" : task.status === "cancelled" ? "Dismissed" : task.status}</span>
                 </Link>
               </li>
             ))}
