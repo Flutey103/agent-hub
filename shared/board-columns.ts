@@ -1,5 +1,7 @@
 /** Where a piece of work sits on the one board. Derived from its real state. */
 
+import { OUTPUT_LABEL, asKind } from "./loop-output.js"
+
 export const BOARD_COLUMNS = [
   { id: "todo", label: "To do" },
   { id: "queued", label: "Queued" },
@@ -37,6 +39,8 @@ export interface WorkCard {
   abandonedAt: string | null
   abandonedBy: string | null
   archived: boolean
+  /** Checklist, PDF, and the other return types. Empty when the task has none. */
+  outputLabel: string | null
 }
 
 /** Short label for a finished card. Failed work is not "done by" anyone. */
@@ -107,7 +111,7 @@ export function matchesFilters(card: WorkCard, filters: BoardFilters, now = Date
     if (!card.archived) return false
   } else if (card.archived) return false
   if (filters.assignee !== "any" && card.assignee !== filters.assignee) return false
-  if (filters.kind !== "any" && card.kind !== filters.kind) return false
+  if (filters.kind !== "any" && card.kind !== filters.kind && !(filters.kind === "task" && card.kind === "loop")) return false
   if (filters.loop !== "any" && card.loopId !== filters.loop) return false
   if (filters.status !== "any" && card.column !== filters.status) return false
   if (filters.priority !== "any" && String(card.priority ?? "") !== filters.priority) return false
@@ -119,7 +123,7 @@ export function matchesFilters(card: WorkCard, filters: BoardFilters, now = Date
   }
   if (filters.due === "none" && card.dueAt) return false
   const needle = filters.q.trim().toLowerCase()
-  if (needle && !`${card.title} ${card.detail} ${card.sourceLabel}`.toLowerCase().includes(needle)) return false
+  if (needle && !`${card.title} ${card.detail} ${card.sourceLabel} ${card.outputLabel ?? ""}`.toLowerCase().includes(needle)) return false
   return true
 }
 
@@ -194,4 +198,130 @@ export function statusChoices(input: { kind: WorkKind; column: BoardColumnId; ra
   }
   if (input.rawStatus === "cancelled") choices.push({ id: "cancel", label: "Cancel", current: true, disabled: true })
   return choices
+}
+
+export interface HubBoardTask {
+  id: string
+  title: string
+  brief?: string | null
+  status: string
+  priority?: number | null
+  assignee_agent_id?: string | null
+  is_human?: boolean
+  claimed_by?: string | null
+  system_kind?: string | null
+  loop_run_id?: string | null
+  stage_index?: number | null
+  due_at?: string | null
+  updated_at?: string
+  completed_by_agent_id?: string | null
+  abandoned_count?: number
+  last_abandoned_at?: string | null
+  last_abandoned_by?: string | null
+  archived_at?: string | null
+  expected_output?: string | null
+}
+
+function systemLabel(kind: string | null | undefined): string | null {
+  if (kind === "system_capability_sync") return "Sync capabilities"
+  if (kind === "system_health_check") return "Health check"
+  if (kind === "design_system_share") return "Share the design system"
+  if (kind) return "System task"
+  return null
+}
+
+/** A loop step is a task. The badge names the loop and the step; the return type sits beside it. */
+export function hubWorkCards(input: {
+  hub: HubBoardTask[]
+  systems?: { id: string; title: string; status: string; assignee_agent_id: string | null; system_kind: string }[]
+  approvals?: { id: string; summary: string; status: string; loop_id?: string; loop_name?: string; loop_run_id?: string; step_position?: number; created_at?: string }[]
+  loops: { id: string; name: string }[]
+  runs: { id: string; loop_id: string }[]
+  steps: { loop_id: string; position: number; title: string }[]
+}): WorkCard[] {
+  const seen = new Set(input.hub.map((task) => task.id))
+  const tasks: HubBoardTask[] = [
+    ...input.hub,
+    ...(input.systems ?? [])
+      .filter((task) => !seen.has(task.id))
+      .map((task) => ({
+        id: task.id,
+        title: task.title,
+        brief: "Share this on the next check-in.",
+        status: task.status,
+        priority: 2,
+        assignee_agent_id: task.assignee_agent_id,
+        is_human: false,
+        claimed_by: null,
+        system_kind: task.system_kind,
+        loop_run_id: null,
+        stage_index: null,
+        due_at: null,
+        updated_at: new Date().toISOString(),
+      })),
+  ]
+  const cards: WorkCard[] = []
+  for (const task of tasks) {
+    const place = columnForHub(task)
+    const kind = hubKind(task)
+    const run = input.runs.find((item) => item.id === task.loop_run_id)
+    const loop = input.loops.find((item) => item.id === run?.loop_id)
+    const step = input.steps.find((item) => item.loop_id === loop?.id && item.position === task.stage_index)
+    const loopLabel = loop ? `${loop.name}${step ? ` · ${step.title}` : ""}` : task.loop_run_id ? "Loop" : null
+    cards.push({
+      id: task.id,
+      kind,
+      title: task.title,
+      detail: task.brief ?? "",
+      column: place.column,
+      assignee: place.assignee,
+      priority: task.priority ?? null,
+      dueAt: task.due_at ?? null,
+      loopId: loop?.id ?? null,
+      sourceLabel: systemLabel(task.system_kind) ?? loopLabel ?? "Task",
+      statusLabel: task.status === "failed" ? "Failed" : BOARD_COLUMNS.find((column) => column.id === place.column)?.label ?? "",
+      updatedAt: task.updated_at ?? "",
+      movable: kind === "task" && ["queued", "claimed", "awaiting_human", "in_review"].includes(task.status),
+      rawStatus: task.status,
+      loopRunId: task.loop_run_id ?? null,
+      stepPosition: task.stage_index ?? null,
+      completedByAgentId: task.completed_by_agent_id ?? null,
+      abandonedCount: task.abandoned_count ?? 0,
+      abandonedAt: task.last_abandoned_at ?? null,
+      abandonedBy: task.last_abandoned_by ?? null,
+      archived: Boolean(task.archived_at),
+      outputLabel: task.expected_output && task.system_kind !== "loop_delivery" ? OUTPUT_LABEL[asKind(task.expected_output)] : null,
+    })
+  }
+  const covered = new Set(cards.filter((card) => card.loopRunId).map((card) => `${card.loopRunId}:${card.stepPosition}`))
+  for (const approval of input.approvals ?? []) {
+    if (approval.status !== "open") continue
+    const key = `${approval.loop_run_id ?? ""}:${approval.step_position ?? ""}`
+    if (approval.loop_run_id != null && covered.has(key)) continue
+    cards.push({
+      id: approval.id,
+      kind: "approval",
+      title: approval.loop_name ? `Approve ${approval.loop_name}` : "Approval",
+      detail: approval.summary,
+      column: "review",
+      assignee: "me",
+      priority: null,
+      dueAt: null,
+      loopId: approval.loop_id ?? null,
+      sourceLabel: approval.loop_name ? `${approval.loop_name} · Approval` : "Approval",
+      statusLabel: "Review",
+      updatedAt: approval.created_at ?? new Date().toISOString(),
+      movable: false,
+      rawStatus: approval.status,
+      loopRunId: approval.loop_run_id ?? null,
+      stepPosition: approval.step_position ?? null,
+      completedByAgentId: null,
+      abandonedCount: 0,
+      abandonedAt: null,
+      abandonedBy: null,
+      archived: false,
+      outputLabel: null,
+    })
+  }
+  return cards.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
 }

@@ -511,6 +511,17 @@ export function useRealtime() {
       .on("postgres_changes", { event: "*", schema: "public", table: "tasks", filter: `workspace_id=eq.${workspaceId}` }, () => {
         void qc.invalidateQueries({ queryKey: ["tasks"] })
         void qc.invalidateQueries({ queryKey: ["task"] })
+        void qc.invalidateQueries({ queryKey: ["loop_runs"] })
+        void qc.invalidateQueries({ queryKey: ["loop-approvals"] })
+        void qc.invalidateQueries({ queryKey: ["loop-steps"] })
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "loop_runs", filter: `workspace_id=eq.${workspaceId}` }, () => {
+        void qc.invalidateQueries({ queryKey: ["loop_runs"] })
+        void qc.invalidateQueries({ queryKey: ["tasks"] })
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "loop_approvals", filter: `workspace_id=eq.${workspaceId}` }, () => {
+        void qc.invalidateQueries({ queryKey: ["loop-approvals"] })
+        void qc.invalidateQueries({ queryKey: ["tasks"] })
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "activity", filter: `workspace_id=eq.${workspaceId}` }, () => {
         void qc.invalidateQueries({ queryKey: ["activity"] })

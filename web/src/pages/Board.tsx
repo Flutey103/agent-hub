@@ -3,7 +3,7 @@ import { Archive, ArchiveRestore, Check, CircleCheck, MessageSquare, Paperclip, 
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
-import { BOARD_COLUMNS, EMPTY_FILTERS, boardTaskIsOpen, columnForBoard, columnForHub, countFor, doneByLabel, hubKind, matchesFilters, statusChoices, type BoardColumnId, type BoardFilters, type StatusChoice, type WorkCard } from "../../../shared/board-columns"
+import { BOARD_COLUMNS, EMPTY_FILTERS, boardTaskIsOpen, columnForBoard, countFor, doneByLabel, hubWorkCards, matchesFilters, statusChoices, type BoardColumnId, type BoardFilters, type StatusChoice, type WorkCard } from "../../../shared/board-columns"
 import { completionEventsFromActivity, handedToAiTrend, summarizeBoardWeeks } from "../../../shared/board-metrics"
 import { productName } from "../../../shared/brand"
 import { picksFromBrief } from "../../../shared/loop-output"
@@ -84,6 +84,16 @@ export default function BoardPage() {
   )
   const visibleCards = cards.filter((card) => matchesFilters(card, filters))
   const columns = filters.status === "any" ? BOARD_COLUMNS : BOARD_COLUMNS.filter((column) => column.id === filters.status)
+  const focusColumn = BOARD_COLUMNS.find((column) => column.id !== "done" && column.id !== "dismissed" && visibleCards.some((card) => card.column === column.id))
+    ?? BOARD_COLUMNS.find((column) => visibleCards.some((card) => card.column === column.id))
+  const focusedAssignee = useRef<string | null>(null)
+  useEffect(() => {
+    if (filters.assignee === "any" || !focusColumn || focusedAssignee.current === filters.assignee) return
+    focusedAssignee.current = filters.assignee
+    setMobileColumn(focusColumn.id)
+    const frame = requestAnimationFrame(() => scrollBoardColumn(focusColumn.id))
+    return () => cancelAnimationFrame(frame)
+  }, [filters.assignee, focusColumn])
 
   const restored = useRef(false)
   useEffect(() => {
@@ -445,7 +455,7 @@ function WorkCardView({
   const fileIds = new Set(files.map((file) => file.id))
   const comments = (signals?.comments ?? []).filter((comment) => comment.root && fileIds.has(comment.fileId)).length
   const choices = statusChoices(card)
-  const canArchive = (card.kind === "task" || card.kind === "board") && ["done", "cancelled", "dismissed"].includes(card.rawStatus)
+  const canArchive = (card.kind === "task" || card.kind === "loop" || card.kind === "board") && ["done", "cancelled", "dismissed"].includes(card.rawStatus)
   const finishingAgent = roster.find((agent) => agent.id === (card.kind === "board" ? task?.assignee_agent_id : card.completedByAgentId))
   const finishedBy = doneByLabel({
     rawStatus: card.kind === "board" ? (task?.status === "done" ? "done" : card.rawStatus) : card.rawStatus,
@@ -468,17 +478,24 @@ function WorkCardView({
           {card.archived ? <ArchiveRestore className="size-4" /> : <Archive className="size-4" />}
         </button>
       ) : null}
-      <button type="button" onClick={onOpen} className={cn("block w-full min-w-0 p-3 text-left hover:bg-accent", (card.movable || canArchive) && "pr-12")}>
+      <button type="button" onClick={onOpen} className={cn("block w-full min-w-0 px-3 pt-3 text-left hover:bg-accent", (card.movable || canArchive) && "pr-12")}>
         <div className="text-sm font-medium">{card.title}</div>
         {card.detail ? <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{card.detail}</p> : null}
         <PickedLines detail={card.detail} />
-        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-          <span className="rounded-full border px-2 py-0.5">{card.sourceLabel}</span>
-          {card.statusLabel === "Failed" ? <span className="rounded-full bg-red-100 px-2 py-0.5 text-red-800">Failed</span> : null}
-          {card.abandonedCount > 0 ? <span className="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-950 dark:bg-amber-950 dark:text-amber-100">Claimed but not completed · {card.abandonedCount}</span> : null}
-          {card.dueAt ? <span className={overdue ? "text-amber-700 dark:text-amber-300" : undefined}>Due {formatDue(card.dueAt)}</span> : null}
-        </div>
       </button>
+      <div className="flex flex-wrap items-center gap-1.5 px-3 pt-2 pb-3 text-xs text-muted-foreground">
+        {card.kind === "loop" && card.loopId ? (
+          <Link to={`${paths.loop(card.loopId)}?run=${card.loopRunId ?? ""}`} className="inline-flex min-h-8 items-center rounded-full border px-2 hover:bg-accent">
+            {card.sourceLabel}
+          </Link>
+        ) : (
+          <span className="rounded-full border px-2 py-0.5">{card.sourceLabel}</span>
+        )}
+        {card.outputLabel ? <span className="rounded-full bg-muted px-2 py-0.5">{card.outputLabel}</span> : null}
+        {card.statusLabel === "Failed" ? <span className="rounded-full bg-red-100 px-2 py-0.5 text-red-800">Failed</span> : null}
+        {card.abandonedCount > 0 ? <span className="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-950 dark:bg-amber-950 dark:text-amber-100">Claimed but not completed · {card.abandonedCount}</span> : null}
+        {card.dueAt ? <span className={overdue ? "text-amber-700 dark:text-amber-300" : undefined}>Due {formatDue(card.dueAt)}</span> : null}
+      </div>
       <div className="flex items-center justify-between gap-2 border-t px-2 py-1">
         <div className="flex min-w-0 items-center gap-2">
           {assignee ? <AgentIdentity agent={assignee} /> : null}
@@ -684,84 +701,10 @@ function buildCards(input: {
       abandonedAt: task.last_abandoned_at ?? null,
       abandonedBy: task.last_abandoned_by ?? null,
       archived: false,
+      outputLabel: null,
     })
   }
-  const seen = new Set(input.hub.map((task) => task.id))
-  const hubTasks: Task[] = [
-    ...input.hub,
-    ...input.systems.filter((task) => !seen.has(task.id)).map((task) => ({
-      id: task.id,
-      title: task.title,
-      brief: "Share this on the next check-in.",
-      status: task.status as Task["status"],
-      priority: 2,
-      assignee_agent_id: task.assignee_agent_id,
-      is_human: false,
-      claimed_by: null,
-      system_kind: task.system_kind,
-      loop_run_id: null,
-      stage_index: null,
-      due_at: null,
-      updated_at: new Date().toISOString(),
-    }) as Task),
-  ]
-  for (const task of hubTasks) {
-    const place = columnForHub(task)
-    const kind = hubKind(task)
-    const run = input.runs.find((item) => item.id === task.loop_run_id)
-    const loop = input.loops.find((item) => item.id === run?.loop_id)
-    const step = input.steps.find((item) => item.loop_id === loop?.id && item.position === task.stage_index)
-    const systemLabel = task.system_kind === "system_capability_sync" ? "Sync capabilities" : task.system_kind === "system_health_check" ? "Health check" : task.system_kind === "design_system_share" ? "Share the design system" : task.system_kind ? "System task" : null
-    cards.push({
-      id: task.id,
-      kind,
-      title: task.title,
-      detail: task.brief,
-      column: place.column,
-      assignee: place.assignee,
-      priority: task.priority,
-      dueAt: task.due_at,
-      loopId: loop?.id ?? null,
-      sourceLabel: systemLabel ?? (loop ? `${loop.name}${step ? ` · ${step.title}` : ""}` : "Task"),
-      statusLabel: task.status === "failed" ? "Failed" : BOARD_COLUMNS.find((column) => column.id === place.column)?.label ?? "",
-      updatedAt: task.updated_at,
-      movable: kind === "task" && ["queued", "claimed", "awaiting_human", "in_review"].includes(task.status),
-      rawStatus: task.status,
-      loopRunId: task.loop_run_id,
-      stepPosition: task.stage_index,
-      completedByAgentId: task.completed_by_agent_id ?? null,
-      abandonedCount: task.abandoned_count ?? 0,
-      abandonedAt: task.last_abandoned_at ?? null,
-      abandonedBy: task.last_abandoned_by ?? null,
-      archived: Boolean(task.archived_at),
-    })
-  }
-  for (const approval of input.approvals) {
-    if (approval.status !== "open") continue
-    cards.push({
-      id: approval.id,
-      kind: "approval",
-      title: approval.loop_name ? `Approve ${approval.loop_name}` : "Approval",
-      detail: approval.summary,
-      column: "review",
-      assignee: "me",
-      priority: null,
-      dueAt: null,
-      loopId: approval.loop_id ?? null,
-      sourceLabel: approval.loop_name ? `${approval.loop_name} · Approval` : "Approval",
-      statusLabel: "Review",
-      updatedAt: approval.created_at ?? new Date().toISOString(),
-      movable: false,
-      rawStatus: approval.status,
-      loopRunId: approval.loop_run_id ?? null,
-      stepPosition: approval.step_position ?? null,
-      completedByAgentId: null,
-      abandonedCount: 0,
-      abandonedAt: null,
-      abandonedBy: null,
-      archived: false,
-    })
-  }
+  cards.push(...hubWorkCards(input))
   return cards.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
 }
 

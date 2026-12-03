@@ -453,6 +453,7 @@ export const demoTasks: Task[] = [
     input_artifact_ids: [],
     output_artifact_ids: [],
     result_summary: null,
+    expected_output: "brief",
     created_at: ago(15 * minute),
     updated_at: ago(5 * minute),
     completed_at: null,
