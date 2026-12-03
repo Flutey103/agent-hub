@@ -84,13 +84,17 @@ export async function docxPreview(bytes: Uint8Array): Promise<string | null> {
   }
 }
 
-export async function storeLoopObject(path: string, bytes: Uint8Array, contentType: string): Promise<void> {
+export async function storeBucketObject(bucket: string, path: string, bytes: Uint8Array, contentType: string): Promise<void> {
   if (testStorage) {
     await testStorage.put(path, bytes, contentType);
     return;
   }
-  const { error } = await db.storage.from(LOOP_FILE_BUCKET).upload(path, bytes, { contentType, upsert: false });
+  const { error } = await db.storage.from(bucket).upload(path, bytes, { contentType, upsert: false });
   if (error) throw new HubError(error.message, 500);
+}
+
+export async function storeLoopObject(path: string, bytes: Uint8Array, contentType: string): Promise<void> {
+  await storeBucketObject(LOOP_FILE_BUCKET, path, bytes, contentType);
 }
 
 export function textPreview(contentType: string, bytes: Uint8Array): string | null {
@@ -115,9 +119,13 @@ export async function removeLoopObject(path: string): Promise<void> {
   await db.storage.from(LOOP_FILE_BUCKET).remove([path]);
 }
 
-export async function signLoopObject(path: string): Promise<string> {
+export async function signBucketObject(bucket: string, path: string): Promise<string> {
   if (testStorage) return testStorage.sign(path);
-  const signed = await db.storage.from(LOOP_FILE_BUCKET).createSignedUrl(path, SIGNED_URL_SECONDS);
+  const signed = await db.storage.from(bucket).createSignedUrl(path, SIGNED_URL_SECONDS);
   if (signed.error || !signed.data?.signedUrl) throw new HubError(signed.error?.message ?? "Could not sign the file", 500);
   return signed.data.signedUrl;
+}
+
+export async function signLoopObject(path: string): Promise<string> {
+  return signBucketObject(LOOP_FILE_BUCKET, path);
 }

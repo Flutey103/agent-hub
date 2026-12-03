@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { toast } from "sonner"
 import { contrastLabel, parseDesignTokens, starterTokens, tokensFromCss, tokensToCss, tokensToTailwind, type ColorToken, type DesignTokens } from "../../../shared/design-tokens"
+import { DesignBuildButton, DesignBuildPreview } from "@/components/design-build-panel"
 import { DesignLogos } from "@/components/design-logos"
 import { MarkdownView } from "@/components/markdown-view"
 import { Button } from "@/components/ui/button"
@@ -65,8 +66,10 @@ export function DesignSystemPanel() {
           <Button variant="outline" onClick={() => download(`${(current?.slug ?? "design")}.json`, JSON.stringify(tokens, null, 2), "application/json")}>JSON</Button>
           <Button variant="outline" onClick={() => download(`${(current?.slug ?? "design")}.css`, tokensToCss(tokens), "text/css")}>CSS</Button>
           <Button variant="outline" onClick={() => download(`${(current?.slug ?? "design")}.cjs`, tokensToTailwind(tokens), "text/javascript")}>Tailwind</Button>
+          <DesignBuildButton systemId={current?.id ?? null} systemName={current?.name ?? null} />
         </div>
       </div>
+      <DesignBuildPreview />
       {current && (current.diff.added.length || current.diff.removed.length) ? (
         <p className="text-xs text-muted-foreground">Since version {current.previous?.version}: {current.diff.added.length} added, {current.diff.removed.length} removed.</p>
       ) : null}
@@ -115,11 +118,13 @@ function DesignEmpty({ onStarter, onImport }: { onStarter: () => void; onImport:
 
   return (
     <div className="space-y-4">
+      <DesignBuildPreview />
       <EmptyState title="No design system yet" body="Start from a small template, paste tokens, or ask a connected assistant to share the one it already uses." />
       <div className="grid gap-3 md:grid-cols-2">
         <section className="space-y-3 rounded-lg border p-4">
           <h2 className="text-sm font-medium">Create one here</h2>
           <Button className="w-full" onClick={onStarter}>Use the starter</Button>
+          <DesignBuildButton systemId={null} systemName={null} />
           <Field label="Paste JSON or CSS variables">
             <Textarea className="min-h-28 font-mono text-xs" value={raw} onChange={(event) => setRaw(event.target.value)} placeholder='{"schema_version":1,...} or --color-brand-primary: #112233;' />
           </Field>

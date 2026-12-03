@@ -99,7 +99,7 @@ export interface Task {
   input_document_ids?: string[];
   expected_output?: string | null;
   output_spec?: { columns?: string[]; min_items?: number; max_items?: number; pick?: "single" | "multi"; allow_edits?: boolean } | null;
-  system_kind?: "system_capability_sync" | "system_health_check" | "design_system_share" | "loop_delivery" | string | null;
+  system_kind?: "system_capability_sync" | "system_health_check" | "design_system_share" | "design_system_build" | "loop_delivery" | string | null;
 }
 
 export interface Artifact {

@@ -50,6 +50,7 @@ interface VersionRow {
   source: "manual" | "agent";
   agent_id: string | null;
   created_at: string;
+  status?: string | null;
 }
 
 interface AssetRow {
@@ -76,7 +77,7 @@ export interface DesignLogo extends LogoCatalogueItem {
 }
 
 async function versionsFor(workspaceId: string): Promise<VersionRow[]> {
-  const listed = await db.from("design_system_versions").select("id, design_system_id, version, schema_version, payload, source, agent_id, created_at").eq("workspace_id", workspaceId).order("version", { ascending: false });
+  const listed = await db.from("design_system_versions").select("id, design_system_id, version, schema_version, payload, source, agent_id, created_at, status").eq("workspace_id", workspaceId).order("version", { ascending: false });
   if (listed.error) throw new HubError(listed.error.message, 500);
   return (listed.data ?? []) as VersionRow[];
 }
@@ -128,7 +129,7 @@ export async function listDesignSystems(workspaceId: string) {
   const versions = await versionsFor(workspaceId);
   const assets = await assetsFor(workspaceId);
   return ((systems.data ?? []) as SystemRow[]).map((system) => {
-    const history = versions.filter((row) => row.design_system_id === system.id);
+    const history = versions.filter((row) => row.design_system_id === system.id && (!row.status || row.status === "published"));
     const latest = history[0] ?? null;
     const previous = history[1] ?? null;
     const diff = latest ? tokenDiff(previous?.payload ?? null, latest.payload) : { added: [], removed: [] };
@@ -179,6 +180,7 @@ async function writeVersion(input: { workspaceId: string; system: SystemRow; tok
     source: input.source,
     agent_id: input.agentId ?? null,
     task_id: input.taskId ?? null,
+    status: "published",
   }).select("id, version").single();
   if (saved.error || !saved.data) throw new HubError(saved.error?.message ?? "Could not store the design system", 500);
   await db.from("design_systems").update({ updated_at: new Date().toISOString(), name: input.system.name }).eq("id", input.system.id).eq("workspace_id", input.workspaceId);
@@ -191,7 +193,7 @@ export async function saveDesignSystem(input: { userId: string; workspaceId: str
   if (!name) throw new HubError("Name the design system", 400);
   const system = await ensureSystem(input.workspaceId, name, input.id);
   const incoming = readTokens(input.payload);
-  const history = (await versionsFor(input.workspaceId)).filter((row) => row.design_system_id === system.id);
+  const history = (await versionsFor(input.workspaceId)).filter((row) => row.design_system_id === system.id && (!row.status || row.status === "published"));
   const tokens = input.merge && history[0] ? mergeDesignTokens(history[0].payload, incoming, true) : incoming;
   const saved = await writeVersion({ workspaceId: input.workspaceId, system: { ...system, name }, tokens, source: "manual" });
   return { id: system.id, version: saved.version };
@@ -291,7 +293,7 @@ export async function upsertDesignSystem(agent: Agent, input: { taskId?: string 
   }
   const name = (input.name ?? "").trim() || "Shared design system";
   const system = await ensureSystem(workspaceId, name, input.id);
-  const history = (await versionsFor(workspaceId)).filter((row) => row.design_system_id === system.id);
+  const history = (await versionsFor(workspaceId)).filter((row) => row.design_system_id === system.id && (!row.status || row.status === "published"));
   const incoming = readTokens(input.payload);
   const tokens = input.merge && history[0] ? mergeDesignTokens(history[0].payload, incoming, true) : incoming;
   const saved = await writeVersion({ workspaceId, system, tokens, source: "agent", agentId: agent.id, taskId: task?.id ?? null });

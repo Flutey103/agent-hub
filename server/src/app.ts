@@ -25,6 +25,7 @@ import { deleteWorkspaceTask } from "./tasks-admin.js";
 import { issueSelfTask, selfTaskTemplates } from "./capability-sync.js";
 import { approveCrossOwnerDelegate, closeConversation, conversationForUser, decideApproval, deleteGrant, listConversationsForUser, listGrants, replyAsUser, upsertGrant } from "./agent-messages.js";
 import { deleteDesignLogo, issueDesignShare, listDesignSystems, reorderDesignLogos, saveDesignLogo, saveDesignSystem, updateDesignLogo } from "./design-systems.js";
+import { createDesignBuild, publishDesignBuild, readDesignVersion } from "./design-build.js";
 import {
   addKnowledgeVersion,
   approveKnowledgeVersion,
@@ -349,6 +350,8 @@ api.post("/workspaces/:workspaceId/tasks/:taskId/changes", async (c) => {
   if (body instanceof Response) return body;
   try {
     await requestHumanChanges(user.id, c.req.param("workspaceId"), c.req.param("taskId"), typeof body.note === "string" ? body.note : "");
+    const { reopenDesignDraft } = await import("./design-build.js");
+    await reopenDesignDraft(c.req.param("workspaceId"), c.req.param("taskId"));
     return c.json({ ok: true });
   } catch (error) {
     return toolError(c, error);
@@ -956,6 +959,59 @@ api.delete("/workspaces/:workspaceId/knowledge/associations/:associationId", asy
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
     return c.json(await removeAssociation(c.req.param("workspaceId"), c.req.param("associationId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/design-systems/build", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  const coverage = Array.isArray(body.coverage) ? body.coverage.filter((item: unknown) => typeof item === "string") : [];
+  try {
+    return c.json(await createDesignBuild({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      agentId: typeof body.agent_id === "string" ? body.agent_id : "",
+      repoUrl: typeof body.repo_url === "string" ? body.repo_url : "",
+      branch: typeof body.branch === "string" ? body.branch : null,
+      folder: typeof body.folder === "string" ? body.folder : null,
+      coverage,
+      systemId: typeof body.system_id === "string" ? body.system_id : null,
+      name: typeof body.name === "string" ? body.name : null,
+    }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/design-systems/versions/:versionId", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    return c.json(await readDesignVersion(c.req.param("workspaceId"), c.req.param("versionId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/design-systems/versions/:versionId/publish", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    const loaded = await readDesignVersion(c.req.param("workspaceId"), c.req.param("versionId"));
+    return c.json(await publishDesignBuild({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      taskId: String((loaded.version as { build_task_id?: string }).build_task_id ?? ""),
+      makeDefault: body.make_default === true,
+      summary: typeof body.summary === "string" ? body.summary : "Published",
+    }));
   } catch (error) {
     return toolError(c, error);
   }

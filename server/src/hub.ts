@@ -262,6 +262,12 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
   if (task.system_kind === "system_health_check") {
     return attachDesign({ ...built, instructions: "Reply with complete_task and a short summary of what you can reach." }, design);
   }
+  if (task.system_kind === "design_system_build") {
+    return attachDesign({
+      ...built,
+      instructions: "This is a design_system_build task. Write the draft with put_design_tokens, put_design_asset, put_design_card, put_design_component, put_design_screen, and put_design_guide. Static HTML only: scripts are rejected. Then call submit_design_build. Colour and type tokens are required, and every component needs a usage note and a preview. Do not call upsert_design_system. complete_task does not publish this draft. The person approves it before it can become the default.",
+    }, design);
+  }
   if (task.system_kind === "design_system_share") {
     return attachDesign({
       ...built,
@@ -403,6 +409,9 @@ export async function completeTask(
       throw new HubError("This sync needs the JSON catalogue. Call report_capabilities, or pass that JSON as the complete_task summary.", 400);
     }
     return storeCapabilityReport(agent, task.id, raw);
+  }
+  if (task.system_kind === "design_system_build") {
+    throw new HubError("This draft is submitted with submit_design_build, not complete_task.", 409);
   }
   if (task.system_kind === "design_system_share") {
     let raw: unknown = input.summary;
