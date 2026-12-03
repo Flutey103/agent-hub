@@ -41,6 +41,8 @@ export interface WorkCard {
   archived: boolean
   /** Checklist, PDF, and the other return types. Empty when the task has none. */
   outputLabel: string | null
+  /** Set for hub tasks the product created, such as a design-system build. */
+  systemKind: string | null
 }
 
 /** Short label for a finished card. Failed work is not "done by" anyone. */
@@ -111,7 +113,8 @@ export function matchesFilters(card: WorkCard, filters: BoardFilters, now = Date
     if (!card.archived) return false
   } else if (card.archived) return false
   if (filters.assignee !== "any" && card.assignee !== filters.assignee) return false
-  if (filters.kind !== "any" && card.kind !== filters.kind && !(filters.kind === "task" && card.kind === "loop")) return false
+  const withTasks = card.kind === "loop" || card.systemKind === "design_system_build" || card.systemKind === "design_system_share"
+  if (filters.kind !== "any" && card.kind !== filters.kind && !(filters.kind === "task" && withTasks)) return false
   if (filters.loop !== "any" && card.loopId !== filters.loop) return false
   if (filters.status !== "any" && card.column !== filters.status) return false
   if (filters.priority !== "any" && String(card.priority ?? "") !== filters.priority) return false
@@ -292,6 +295,7 @@ export function hubWorkCards(input: {
       abandonedBy: task.last_abandoned_by ?? null,
       archived: Boolean(task.archived_at),
       outputLabel: task.expected_output && task.system_kind !== "loop_delivery" ? OUTPUT_LABEL[asKind(task.expected_output)] : null,
+      systemKind: task.system_kind ?? null,
     })
   }
   const covered = new Set(cards.filter((card) => card.loopRunId).map((card) => `${card.loopRunId}:${card.stepPosition}`))
@@ -322,6 +326,7 @@ export function hubWorkCards(input: {
       abandonedBy: null,
       archived: false,
       outputLabel: null,
+      systemKind: null,
     })
   }
   return cards.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
