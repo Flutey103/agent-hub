@@ -3,7 +3,7 @@ import { Archive, ArchiveRestore, Check, CircleCheck, MessageSquare, Paperclip, 
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
-import { BOARD_COLUMNS, EMPTY_FILTERS, boardTaskIsOpen, columnForBoard, countFor, doneByLabel, hubWorkCards, matchesFilters, statusChoices, type BoardColumnId, type BoardFilters, type StatusChoice, type WorkCard } from "../../../shared/board-columns"
+import { BOARD_COLUMNS, EMPTY_FILTERS, activeFilterKeys, boardTaskIsOpen, columnForBoard, countFor, doneByLabel, filtersFromSearch, hiddenByFilters, hubWorkCards, matchesFilters, searchParamsForFilters, statusChoices, type BoardColumnId, type BoardFilters, type StatusChoice, type WorkCard } from "../../../shared/board-columns"
 import { completionEventsFromActivity, handedToAiTrend, summarizeBoardWeeks } from "../../../shared/board-metrics"
 import { productName } from "../../../shared/brand"
 import { picksFromBrief } from "../../../shared/loop-output"
@@ -67,7 +67,7 @@ export default function BoardPage() {
     () => summarizeBoardWeeks([...(eventsQuery.data ?? []), ...completionEventsFromActivity(activity.data ?? [])]),
     [eventsQuery.data, activity.data],
   )
-  const filters = useMemo(() => filtersFromParams(params), [params])
+  const filters = useMemo(() => filtersFromSearch(params), [params])
   const activeAgents = (agents.data ?? []).filter((agent) => agent.is_active)
   const mine = activeAgents.filter((agent) => !agent.created_by || agent.created_by === userId)
   const cards = useMemo(
@@ -106,7 +106,8 @@ export default function BoardPage() {
   const restored = useRef(false)
   useEffect(() => {
     if (restored.current) {
-      localStorage.setItem(FILTER_KEY, JSON.stringify(filters))
+      if (activeFilterKeys(filters).length === 0) localStorage.removeItem(FILTER_KEY)
+      else localStorage.setItem(FILTER_KEY, JSON.stringify(filters))
       return
     }
     restored.current = true
@@ -115,7 +116,7 @@ export default function BoardPage() {
     if (!saved) return
     try {
       const parsed = { ...EMPTY_FILTERS, ...JSON.parse(saved) } as BoardFilters
-      const next = paramsFromFilters(parsed)
+      const next = searchParamsForFilters(parsed)
       if ([...next.keys()].length) setParams(next, { replace: true })
     } catch {
       localStorage.removeItem(FILTER_KEY)
@@ -123,7 +124,8 @@ export default function BoardPage() {
   }, [filters, params, setParams])
 
   function setFilters(next: BoardFilters) {
-    setParams(paramsFromFilters(next), { replace: true })
+    if (activeFilterKeys(next).length === 0) localStorage.removeItem(FILTER_KEY)
+    setParams(searchParamsForFilters(next), { replace: true })
   }
 
   async function changeStatus(card: WorkCard, task: BoardTask | undefined, choice: StatusChoice, note?: string) {
@@ -621,6 +623,13 @@ function FilterBar({
     { value: "unassigned", label: `Unassigned (${countFor(cards, filters, "assignee", "unassigned")})` },
     ...agents.map((agent) => ({ value: agent.id, label: `${agent.name} (${countFor(cards, filters, "assignee", agent.id)})`, avatar: { name: agent.name, url: agent.avatar_url, seed: agent.id } })),
   ]
+  const active = activeFilterKeys(filters)
+  const hidden = hiddenByFilters(cards, filters)
+  function clearFilters() {
+    onChange(EMPTY_FILTERS)
+    onOpenChange(false)
+  }
+  const clearLabel = `Clear filters (${active.length})`
   const fields = (
     <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
       <div className="flex gap-2 sm:col-span-2 lg:col-span-3">
@@ -628,6 +637,7 @@ function FilterBar({
         <Button type="button" variant={filters.view === "archived" ? "secondary" : "outline"} className="shrink-0" onClick={() => onChange({ ...filters, view: filters.view === "archived" ? "active" : "archived" })}>
           Archived
         </Button>
+        {active.length > 0 ? <Button type="button" className="shrink-0" onClick={clearFilters}>{clearLabel}</Button> : null}
       </div>
       <Select value={filters.assignee} onValueChange={(assignee) => onChange({ ...filters, assignee })} options={assigneeOptions} />
       <Select value={filters.kind} onValueChange={(kind) => onChange({ ...filters, kind })} options={KIND_OPTIONS.map((option) => ({ ...option, label: `${option.label} (${countFor(cards, filters, "kind", option.value)})` }))} />
@@ -637,11 +647,11 @@ function FilterBar({
       <Select value={filters.due} onValueChange={(due) => onChange({ ...filters, due })} options={[{ value: "any", label: "Any due date" }, { value: "overdue", label: `Overdue (${countFor(cards, filters, "due", "overdue")})` }, { value: "week", label: `Due this week (${countFor(cards, filters, "due", "week")})` }, { value: "none", label: `No due date (${countFor(cards, filters, "due", "none")})` }]} />
     </div>
   )
-  const active = (Object.keys(EMPTY_FILTERS) as (keyof BoardFilters)[]).filter((key) => filters[key] !== EMPTY_FILTERS[key])
   return (
     <div className="mb-4 space-y-2">
       <div className="hidden md:block">{fields}</div>
       <div className="flex flex-wrap gap-2 md:hidden">
+        {active.length > 0 ? <Button type="button" className="shrink-0" onClick={clearFilters}>{clearLabel}</Button> : null}
         <Button type="button" variant={filters.view === "archived" ? "secondary" : "outline"} onClick={() => onChange({ ...filters, view: filters.view === "archived" ? "active" : "archived" })}>Archived</Button>
         <Button variant="outline" onClick={() => onOpenChange(true)}>Filters{active.length ? ` (${active.length})` : ""}</Button>
         {active.map((key) => (
@@ -650,29 +660,17 @@ function FilterBar({
           </button>
         ))}
       </div>
+      {hidden > 0 ? (
+        <p className="text-sm text-muted-foreground" role="status">
+          Some tasks are hidden by filters.{" "}
+          <button type="button" className="font-medium text-foreground underline underline-offset-2" onClick={clearFilters}>Clear filters</button>.
+        </p>
+      ) : null}
       <ResponsiveDialog open={open} onOpenChange={onOpenChange} title="Filters" description="These stay in the link, so you can share this view.">
         {fields}
-        <Button className="mt-3 w-full" variant="outline" onClick={() => onChange(EMPTY_FILTERS)}>Clear filters</Button>
       </ResponsiveDialog>
     </div>
   )
-}
-
-function filtersFromParams(params: URLSearchParams): BoardFilters {
-  const filters = { ...EMPTY_FILTERS }
-  for (const key of Object.keys(EMPTY_FILTERS) as (keyof BoardFilters)[]) {
-    const value = params.get(key)
-    if (value) filters[key] = value
-  }
-  return filters
-}
-
-function paramsFromFilters(filters: BoardFilters): URLSearchParams {
-  const params = new URLSearchParams()
-  for (const key of Object.keys(EMPTY_FILTERS) as (keyof BoardFilters)[]) {
-    if (filters[key] && filters[key] !== EMPTY_FILTERS[key]) params.set(key, filters[key])
-  }
-  return params
 }
 
 function buildCards(input: {
