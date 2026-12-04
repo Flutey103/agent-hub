@@ -148,7 +148,7 @@ export function checkInPrompt(cadence: string): string {
     "Call list_my_tasks.",
     "Every claimed task must end in complete_task, submit_for_approval, or release_task with a reason before this check-in ends. Do not hand the work off to another environment mid-task.",
     "If nothing is listed, do nothing and stop.",
-    "For a loop step (kind loop_step): claim_task, do the work, and put_loop_file for each file you produce. If the next step is an approval, submit_for_approval with a summary. Otherwise complete_task with a summary. If you cannot do it, release_task.",
+    "For a loop step (kind loop_step): claim_task, do the work, and put_loop_file for each file you produce. A checklist step uses put_loop_checklist. Add images with that call, or with put_checklist_item_image, so the person can pick from the picture too. Remove one with remove_checklist_item_image. If the next step is an approval, submit_for_approval with a summary. Otherwise complete_task with a summary. If you cannot do it, release_task. Picked items in previous_output may include images (a signed url and alt text). Use those images.",
     "For a board task (kind board) assigned to you: claim_task, do the errand, then complete_task with the note the person will read. release_task if you need to leave it for the next check-in.",
     "Then stop.",
   ].join("\n");

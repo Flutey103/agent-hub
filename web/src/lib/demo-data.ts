@@ -462,7 +462,7 @@ export const demoTasks: Task[] = [
   {
     id: "task-picks",
     title: "Write the posts Jordan picked",
-    brief: "Write the four posts Jordan picked.\n\nExpected output: a written brief in markdown.\n\nPrevious output: the picked checklist items.\n- Monday launch: The post that names the date. (Lead with the date)\n- Pricing note: Public price stays at $29.\n- Office hours: Thursday at 10.\n- Customer story: Northwind shipped the retainer update.\n\n--- Earlier steps ---\nDraft the ten posts\nTen posts were drafted for review.\n\nApproval 2\nTen posts were drafted for review.",
+    brief: "Write the four posts Jordan picked.\n\nExpected output: a written brief in markdown.\n\nPrevious output: the picked checklist items.\n- Monday launch: The post that names the date. (Lead with the date)\n  Image: data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg== | Monday launch visual\n- Pricing note: Public price stays at $29.\n- Office hours: Thursday at 10.\n- Customer story: Northwind shipped the retainer update.\n\n--- Earlier steps ---\nDraft the ten posts\nTen posts were drafted for review.\n\nApproval 2\nTen posts were drafted for review.",
     acceptance_criteria: null,
     status: "queued",
     priority: 2,
@@ -862,6 +862,9 @@ export const demoLoopSteps = [
   },
 ]
 
+const demoChecklistImage = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAUAAAAC0CAIAAABqhmJGAAAD20lEQVR4nO3TQU0EABREsXWAGrQgBSQhZE0gghsJR5AxyX9NaqGPr/e3lJ/nZ8rH60vK3+93ymM+SmCBBRZYYIEFDpiPElhggQUWWGCBA+ajBBZYYIEFFljggPkogQUWWGCBBRY4QODj5qMEFlhggQUWWOCA+SiBBRZYYIEFFjhA4OPmowQWWGCBBRZY4ID5KIEFFlhggQUWOEDg4+ajBBZYYIEFFljggPkogQUWWGCBBRY4QODj5qMEFlhggQUWWOCA+SiBBRZYYIEFFjhA4OPmowQWWGCBBRZY4ID5KIEFFlhggQUWOEDg4+ajBBZYYIEFFljggPkogQUWWGCBBRY4QODj5qMEFlhggQUWWOCA+SiBBRZYYIEFFjhA4OPmowQWWGCBBRZY4ID5KIEFFlhggQUWOEDg4+ajBBZYYIEFFljggPkogQUWWGCBBRY4QODj5qMEFlhggQUWWOCA+SiBBRZYYIEFFjhA4OPmowQWWGCBBRZY4ID5KIEFFlhggQUWOEDg4+ajBBZYYIEFFljggPkogQUWWGCBBRY4QODj5qMEFlhggQUWWOCA+SiBBRZYYIEFFjhA4OPmowQWWGCBBRZY4ID5KIEFFlhggQUWOEDg4+ajBBZYYIEFFljggPkogQUWWGCBBRY4QODj5qMEFlhggQUWWOCA+SiBBRZYYIEFFjhA4OPmowQWWGCBBRZY4ID5KIEFFlhggQUWOEDg4+ajBBZYYIEFFljggPkogQUWWGCBBRY4QODj5qMEFlhggQUWWOCA+SiBBRZYYIEFFjhA4OPmowQWWGCBBRZY4ID5KIEFFlhggQUWOEDg4+ajBBZYYIEFFljggPkogQUWWGCBBRY4QODj5qMEFlhggQUWWOCA+SiBBRZYYIEFFjhA4OPmowQWWGCBBRZY4ID5KIEFFlhggQUWOEDg4+ajBBZYYIEFFljggPkogQUWWGCBBRY4QODj5qMEFlhggQUWWOCA+SiBBRZYYIEFFjhA4OPmowQWWGCBBRZY4ID5KIEFFlhggQUWOEDg4+ajBBZYYIEFFljggPkogQUWWGCBBRY4QODj5qMEFlhggQUWWOCA+SiBBRZYYIEFFjjgHwVpUrOhJ/uEAAAAAElFTkSuQmCC"
+const demoChecklistImageAlt = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAUAAAAC0CAIAAABqhmJGAAAERUlEQVR4nO3TAQmAAADEQMuYzKAGMYIdxBTPYAwuwnac1xux+/kiduCFZQovLFMNLIcXlqkGlsMLy1QDy+GFZaqB5fDCMtXAcnhhmWpgObywTDWwHF5YphpYDi8sUw0shxeWqQaWwwvLVAPL4YVlqoHl8MIy1cByeGGZamA5vLBMNbAcXlimGlgOLyxTDSyHF5apBpbDC8tUA8vhhWWqgeXwwjLVwHJ4YZlqYDm8sEw1sBxeWKYaWA4vLFMNLIcXlqkGlsMLy1QDy+GFZaqB5fDCMtXAcnhhmWpgObywTDWwHF5YphpYDi8sUw0shxeWqQaWwwvLVAPL4YVlqoHl8MIy1cByeGGZamA5vLBMNbAcXlimGlgOLyxTDSyHF5apBpbDC8tUA8vhhWWqgeXwwjLVwHJ4YZlqYDm8sEw1sBxeWKYaWA4vLFMNLIcXlqkGlsMLy1QDy+GFZaqB5fDCMtXAcnhhmWpgObywTDWwHF5YphpYDi8sUw0shxeWqQaWwwvLVAPL4YVlqoHl8MIy1cByeGGZamA5vLBMNbAcXlimGlgOLyxTDSyHF5apBpbDC8tUA8vhhWWqgeXwwjLVwHJ4YZlqYDm8sEw1sBxeWKYaWA4vLFMNLIcXlqkGlsMLy1QDy+GFZaqB5fDCMtXAcnhhmWpgObywTDWwHF5YphpYDi8sUw0shxeWqQaWwwvLVAPL4YVlqoHl8MIy1cByeGGZamA5vLBMNbAcXlimGlgOLyxTDSyHF5apBpbDC8tUA8vhhWWqgeXwwjLVwHJ4YZlqYDm8sEw1sBxeWKYaWA4vLFMNLIcXlqkGlsMLy1QDy+GFZaqB5fDCMtXAcnhhmWpgObywTDWwHF5YphpYDi8sUw0shxeWqQaWwwvLVAPL4YVlqoHl8MIy1cByeGGZamA5vLBMNbAcXlimGlgOLyxTDSyHF5apBpbDC8tUA8vhhWWqgeXwwjLVwHJ4YZlqYDm8sEw1sBxeWKYaWA4vLFMNLIcXlqkGlsMLy1QDy+GFZaqB5fDCMtXAcnhhmWpgObywTDWwHF5YphpYDi8sUw0shxeWqQaWwwvLVAPL4YVlqoHl8MIy1cByeGGZamA5vLBMNbAcXlimGlgOLyxTDSyHF5apBpbDC8tUA8vhhWWqgeXwwjLVwHJ4YZlqYDm8sEw1sBxeWKYaWA4vLFMNLIcXlqkGlsMLy1QDy+GFZaqB5fDCMtXAcnhhmWpgObywTDWwHF5YphpYDi8sUw0shxeWqQaWwwvL1A/BxfAbuJCbvQAAAABJRU5ErkJggg=="
+
 export const demoApprovals = [
   {
     id: "appr-checklist",
@@ -877,8 +880,8 @@ export const demoApprovals = [
     expected_output: "checklist",
     output_spec: { allow_edits: true, pick: "multi" as const },
     checklist: [
-      { id: "c1", agent_item_id: "c1", title: "Publish the clinic note", body: "Short post for the newsletter.", selected: true },
-      { id: "c2", agent_item_id: "c2", title: "Hold the pricing change", body: "Wait for the review.", selected: true },
+      { id: "c1", agent_item_id: "c1", title: "Publish the clinic note", body: "Short post for the newsletter.", selected: true, images: [{ url: demoChecklistImage, alt: "Clinic note visual" }, { url: demoChecklistImageAlt, alt: "Clinic note, second frame" }] },
+      { id: "c2", agent_item_id: "c2", title: "Hold the pricing change", body: "Wait for the review.", selected: true, images: [{ url: demoChecklistImage, alt: "Pricing visual" }] },
       { id: "c3", agent_item_id: "c3", title: "Skip the vendor recap", body: "Nothing new this week.", selected: false },
     ],
     files: [] as { id: string; name: string; content_type: string }[],
