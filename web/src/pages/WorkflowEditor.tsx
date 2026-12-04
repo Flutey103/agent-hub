@@ -194,7 +194,7 @@ export default function WorkflowEditorPage() {
     : runs
   const tasks = sample
     ? [
-        { id: "sample-task", title: "Research the week (sample)", status: "done", stage_index: 0, result_summary: "Three notes from last week, ready for approval.", loop_run_id: "run-live", assignee_agent_id: "agent-claude", completed_at: liveRun?.started_at ?? null },
+        { id: "sample-task", title: "Research the week (sample)", status: "done", stage_index: 0, result_summary: "Three notes from last week, ready for approval.", loop_run_id: "run-live", assignee_agent_id: "agent-claude", completed_at: liveRun?.started_at ?? null, expected_output: "checklist", images: [{ url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", alt: "Research visual" }] },
         { id: "sample-active", title: "Approve the briefing (sample)", status: "awaiting_human", stage_index: 1, result_summary: "Waiting for a decision.", loop_run_id: "run-live", assignee_agent_id: null, completed_at: null },
         { id: "sample-failed", title: "Approve the briefing (sample)", status: "failed", stage_index: 1, result_summary: "The source file had no rows.", loop_run_id: "run-failed", assignee_agent_id: "agent-claude", completed_at: liveRun?.started_at ?? null },
       ]

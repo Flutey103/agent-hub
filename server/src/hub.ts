@@ -294,7 +294,7 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
     },
     inputs: built.inputs,
     instructions: loop.previous_output?.items?.length
-      ? "The picked items in previous_output, and the same list in the brief and instructions, are the input for this step. Do not redo items that were not picked. Read knowledge.required, then finish with complete_task or submit_for_approval. Call release_task with a reason if you cannot do it."
+      ? "The picked items in previous_output, and the same list in the brief and instructions, are the input for this step. Each item may include images with a signed url and alt text. Use those images. Do not redo items that were not picked. Read knowledge.required, then finish with complete_task or submit_for_approval. Call release_task with a reason if you cannot do it."
       : loop.next_is_approval
       ? "This is a loop step. Read knowledge.required, the instructions, earlier steps, files, comments (open ones are flagged), and any rework note. Save files with put_loop_file. The next step is a person's approval: call submit_for_approval with a summary they can read."
       : "This is a loop step. Read knowledge.required, the instructions, earlier steps, files, comments (open ones are flagged), and any rework note. Save files with put_loop_file. Finish with complete_task. The summary is given to the next step.",

@@ -8,7 +8,7 @@ import { dedupeBrief } from "../../../shared/loop-output"
 import { AgentAvatar, AgentIdentity, findAgent } from "@/components/agent-avatar"
 import { DeleteIconButton } from "@/components/delete-icon-button"
 import { KnowledgeLinks } from "@/components/knowledge-links"
-import { PickedItems } from "@/components/picked-items"
+import { ChecklistResult, PickedItems } from "@/components/picked-items"
 import { TaskDocuments } from "@/components/task-documents"
 import { StepOutput } from "@/components/step-output"
 import { MarkdownView } from "@/components/markdown-view"
@@ -185,6 +185,7 @@ export default function TaskDetailPage() {
           </div>
         </div>
         <PickedItems task={task} />
+        <ChecklistResult task={task} />
         <KnowledgeLinks entityType="task" entityId={task.id} inherit={["workspace", "board"]} title="Knowledge for this task" />
         <StepOutput task={task} />
         <TaskDocuments task={task} />

@@ -7,6 +7,7 @@ import { cronFor, DEFAULT_TIMEZONE, isTimezone, scheduleOf, type LoopSchedule } 
 import { noteLoadMismatch, recordServiceEvent } from "./loop-service.js";
 import { db, HubError, must } from "./db.js";
 import { commentsForFiles } from "./file-comments.js";
+import { assertChecklistImageRoom, discardChecklistImages, prepareChecklistImages, signedImagesByItem, storePreparedImages, type ChecklistImageInput, type PreparedChecklistImage } from "./checklist-images.js";
 import { DOCX_TYPE, assertLoopFileInput, docxPreview, signLoopObject, storeLoopObject, textPreview } from "./loop-files.js";
 import { BRIEF_MIN, CHECKLIST_HARD_CAP, OUTPUT_EXPECTATION, asKind, formatPrevious, missingOutputMessage, normalizeSpec, type OutputKind, type OutputSpec, type PreviousOutput } from "../../shared/loop-output.js";
 import { latestArtifactByKey, logActivity } from "./hub.js";
@@ -672,16 +673,18 @@ async function earlierNotes(workspaceId: string, runId: string): Promise<{ title
 async function previousOutput(task: Task): Promise<PreviousOutput> {
   const kind = asKind(task.expected_output);
   if (kind === "checklist") {
-    const items = await db.from("loop_checklist_items").select("title, body, edited_title, edited_body, note, selected").eq("task_id", task.id).eq("workspace_id", task.workspace_id);
-    const picked = ((items.data ?? []) as { title: string; body: string; edited_title?: string | null; edited_body?: string | null; note?: string | null; selected?: boolean | null }[])
-      .filter((item) => item.selected === true)
-      .map((item) => ({
-        title: item.edited_title?.trim() || item.title,
-        body: item.edited_body?.trim() || item.body,
-        note: item.note ?? null,
-        edited_title: item.edited_title ?? null,
-        edited_body: item.edited_body ?? null,
-      }));
+    const items = await db.from("loop_checklist_items").select("id, title, body, edited_title, edited_body, note, selected").eq("task_id", task.id).eq("workspace_id", task.workspace_id);
+    const rows = ((items.data ?? []) as { id: string; title: string; body: string; edited_title?: string | null; edited_body?: string | null; note?: string | null; selected?: boolean | null }[])
+      .filter((item) => item.selected === true);
+    const images = await signedImagesByItem(task.workspace_id, rows.map((item) => item.id));
+    const picked = rows.map((item) => ({
+      title: item.edited_title?.trim() || item.title,
+      body: item.edited_body?.trim() || item.body,
+      note: item.note ?? null,
+      edited_title: item.edited_title ?? null,
+      edited_body: item.edited_body ?? null,
+      images: (images.get(item.id) ?? []).map((image) => ({ url: image.url, alt: image.alt })),
+    }));
     return { kind, text: task.result_summary, files: [], items: picked };
   }
   if (kind === "brief") return { kind, text: task.result_summary, files: [], items: [] };
@@ -721,7 +724,7 @@ export async function assertLoopOutput(task: Task, summary: string): Promise<voi
 
 export async function putLoopChecklist(
   agent: Agent,
-  input: { task_id: string; items: { id: string; title: string; body?: string; metadata?: Record<string, unknown> }[] },
+  input: { task_id: string; items: { id: string; title: string; body?: string; metadata?: Record<string, unknown>; images?: ChecklistImageInput[] }[] },
 ) {
   if (!agent.workspace_id) throw new HubError("Agent is not bound to a workspace", 403);
   const found = await db.from("tasks").select("*").eq("id", input.task_id).eq("workspace_id", agent.workspace_id).maybeSingle();
@@ -737,6 +740,13 @@ export async function putLoopChecklist(
   const prior = await db.from("tasks").select("id").eq("workspace_id", task.workspace_id).eq("loop_run_id", task.loop_run_id).eq("stage_index", task.stage_index);
   if (prior.error) throw new HubError(prior.error.message, 500);
   const round = ((prior.data ?? []) as { id: string }[]).filter((row) => row.id !== task.id).length + 1;
+  const prepared = new Map<string, PreparedChecklistImage[]>();
+  for (const item of input.items) {
+    prepared.set(item.id.trim().slice(0, 80), await prepareChecklistImages(task, item.images ?? []));
+  }
+  const adding = [...prepared.values()].reduce((sum, images) => sum + images.length, 0);
+  await assertChecklistImageRoom(task.workspace_id, task.loop_run_id!, task.id, round, adding);
+  await discardChecklistImages(task.workspace_id, task.id, round);
   const removed = await db.from("loop_checklist_items").delete().eq("task_id", task.id).eq("round", round).eq("workspace_id", task.workspace_id);
   if (removed.error) throw new HubError(removed.error.message, 500);
   const rows = input.items.map((item) => ({
@@ -751,9 +761,23 @@ export async function putLoopChecklist(
     selected: null,
   }));
   if (rows.some((row) => !row.agent_item_id || !row.title)) throw new HubError("Each item needs an id and a title.", 400);
-  const inserted = await db.from("loop_checklist_items").insert(rows).select("id");
+  const inserted = await db.from("loop_checklist_items").insert(rows).select("id, agent_item_id");
   if (inserted.error) throw new HubError(inserted.error.message, 500);
-  return { task_id: task.id, round, count: rows.length };
+  let images = 0;
+  for (const row of (inserted.data ?? []) as { id: string; agent_item_id: string }[]) {
+    const imagesForItem = prepared.get(row.agent_item_id) ?? [];
+    if (!imagesForItem.length) continue;
+    images += await storePreparedImages({
+      workspaceId: task.workspace_id,
+      runId: task.loop_run_id!,
+      taskId: task.id,
+      itemId: row.id,
+      round,
+      agentId: agent.id,
+      images: imagesForItem,
+    });
+  }
+  return { task_id: task.id, round, count: rows.length, images };
 }
 
 async function openAgentStep(
@@ -928,11 +952,35 @@ export async function listLoopDetail(input: { userId: string; workspaceId: strin
   for (const file of (files.data ?? []) as LoopFileRow[]) {
     signed.push({ ...file, url: await signLoopObject(file.storage_path) });
   }
+  const taskRows = (tasks.data ?? []) as { id: string }[];
+  const checklistForRun = taskRows.length
+    ? await db.from("loop_checklist_items").select("id, task_id, round").eq("workspace_id", input.workspaceId).in("task_id", taskRows.map((task) => task.id))
+    : { data: [], error: null };
+  if (checklistForRun.error) throw new HubError(checklistForRun.error.message, 500);
+  const checklistRows = (checklistForRun.data ?? []) as { id: string; task_id: string; round: number }[];
+  const latestRound = new Map<string, number>();
+  for (const item of checklistRows) latestRound.set(item.task_id, Math.max(latestRound.get(item.task_id) ?? 0, item.round));
+  const currentItems = checklistRows.filter((item) => item.round === latestRound.get(item.task_id));
+  const checklistImages = await signedImagesByItem(input.workspaceId, currentItems.map((item) => item.id));
+  const imagesByTask = new Map<string, { url: string; alt: string }[]>();
+  for (const item of currentItems) {
+    const list = imagesByTask.get(item.task_id) ?? [];
+    list.push(...(checklistImages.get(item.id) ?? []).map((image) => ({ url: image.url, alt: image.alt })));
+    imagesByTask.set(item.task_id, list);
+  }
   const reworks = runIds.length
     ? await db.from("loop_reworks").select("*").eq("workspace_id", input.workspaceId).in("loop_run_id", runIds).order("created_at")
     : { data: [], error: null };
   if (reworks.error) throw new HubError(reworks.error.message, 500);
-  return { loop: loop.data, steps, runs: runs.data ?? [], approvals: approvals.data ?? [], files: signed, tasks: tasks.data ?? [], reworks: reworks.data ?? [] };
+  return {
+    loop: loop.data,
+    steps,
+    runs: runs.data ?? [],
+    approvals: approvals.data ?? [],
+    files: signed,
+    tasks: taskRows.map((task) => ({ ...task, images: imagesByTask.get(task.id) ?? [] })),
+    reworks: reworks.data ?? [],
+  };
 }
 
 export async function requestRework(input: { userId: string; workspaceId: string; loopRunId: string; stepPosition: number; note: string }) {
@@ -1014,16 +1062,23 @@ export async function listOpenApprovals(workspaceId: string) {
     : { data: [], error: null };
   if (checklist.error) throw new HubError(checklist.error.message, 500);
   const taskById = new Map(((tasks.data ?? []) as { id: string; expected_output?: string | null; output_spec?: OutputSpec | null }[]).map((task) => [task.id, task]));
+  const checklistRows = (checklist.data ?? []) as { id: string; task_id: string; round: number }[];
+  const visibleItems = approvals.flatMap((approval) => {
+    const items = checklistRows.filter((item) => item.task_id === approval.previous_task_id);
+    const round = items.reduce((max, item) => Math.max(max, item.round), 0);
+    return items.filter((item) => item.round === round);
+  });
+  const images = await signedImagesByItem(workspaceId, visibleItems.map((item) => item.id));
   return approvals.map((approval) => {
     const source = approval.previous_task_id ? taskById.get(approval.previous_task_id) : undefined;
-    const items = ((checklist.data ?? []) as { task_id: string; round: number }[]).filter((item) => item.task_id === approval.previous_task_id);
+    const items = checklistRows.filter((item) => item.task_id === approval.previous_task_id);
     const round = items.reduce((max, item) => Math.max(max, item.round), 0);
     return {
       ...approval,
       loop_name: names.get(approval.loop_id) ?? "Loop",
       expected_output: source?.expected_output ?? null,
       output_spec: source?.output_spec ?? null,
-      checklist: items.filter((item) => item.round === round),
+      checklist: items.filter((item) => item.round === round).map((item) => ({ ...item, images: images.get(item.id) ?? [] })),
       files: ((files.data ?? []) as { id: string; name: string; content_type: string; size_bytes: number; step_position: number | null; loop_run_id: string }[]).filter(
         (file) => file.loop_run_id === approval.loop_run_id && (approval.step_position == null || file.step_position == null || file.step_position < approval.step_position),
       ),

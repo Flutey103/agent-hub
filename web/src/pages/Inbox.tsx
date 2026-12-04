@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/input"
 import { EmptyState, ErrorText, LoadingBlock, PageHeader, StatusLabel } from "@/components/ui-bits"
 import { AgentAvatar, AgentIdentity, approvalAgent } from "@/components/agent-avatar"
+import { ChecklistThumbs, type ChecklistImage } from "@/components/checklist-images"
 import { lineDiff } from "../../../shared/knowledge"
 import { useAgents, useOpenApprovals, usePendingKnowledge, useServiceNotices, useTasks } from "@/lib/queries"
 import { serverPost, serverSend } from "@/lib/api"
@@ -511,6 +512,7 @@ interface ChecklistPick {
   note?: string | null
   edited_title?: string | null
   edited_body?: string | null
+  images?: ChecklistImage[]
 }
 
 function ApprovalCard({
@@ -592,6 +594,8 @@ function ApprovalCard({
                   {item.body ? <span className="mt-1 block text-muted-foreground">{item.edited_body || item.body}</span> : null}
                 </span>
               </label>
+              <ChecklistThumbs images={item.images ?? []} label={item.edited_title || item.title} />
+              {approval.output_spec?.allow_edits && item.images?.length ? <p className="mt-1 text-xs text-muted-foreground">Images stay as the assistant sent them.</p> : null}
               {approval.output_spec?.allow_edits && item.selected ? (
                 <div className="mt-2 grid gap-2">
                   <input className="h-11 rounded-md border px-3 text-sm" value={item.edited_title ?? item.title} onChange={(event) => setPicks((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, edited_title: event.target.value } : row))} />

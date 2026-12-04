@@ -3,6 +3,7 @@ import { useMemo, useState } from "react"
 import { Link } from "react-router-dom"
 import { countCompletedSteps, formatRunDuration, RUN_BADGE_LABEL, runBadge, runTrigger, stepState, STEP_STATE_LABEL, type RunBadge, type StepState } from "../../../shared/run-history"
 import { OUTPUT_LABEL, asKind } from "../../../shared/loop-output"
+import { ChecklistThumbs } from "@/components/checklist-images"
 import { MarkdownView } from "@/components/markdown-view"
 import { AgentAvatar } from "@/components/agent-avatar"
 import { Button } from "@/components/ui/button"
@@ -35,6 +36,7 @@ export interface HistoryTask {
   assignee_agent_id: string | null
   completed_at?: string | null
   expected_output?: string | null
+  images?: { url: string; alt: string }[]
 }
 
 export interface HistoryApproval {
@@ -194,6 +196,7 @@ function StepBody({ item, loopId, taskPath, filePath, onRework, runId }: { item:
   return (
     <div className={cn("min-w-0 rounded-lg p-2", item.state === "active" && "bg-primary/10")}>
       {href ? <Link to={href} className="block min-h-11">{body}</Link> : <div className="min-h-11">{body}</div>}
+      {item.task?.images?.length ? <ChecklistThumbs images={item.task.images} label={item.step.title} /> : null}
       {item.stepFiles.length > 0 ? (
         <div className="mt-1 flex flex-wrap gap-1">
           {item.stepFiles.map((file) => (

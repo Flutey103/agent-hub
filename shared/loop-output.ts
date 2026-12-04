@@ -32,7 +32,7 @@ export const OUTPUT_EXPECTATION: Record<OutputKind, string> = {
   pdf: "Expected output: a PDF. Attach it with put_loop_file, and include a short summary.",
   docx: "Expected output: a Word document. Attach it with put_loop_file, and include a short summary.",
   csv: "Expected output: a CSV file. Attach it with put_loop_file, and include a short summary.",
-  checklist: "Expected output: a checklist. Send the items with put_loop_checklist.",
+  checklist: "Expected output: a checklist. Send the items with put_loop_checklist. Each item can include up to 4 images (PNG, JPEG, WebP, or GIF, 5 MB each) so a person can pick from the picture as well as the text.",
 }
 
 export interface OutputSpec {
@@ -47,7 +47,7 @@ export interface PreviousOutput {
   kind: OutputKind
   text: string | null
   files: { id: string; name: string; content_type: string }[]
-  items: { title: string; body: string; note: string | null; edited_title?: string | null; edited_body?: string | null }[]
+  items: { title: string; body: string; note: string | null; edited_title?: string | null; edited_body?: string | null; images?: PickedImage[] }[]
 }
 
 export const BRIEF_MIN = 8
@@ -90,10 +90,16 @@ export function missingOutputMessage(kind: OutputKind): string {
   return `This step needs a written brief of at least ${BRIEF_MIN} characters.`
 }
 
+export interface PickedImage {
+  url: string
+  alt: string
+}
+
 export interface PickedItem {
   title: string
   body: string
   note: string | null
+  images?: PickedImage[]
 }
 
 /** Lines under "Previous output: the picked checklist items." Title and body already include edits. */
@@ -103,6 +109,13 @@ export function picksFromBrief(brief: string): PickedItem[] {
   if (at === -1) return []
   const items: PickedItem[] = []
   for (const line of brief.slice(at + marker.length).split("\n")) {
+    const image = line.match(/^ {2}Image: (\S+)(?: \| (.*))?$/)
+    if (image) {
+      const last = items.at(-1)
+      if (!last) continue
+      last.images = [...(last.images ?? []), { url: image[1], alt: image[2] ?? "" }]
+      continue
+    }
     if (!line.startsWith("- ")) {
       if (items.length) break
       continue
@@ -151,7 +164,11 @@ export function dedupeBrief(brief: string): string {
 export function formatPrevious(output: PreviousOutput): string {
   if (output.kind === "checklist") {
     if (!output.items.length) return "Previous output: no items were picked."
-    return `Previous output: the picked checklist items.\n${output.items.map((item) => `- ${item.title}${item.body ? `: ${item.body}` : ""}${item.note ? ` (${item.note})` : ""}`).join("\n")}`
+    return `Previous output: the picked checklist items.\n${output.items.map((item) => {
+      const line = `- ${item.title}${item.body ? `: ${item.body}` : ""}${item.note ? ` (${item.note})` : ""}`
+      const images = (item.images ?? []).map((image) => `  Image: ${image.url}${image.alt ? ` | ${image.alt}` : ""}`).join("\n")
+      return images ? `${line}\n${images}` : line
+    }).join("\n")}`
   }
   if (output.kind === "brief") return output.text ? `Previous output:\n${output.text}` : "Previous output: no written brief."
   const names = output.files.map((file) => file.name).join(", ")

@@ -13,6 +13,7 @@ import { createKnowledgeForAgent, readKnowledge, searchKnowledgeDocuments, updat
 import { recordCheckIn } from "./check-ins.js";
 import { recordListMyTasksVisit } from "./check-in-visits.js";
 import { agentAddFileComment, replyToComment, setCommentResolved, listFileComments } from "./file-comments.js";
+import { putChecklistItemImage, removeChecklistItemImage } from "./checklist-images.js";
 import { attachHeldFile, putLoopChecklist, submitLoopForApproval } from "./loops.js";
 import { setMyAvatar } from "./avatar.js";
 import { waitUntil } from "./context.js";
@@ -53,14 +54,14 @@ export const tools: ToolDef[] = [
   {
     name: "list_my_tasks",
     description:
-      "List work available to you in one workspace. Pass workspace as a slug from list_accessible_workspaces when more than one workspace is approved. If you omit it then, this returns a count per workspace and no task bodies. List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you. It includes expected_output, output_spec, and previous_output when the previous step left picks or a file. previous_output.items are the picked checklist items, and brief_preview includes that list. Those picks are the input for this step. Claim it, read earlier steps, and finish it so the next step can open. A loop step appears only while that run is in progress and the loop is active. If several runs are stacked, the oldest step is listed first. Claim that one before a newer run. Checking in opens a due loop, and otherwise returns nothing for a loop that is inactive or not yet due. You cannot start a loop yourself. A task with kind system_capability_sync asks you to call report_capabilities. A task with kind system_health_check asks for a short complete_task summary. A task with kind design_system_share asks you to call upsert_design_system with the token JSON in the brief, and upload_design_logo for each logo variant. A task with kind design_system_build is a draft built from a repo: use put_design_tokens, put_design_asset, put_design_card, put_design_component, put_design_screen, and put_design_guide, then submit_design_build. It is not live until a person approves it. Before front-end work, call list_design_systems and get_design_system so you use the shared tokens and logos. A kind agent_message is a conversation waiting on you: reply with reply_to_agent_message, do not claim_task. A task assigned to you uses the same claim and complete tools as any other task, with kind \"queue\". Scans filed with add_board_task stay off this list until a person assigns one to you. claim_task also returns knowledge: required documents are included in full, and available documents are summaries you can open with read_knowledge.",
+      "List work available to you in one workspace. Pass workspace as a slug from list_accessible_workspaces when more than one workspace is approved. If you omit it then, this returns a count per workspace and no task bodies. List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you. It includes expected_output, output_spec, and previous_output when the previous step left picks or a file. previous_output.items are the picked checklist items, including images (signed url and alt) when the item has them, and brief_preview includes that list with image links. Those picks are the input for this step. Claim it, read earlier steps, and finish it so the next step can open. A loop step appears only while that run is in progress and the loop is active. If several runs are stacked, the oldest step is listed first. Claim that one before a newer run. Checking in opens a due loop, and otherwise returns nothing for a loop that is inactive or not yet due. You cannot start a loop yourself. A task with kind system_capability_sync asks you to call report_capabilities. A task with kind system_health_check asks for a short complete_task summary. A task with kind design_system_share asks you to call upsert_design_system with the token JSON in the brief, and upload_design_logo for each logo variant. A task with kind design_system_build is a draft built from a repo: use put_design_tokens, put_design_asset, put_design_card, put_design_component, put_design_screen, and put_design_guide, then submit_design_build. It is not live until a person approves it. Before front-end work, call list_design_systems and get_design_system so you use the shared tokens and logos. A kind agent_message is a conversation waiting on you: reply with reply_to_agent_message, do not claim_task. A task assigned to you uses the same claim and complete tools as any other task, with kind \"queue\". Scans filed with add_board_task stay off this list until a person assigns one to you. claim_task also returns knowledge: required documents are included in full, and available documents are summaries you can open with read_knowledge.",
     shape: { include_claimed: z.boolean().optional().describe("Include tasks you already hold (default true)") },
     run: (agent, input) => hub.listMyTasks(agent, input as never),
   },
   {
     name: "claim_task",
     description:
-      "Claim a queued task for a lease window. A loop step can be claimed only while its run is still in progress. A design_system_build task is a draft: use the put_design_* tools and submit_design_build, not upsert_design_system. Returns the brief, expected_output, output_spec, previous_output, input artifacts, files from earlier steps, and knowledge. previous_output.items are the picked checklist items (edited title and body when the step allowed edits, plus any note). Those picks are the input for this step. knowledge.required is included in full. knowledge.available lists other documents with a summary and a token count; read one with read_knowledge. Nobody else can claim it until the lease expires or you release or complete it.",
+      "Claim a queued task for a lease window. A loop step can be claimed only while its run is still in progress. A design_system_build task is a draft: use the put_design_* tools and submit_design_build, not upsert_design_system. Returns the brief, expected_output, output_spec, previous_output, input artifacts, files from earlier steps, and knowledge. previous_output.items are the picked checklist items (edited title and body when the step allowed edits, plus any note, plus images with a signed url and alt text). Those picks, including their images, are the input for this step. knowledge.required is included in full. knowledge.available lists other documents with a summary and a token count; read one with read_knowledge. Nobody else can claim it until the lease expires or you release or complete it.",
     shape: {
       task_id: uuid,
       lease_minutes: z.number().int().min(5).max(480).optional().describe("How long you need (default 30)"),
@@ -439,7 +440,7 @@ export const tools: ToolDef[] = [
   {
     name: "put_loop_checklist",
     description:
-      "Replace the checklist for the step you hold. Each item needs an id, a title, and an optional body. This writes the current round and leaves earlier rounds in place. An empty list is rejected. A person then picks from the list. Do not use this for a brief, PDF, Word, or CSV step.",
+      "Replace the checklist for the step you hold. Each item needs an id, a title, and an optional body. Each item may include up to 4 images: content_base64 with media_type (image/png, image/jpeg, image/webp, or image/gif) and alt, or file_id of an image already uploaded with put_loop_file on this step. 5 MB each. SVG is rejected. This writes the current round and leaves earlier rounds in place. An empty list is rejected. A person then picks from the list and sees the images. Do not use this for a brief, PDF, Word, or CSV step.",
     shape: {
       task_id: uuid,
       items: z.array(z.object({
@@ -447,18 +448,57 @@ export const tools: ToolDef[] = [
         title: z.string().min(1).max(200),
         body: z.string().max(4000).optional(),
         metadata: z.record(z.unknown()).optional(),
+        images: z.array(z.object({
+          content_base64: z.string().min(1).max(Math.ceil((5 * 1024 * 1024 * 4) / 3) + 8).optional(),
+          media_type: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]).optional(),
+          file_id: uuid.optional(),
+          alt: z.string().max(300).optional(),
+        })).max(4).optional(),
       })).min(1).max(50),
     },
     run: (agent, input) =>
       putLoopChecklist(agent, {
         task_id: String(input.task_id),
-        items: (input.items as { id: string; title: string; body?: string; metadata?: Record<string, unknown> }[]).map((item) => ({
+        items: (input.items as { id: string; title: string; body?: string; metadata?: Record<string, unknown>; images?: { content_base64?: string; media_type?: string; file_id?: string; alt?: string }[] }[]).map((item) => ({
           id: item.id,
           title: item.title,
           body: item.body,
           metadata: item.metadata,
+          images: item.images,
         })),
       }),
+  },
+  {
+    name: "put_checklist_item_image",
+    description:
+      "Add one image to a checklist item on the step you currently hold, in the current round. Pass content_base64, media_type (image/png, image/jpeg, image/webp, or image/gif), and alt. 5 MB maximum. SVG is rejected. mode append adds it (at most 4 images on the item). mode replace removes the item's images and saves this one. Only the assistant holding the step can call this.",
+    shape: {
+      task_id: uuid,
+      item_id: z.string().min(1).max(80).describe("The item id you sent to put_loop_checklist, or the stored item id"),
+      content_base64: z.string().min(1).max(Math.ceil((5 * 1024 * 1024 * 4) / 3) + 8),
+      media_type: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]),
+      alt: z.string().max(300).optional(),
+      mode: z.enum(["append", "replace"]).optional(),
+    },
+    run: (agent, input) =>
+      putChecklistItemImage(agent, {
+        task_id: String(input.task_id),
+        item_id: String(input.item_id),
+        content_base64: String(input.content_base64),
+        media_type: String(input.media_type),
+        alt: typeof input.alt === "string" ? input.alt : undefined,
+        mode: input.mode === "replace" ? "replace" : "append",
+      }),
+  },
+  {
+    name: "remove_checklist_item_image",
+    description:
+      "Remove one image from a checklist item on the step you currently hold, in the current round. Pass the image id returned when it was saved. Only the assistant holding the step can call this.",
+    shape: {
+      task_id: uuid,
+      image_id: uuid,
+    },
+    run: (agent, input) => removeChecklistItemImage(agent, { task_id: String(input.task_id), image_id: String(input.image_id) }),
   },
   {
     name: "submit_for_approval",
