@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { EMPTY_FILTERS, columnForBoard, columnForHub, doneByLabel, hubKind, hubWorkCards, matchesFilters, statusChoices, type WorkCard } from "../../shared/board-columns.js"
+import { EMPTY_FILTERS, activeFilterKeys, columnForBoard, columnForHub, doneByLabel, filtersFromSearch, hiddenByFilters, hubKind, hubWorkCards, matchesFilters, searchParamsForFilters, statusChoices, type WorkCard } from "../../shared/board-columns.js"
 
 test("board and hub work land in columns from their real state", () => {
   assert.equal(columnForBoard({ status: "inbox" }).column, "todo")
@@ -160,4 +160,37 @@ test("a design-system build stays visible when the board is filtered to tasks", 
   })
   assert.equal(matchesFilters(sync[0]!, { ...EMPTY_FILTERS, kind: "task" }), false)
   assert.equal(matchesFilters(sync[0]!, EMPTY_FILTERS), true)
+})
+
+test("default board filters show every current task and a clear resets the link", () => {
+  assert.equal(EMPTY_FILTERS.kind, "any")
+  assert.deepEqual(activeFilterKeys(EMPTY_FILTERS), [])
+  const cards = hubWorkCards({
+    hub: [
+      { id: "task-1", title: "Write the update", brief: "Friday note.", status: "queued", assignee_agent_id: "claude", updated_at: "2026-12-03T12:00:00.000Z" },
+      { id: "loop-1", title: "Draft the posts", brief: "Ten posts.", status: "queued", assignee_agent_id: "claude", loop_run_id: "run-1", stage_index: 0, updated_at: "2026-12-03T12:01:00.000Z" },
+      { id: "build-1", title: "Build a design system from the repo", brief: "Draft.", status: "queued", assignee_agent_id: "claude", system_kind: "design_system_build", updated_at: "2026-12-03T12:02:00.000Z" },
+      { id: "sync-1", title: "Sync capabilities", brief: "Catalogue.", status: "queued", assignee_agent_id: "grok", system_kind: "system_capability_sync", updated_at: "2026-12-03T12:03:00.000Z" },
+      { id: "old-1", title: "Last week's update", brief: "Filed.", status: "done", assignee_agent_id: "claude", archived_at: "2026-12-03T00:00:00.000Z", updated_at: "2026-12-02T12:00:00.000Z" },
+    ],
+    loops: [{ id: "loop", name: "Social Posts" }],
+    runs: [{ id: "run-1", loop_id: "loop" }],
+    steps: [{ loop_id: "loop", position: 0, title: "Draft" }],
+  })
+  const visible = cards.filter((card) => matchesFilters(card, EMPTY_FILTERS)).map((card) => card.id)
+  assert.deepEqual(visible.sort(), ["build-1", "loop-1", "sync-1", "task-1"])
+  assert.equal(hiddenByFilters(cards, EMPTY_FILTERS), 0)
+
+  const narrowed = { ...EMPTY_FILTERS, kind: "task", assignee: "claude" }
+  assert.deepEqual(activeFilterKeys(narrowed).sort(), ["assignee", "kind"])
+  assert.equal(matchesFilters(cards.find((card) => card.id === "build-1")!, narrowed), true)
+  assert.equal(matchesFilters(cards.find((card) => card.id === "sync-1")!, narrowed), false)
+  assert.equal(hiddenByFilters(cards, narrowed), 1)
+
+  const params = searchParamsForFilters(narrowed)
+  assert.equal(params.get("kind"), "task")
+  assert.equal(params.get("assignee"), "claude")
+  assert.equal(filtersFromSearch(params).kind, "task")
+  assert.equal(searchParamsForFilters(EMPTY_FILTERS).toString(), "")
+  assert.deepEqual(activeFilterKeys(filtersFromSearch(searchParamsForFilters(EMPTY_FILTERS))), [])
 })

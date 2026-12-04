@@ -134,6 +134,33 @@ export function countFor(cards: WorkCard[], filters: BoardFilters, key: keyof Bo
   return cards.filter((card) => matchesFilters(card, { ...filters, [key]: value }, now)).length
 }
 
+/** Filters that differ from the view that shows every current task. */
+export function activeFilterKeys(filters: BoardFilters): (keyof BoardFilters)[] {
+  return (Object.keys(EMPTY_FILTERS) as (keyof BoardFilters)[]).filter((key) => filters[key] !== EMPTY_FILTERS[key])
+}
+
+export function filtersFromSearch(params: URLSearchParams): BoardFilters {
+  const filters = { ...EMPTY_FILTERS }
+  for (const key of Object.keys(EMPTY_FILTERS) as (keyof BoardFilters)[]) {
+    const value = params.get(key)
+    if (value) filters[key] = value
+  }
+  return filters
+}
+
+/** Query string for the board. Defaults are omitted so a cleared board has no filter params. */
+export function searchParamsForFilters(filters: BoardFilters): URLSearchParams {
+  const params = new URLSearchParams()
+  for (const key of activeFilterKeys(filters)) params.set(key, filters[key])
+  return params
+}
+
+/** Tasks the default view would show that the current filters leave out. Archived cards are not counted: they stay off the board until Archived is on. */
+export function hiddenByFilters(cards: WorkCard[], filters: BoardFilters, now = Date.now()): number {
+  if (activeFilterKeys(filters).length === 0) return 0
+  return cards.filter((card) => matchesFilters(card, EMPTY_FILTERS, now) && !matchesFilters(card, filters, now)).length
+}
+
 export function boardTaskIsOpen(status: string): boolean {
   return OPEN_BOARD.has(status)
 }
