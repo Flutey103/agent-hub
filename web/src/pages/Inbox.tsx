@@ -1,278 +1,82 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { FileImage, FileText, FileType } from "lucide-react"
-import { useEffect, useState } from "react"
-import { Link } from "react-router-dom"
+import { ArrowLeft, FileImage, FileText, FileType } from "lucide-react"
+import { useEffect, useMemo, useState } from "react"
+import { Link, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
+import { filterInbox, inboxCounts, inboxSnippet, nextInboxId, sortInbox, type InboxEntry, type InboxFilter } from "../../../shared/inbox"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/input"
-import { EmptyState, ErrorText, LoadingBlock, PageHeader, StatusLabel } from "@/components/ui-bits"
-import { AgentAvatar, AgentIdentity, approvalAgent } from "@/components/agent-avatar"
+import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
+import { AgentAvatar, approvalAgent } from "@/components/agent-avatar"
 import { ChecklistThumbs, type ChecklistImage } from "@/components/checklist-images"
+import { MarkdownView } from "@/components/markdown-view"
 import { lineDiff } from "../../../shared/knowledge"
 import { useAgents, useOpenApprovals, usePendingKnowledge, useServiceNotices, useTasks } from "@/lib/queries"
 import { serverPost, serverSend } from "@/lib/api"
 import { demoRunAttachments, demoRuns, demoTaskRequests } from "@/lib/demo-data"
+import { useIsDesktop } from "@/lib/media"
 import { supabase } from "@/lib/supabase"
 import { approveTask, refreshWork, requestTaskChanges, usePreviewLock } from "@/lib/task-actions"
-import { PRIORITY_LABEL, timeAgo, type Task } from "@/lib/types"
-import { usePageTitle } from "@/lib/utils"
+import { timeAgo, type Task } from "@/lib/types"
+import { cn, usePageTitle } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
 
-export default function InboxPage() {
-  usePageTitle(`Inbox — ${productName}`)
-  const paths = usePaths()
-  const { workspaceId } = useWorkspace()
-  const qc = useQueryClient()
-  const locked = usePreviewLock()
-  const tasksQuery = useTasks()
-  const approvals = useOpenApprovals()
-  const pendingKnowledge = usePendingKnowledge()
-  const notices = useServiceNotices()
-  const agents = useAgents()
-  const openTasks = (tasksQuery.data ?? []).filter((task) => !task.archived_at)
-  const waiting = openTasks.filter((task) => task.status === "awaiting_human" || (task.status === "in_review" && task.requires_review))
-  const stalled = openTasks.filter((task) => (task.abandoned_count ?? 0) >= 3 && !["done", "cancelled", "failed"].includes(task.status))
-  const deliveries = waiting.filter((task) => task.system_kind === "loop_delivery")
-  const items = waiting.filter((task) => task.system_kind !== "loop_delivery")
-  const [selected, setSelected] = useState<string | null>(null)
-  const [changesFor, setChangesFor] = useState<Task | null>(null)
-  const [note, setNote] = useState("")
-  const [busy, setBusy] = useState(false)
-  const active = items.find((task) => task.id === selected) ?? items[0]
+const READ_KEY = "agent-hub.inbox-reads"
+const TABS: { id: InboxFilter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "approvals", label: "Approvals" },
+  { id: "messages", label: "Messages" },
+  { id: "unread", label: "Unread" },
+]
 
-  useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      const target = event.target as HTMLElement | null
-      if (target?.closest("input, textarea, select, [contenteditable='true']")) return
-      if (event.metaKey || event.ctrlKey || event.altKey) return
-      const index = Math.max(0, items.findIndex((task) => task.id === active?.id))
-      const key = event.key.toLowerCase()
-      if (key === "j") setSelected(items[Math.min(items.length - 1, index + 1)]?.id ?? null)
-      if (key === "k") setSelected(items[Math.max(0, index - 1)]?.id ?? null)
-      if (key === "a" && active) void approve(active)
-      if (key === "r" && active) {
-        setChangesFor(active)
-        setNote("")
-      }
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  })
-
-  async function approveKnowledge(versionId: string) {
-    if (locked("Approving a knowledge update")) return
-    setBusy(true)
-    try {
-      await serverPost(`/workspaces/${workspaceId}/knowledge/versions/${versionId}/approve`)
-      await qc.invalidateQueries({ queryKey: ["knowledge"] })
-      await qc.invalidateQueries({ queryKey: ["knowledge-pending"] })
-      toast("Knowledge updated")
-    } catch (error) {
-      toast.error((error as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function approve(task: Task) {
-    if (locked("Approving")) return
-    setBusy(true)
-    try {
-      await approveTask(task.id, "Approved")
-      await refreshWork(qc)
-      toast("Approved")
-    } catch (error) {
-      toast.error((error as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function dismissDelivery(task: Task) {
-    if (locked("Dismissing")) return
-    setBusy(true)
-    try {
-      await serverPost(`/workspaces/${workspaceId}/loop-deliveries/${task.id}/dismiss`)
-      await refreshWork(qc)
-      toast("Dismissed")
-    } catch (error) {
-      toast.error((error as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function sendBack() {
-    if (!changesFor) return
-    if (locked("Sending changes")) return
-    setBusy(true)
-    try {
-      if (changesFor.system_kind === "loop_delivery") {
-        await serverPost(`/workspaces/${workspaceId}/loop-deliveries/${changesFor.id}/changes`, { note })
-        toast("Sent back to the last step")
-      } else {
-        await requestTaskChanges(workspaceId, changesFor.id, note)
-        toast("Sent back")
-      }
-      await refreshWork(qc)
-      setChangesFor(null)
-    } catch (error) {
-      toast.error((error as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  if (tasksQuery.isLoading) return <LoadingBlock />
-  if (tasksQuery.error) return <ErrorText message={tasksQuery.error.message} />
-
-  return (
-    <div>
-      <PageHeader title="Inbox" description="Approvals and questions. On a keyboard, J and K move, A approves, R requests changes." />
-      <TaskRequests />
-      {deliveries.length > 0 ? (
-        <section className="mb-6 space-y-3">
-          <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Finished loops</h2>
-          {deliveries.map((task) => {
-            const agent = (agents.data ?? []).find((item) => item.id === (task.completed_by_agent_id ?? task.assignee_agent_id))
-            return <LoopMail key={task.id} task={task} agentName={agent?.name ?? "Your assistant"} avatarUrl={agent?.avatar_url} busy={busy} onAccept={() => void approve(task)} onChanges={() => { setChangesFor(task); setNote("") }} onDismiss={() => void dismissDelivery(task)} />
-          })}
-        </section>
-      ) : null}
-      {(notices.data ?? []).length > 0 ? (
-        <section className="mb-6 space-y-3">
-          <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Check-ins</h2>
-          {(notices.data ?? []).map((notice) => {
-            const agent = (agents.data ?? []).find((item) => item.id === notice.agent_id)
-            return (
-              <article key={notice.id} className="rounded-lg border p-3">
-                <h3 className="text-sm font-medium">{notice.headline}{agent ? ` · ${agent.name}` : ""}</h3>
-                <p className="mt-1 text-sm text-muted-foreground">{notice.body}</p>
-                {agent ? (
-                  <Link className="mt-2 inline-flex min-h-11 items-center text-sm underline" to={notice.kind === "load" ? paths.agentAnalytics(agent.id) : paths.checkIns(agent.id)}>
-                    {notice.kind === "load" ? "See analytics" : "Set up check-ins"}
-                  </Link>
-                ) : null}
-              </article>
-            )
-          })}
-        </section>
-      ) : null}
-      {(pendingKnowledge.data ?? []).length > 0 ? (
-        <section className="mb-6 space-y-3">
-          <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Knowledge updates</h2>
-          {(pendingKnowledge.data ?? []).map((version) => {
-            const agent = (agents.data ?? []).find((item) => item.id === version.created_by_agent)
-            const diff = lineDiff(version.previous, version.markdown).filter((line) => line.kind !== "same").slice(0, 8)
-            return (
-              <article key={version.id} className="rounded-lg border p-3">
-                <h3 className="text-sm font-medium">{version.title} · version {version.version}</h3>
-                <p className="mt-1 text-xs text-muted-foreground">{agent ? `${agent.name} proposed this.` : "An assistant proposed this."} It does not replace the current document until you approve it.</p>
-                <pre className="mt-2 overflow-x-auto text-xs">
-                  {diff.map((line, index) => (
-                    <div key={index} className={line.kind === "add" ? "text-emerald-700" : "text-red-700"}>{line.kind === "add" ? "+ " : "− "}{line.text}</div>
-                  ))}
-                </pre>
-                <div className="mt-3 flex gap-2">
-                  <Button disabled={busy} onClick={() => void approveKnowledge(version.id)}>Approve</Button>
-                  <Button variant="outline" asChild><Link to={paths.knowledgeDoc(version.document_id)}>Open document</Link></Button>
-                </div>
-              </article>
-            )
-          })}
-        </section>
-      ) : null}
-      {stalled.length > 0 ? (
-        <section className="mb-6 space-y-3">
-          <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Claimed but not completed</h2>
-          {stalled.map((task) => {
-            const agent = (agents.data ?? []).find((item) => item.id === task.last_abandoned_by)
-            return (
-              <article key={task.id} className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
-                <h3 className="text-sm font-medium">{task.title}</h3>
-                <p className="mt-1 text-sm">This keeps stalling with {agent?.name ?? "an assistant"}. They claimed it and didn't finish {task.abandoned_count} times.</p>
-                <Link className="mt-2 inline-flex min-h-11 items-center text-sm underline" to={paths.task(task.id)}>Open the task</Link>
-              </article>
-            )
-          })}
-        </section>
-      ) : null}
-      {(approvals.data ?? []).length > 0 ? (
-        <section className="mb-6 space-y-3">
-          <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Loop approvals</h2>
-          {(approvals.data ?? []).map((approval) => {
-            const agent = (agents.data ?? []).find((item) => item.id === approval.agent_id)
-            return <ApprovalCard key={approval.id} approval={approval} agentName={agent?.name ?? null} avatarUrl={agent?.avatar_url} />
-          })}
-        </section>
-      ) : null}
-      {items.length === 0 && deliveries.length === 0 && (approvals.data ?? []).length === 0 && (pendingKnowledge.data ?? []).length === 0 ? (
-        <EmptyState title="Nothing is waiting" body="When an assistant needs a decision, it lands here with approve and request-changes on the card." action={{ label: "Open the board", to: paths.board }} />
-      ) : items.length > 0 ? (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
-          <div className="space-y-2">
-            {items.map((task) => (
-              <article key={task.id} className={`rounded-lg border p-3 ${active?.id === task.id ? "border-foreground" : ""}`}>
-                <button type="button" className="w-full text-left" onClick={() => setSelected(task.id)}>
-                  <div className="text-sm font-medium">{task.title}</div>
-                  <p className="mt-1 line-clamp-3 text-xs text-muted-foreground">{task.result_summary || task.brief}</p>
-                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                    <StatusLabel status={task.status} />
-                    <span>{PRIORITY_LABEL[task.priority]}</span>
-                    {approvalAgent(task, tasksQuery.data ?? [], agents.data) ? <AgentIdentity agent={approvalAgent(task, tasksQuery.data ?? [], agents.data)!} /> : null}
-                    <span>{timeAgo(task.updated_at)}</span>
-                  </div>
-                </button>
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  <Button disabled={busy} onClick={() => void approve(task)}>
-                    Approve
-                  </Button>
-                  <Button variant="outline" disabled={busy} onClick={() => { setChangesFor(task); setNote("") }}>
-                    Request changes
-                  </Button>
-                </div>
-              </article>
-            ))}
-          </div>
-          <aside className="hidden rounded-lg border p-4 lg:block">
-            {active ? (
-              <>
-                <h2 className="text-base font-semibold">{active.title}</h2>
-                <p className="mt-3 text-sm whitespace-pre-wrap">{active.brief}</p>
-                {active.result_summary ? <p className="mt-3 text-sm whitespace-pre-wrap text-muted-foreground">{active.result_summary}</p> : null}
-                <Link className="mt-4 inline-flex min-h-11 items-center text-sm underline-offset-4 hover:underline" to={paths.task(active.id)}>
-                  Open the full task
-                </Link>
-                {active.system_kind === "design_system_build" ? (
-                  <Link className="mt-2 inline-flex min-h-11 items-center text-sm underline-offset-4 hover:underline" to={`${paths.knowledge}?build=${active.id}`}>
-                    Open the draft preview
-                  </Link>
-                ) : null}
-              </>
-            ) : null}
-          </aside>
-        </div>
-      ) : null}
-      <ResponsiveDialog open={Boolean(changesFor)} onOpenChange={(open) => !open && setChangesFor(null)} title="Request changes" description="The task goes back to the assistant with your note.">
-        <Textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="What should change?" />
-        <Button className="mt-3 w-full" disabled={busy} onClick={() => void sendBack()}>
-          Send back
-        </Button>
-      </ResponsiveDialog>
-    </div>
-  )
+interface Row extends InboxEntry {
+  avatarUrl: string | null
+  seed: string
+  body: string
 }
 
-function TaskRequests() {
-  const { workspaceId, demo } = useWorkspace()
+function row(id: string, kind: Row["kind"], title: string, who: { sender: string; avatarUrl: string | null; seed: string }, preview: string, at: string, pending: boolean, body: string): Row {
+  return { id, kind, title, sender: who.sender, avatarUrl: who.avatarUrl, seed: who.seed, preview: inboxSnippet(preview || title), at, pending, read: false, status: null, body }
+}
+
+function useInboxReads() {
+  const { workspaceId, demo, userId } = useWorkspace()
+  const query = useQuery({
+    queryKey: ["inbox-reads", workspaceId, demo, userId],
+    queryFn: async () => {
+      if (demo) {
+        try {
+          const raw = localStorage.getItem(READ_KEY)
+          return raw ? (JSON.parse(raw) as string[]) : []
+        } catch {
+          return []
+        }
+      }
+      const data = await serverSend<{ reads: { item_key: string }[] }>("GET", `/workspaces/${workspaceId}/inbox/reads`)
+      return data.reads.map((row) => row.item_key)
+    },
+  })
   const qc = useQueryClient()
-  const locked = usePreviewLock()
-  const [noteFor, setNoteFor] = useState<string | null>(null)
-  const [note, setNote] = useState("")
-  const [busy, setBusy] = useState(false)
-  const listed = useQuery({
+  async function mark(id: string) {
+    const key = ["inbox-reads", workspaceId, demo, userId] as const
+    const current = new Set(qc.getQueryData<string[]>(key) ?? query.data ?? [])
+    if (current.has(id)) return
+    current.add(id)
+    qc.setQueryData(key, [...current])
+    if (demo) {
+      localStorage.setItem(READ_KEY, JSON.stringify([...current]))
+      return
+    }
+    await serverSend("POST", `/workspaces/${workspaceId}/inbox/reads`, { item_key: id })
+  }
+  return { reads: new Set(query.data ?? []), mark }
+}
+
+function useTaskRequestInbox() {
+  const { workspaceId, demo } = useWorkspace()
+  return useQuery({
     queryKey: ["task-requests", workspaceId, demo],
     queryFn: async () => {
       if (demo) return demoTaskRequests
@@ -295,20 +99,243 @@ function TaskRequests() {
       }
     },
   })
-  const data = listed.data
-  if (!data) return null
-  const empty = !data.incoming.length && !data.waiting.length && !data.results.length && !data.notices.length
-  if (empty) return null
+}
 
-  async function decide(id: string, action: "approve" | "decline") {
-    if (locked(action === "approve" ? "Approving" : "Declining")) return
+export default function InboxPage() {
+  usePageTitle(`Inbox — ${productName}`)
+  const paths = usePaths()
+  const desktop = useIsDesktop()
+  const { workspaceId } = useWorkspace()
+  const [params, setParams] = useSearchParams()
+  const qc = useQueryClient()
+  const locked = usePreviewLock()
+  const tasksQuery = useTasks()
+  const approvals = useOpenApprovals()
+  const pendingKnowledge = usePendingKnowledge()
+  const notices = useServiceNotices()
+  const agents = useAgents()
+  const requests = useTaskRequestInbox()
+  const { reads, mark } = useInboxReads()
+  const [statuses, setStatuses] = useState<Record<string, string>>({})
+  const [kept, setKept] = useState<Row[]>([])
+  const [changesFor, setChangesFor] = useState<Task | null>(null)
+  const [note, setNote] = useState("")
+  const [busy, setBusy] = useState(false)
+  const tab = TABS.some((item) => item.id === params.get("tab")) ? (params.get("tab") as InboxFilter) : "all"
+  const openTasks = (tasksQuery.data ?? []).filter((task) => !task.archived_at)
+  const waiting = openTasks.filter((task) => task.status === "awaiting_human" || (task.status === "in_review" && task.requires_review))
+  const deliveries = waiting.filter((task) => task.system_kind === "loop_delivery")
+  const reviewTasks = waiting.filter((task) => task.system_kind !== "loop_delivery")
+  const listedIds = new Set([...deliveries, ...reviewTasks].map((task) => task.id))
+  const stalled = openTasks.filter((task) => (task.abandoned_count ?? 0) >= 3 && !["done", "cancelled", "failed"].includes(task.status) && !listedIds.has(task.id))
+
+  const liveRows = useMemo(() => {
+    const roster = agents.data ?? []
+    const rows: Row[] = []
+    const person = (agentId: string | null | undefined, fallback: string) => {
+      const agent = roster.find((item) => item.id === agentId)
+      return { sender: agent?.name ?? fallback, avatarUrl: agent?.avatar_url ?? null, seed: agent?.id ?? fallback }
+    }
+    for (const task of deliveries) {
+      const who = person(task.completed_by_agent_id ?? task.assignee_agent_id, "Your assistant")
+      rows.push(row(`delivery:${task.id}`, "approval", task.title, who, task.result_summary || task.brief, task.updated_at, true, task.brief))
+    }
+    for (const task of reviewTasks) {
+      const who = approvalAgent(task, tasksQuery.data ?? [], agents.data)
+      rows.push(row(`task:${task.id}`, "approval", task.title, { sender: who?.name ?? "An assistant", avatarUrl: who?.avatar_url ?? null, seed: who?.id ?? task.id }, task.result_summary || task.brief, task.updated_at, true, task.brief))
+    }
+    for (const approval of approvals.data ?? []) {
+      const who = person(approval.agent_id, "An assistant")
+      rows.push(row(`approval:${approval.id}`, "approval", approval.loop_name ?? "Loop approval", who, approval.summary, approval.created_at, true, approval.summary))
+    }
+    for (const version of pendingKnowledge.data ?? []) {
+      const who = person(version.created_by_agent, "An assistant")
+      rows.push(row(`knowledge:${version.id}`, "approval", version.title, who, version.summary || "A knowledge update is waiting.", version.created_at, true, version.markdown))
+    }
+    for (const request of requests.data?.incoming ?? []) {
+      rows.push(row(`request:${request.id}`, "approval", request.title, { sender: request.requester_name, avatarUrl: null, seed: request.requester_name }, `${request.requester_name} asked ${request.target_name}`, "", true, request.brief))
+    }
+    for (const request of requests.data?.waiting ?? []) {
+      rows.push(row(`waiting:${request.id}`, "message", request.title, { sender: request.target_name, avatarUrl: null, seed: request.target_name }, `Waiting on ${request.owner_name}`, "", false, request.brief))
+    }
+    for (const request of requests.data?.results ?? []) {
+      rows.push(row(`result:${request.id}`, "message", request.title, { sender: request.target_name, avatarUrl: null, seed: request.target_name }, request.result || "A result is ready.", "", false, request.result || ""))
+    }
+    for (const request of requests.data?.notices ?? []) {
+      rows.push(row(`notice-request:${request.id}`, "message", request.title, { sender: request.target_name, avatarUrl: null, seed: request.target_name }, request.detail, "", false, request.detail))
+    }
+    for (const notice of notices.data ?? []) {
+      const who = person(notice.agent_id, "An assistant")
+      rows.push(row(`checkin:${notice.id}`, "message", notice.headline, who, notice.body, "", false, notice.body))
+    }
+    for (const task of stalled) {
+      const who = person(task.last_abandoned_by, "An assistant")
+      rows.push(row(`stalled:${task.id}`, "message", task.title, who, `Claimed and not finished ${task.abandoned_count} times.`, task.updated_at, false, task.brief))
+    }
+    return rows
+  }, [agents.data, approvals.data, deliveries, notices.data, pendingKnowledge.data, requests.data, reviewTasks, stalled, tasksQuery.data])
+
+  const rows = useMemo(() => {
+    const byId = new Map<string, Row>()
+    for (const item of [...kept, ...liveRows]) byId.set(item.id, item)
+    return sortInbox([...byId.values()].map((item) => ({
+      ...item,
+      status: statuses[item.id] ?? item.status,
+      pending: statuses[item.id] ? false : item.pending,
+      read: item.read || reads.has(item.id) || Boolean(statuses[item.id]),
+    })))
+  }, [kept, liveRows, reads, statuses])
+  const counts = inboxCounts(rows)
+  const visible = filterInbox(rows, tab)
+  const openId = params.get("item")
+  const open = rows.find((item) => item.id === openId) ?? null
+
+  useEffect(() => {
+    if (!openId || reads.has(openId) || statuses[openId]) return
+    void mark(openId)
+  }, [openId])
+
+  function show(next: { item?: string | null; tab?: InboxFilter }) {
+    const following = next.tab ?? tab
+    const item = next.item === undefined ? openId : next.item
+    const search = new URLSearchParams()
+    if (following !== "all") search.set("tab", following)
+    if (item) search.set("item", item)
+    setParams(search, { replace: true })
+  }
+
+  function settle(id: string, status: string) {
+    const current = rows.find((item) => item.id === id)
+    if (current) setKept((list) => [{ ...current, pending: false, status, read: true }, ...list.filter((item) => item.id !== id)])
+    setStatuses((currentStatuses) => ({ ...currentStatuses, [id]: status }))
+    show({ item: nextInboxId(visible, id) })
+  }
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null
+      if (target?.closest("input, textarea, select, [contenteditable='true']")) return
+      if (event.metaKey || event.ctrlKey || event.altKey) return
+      const index = Math.max(0, visible.findIndex((item) => item.id === openId))
+      const key = event.key.toLowerCase()
+      if (key === "j" || key === "arrowdown") {
+        event.preventDefault()
+        show({ item: visible[Math.min(visible.length - 1, openId ? index + 1 : index)]?.id ?? null })
+      }
+      if (key === "k" || key === "arrowup") {
+        event.preventDefault()
+        show({ item: visible[Math.max(0, index - 1)]?.id ?? null })
+      }
+      if ((key === "enter" || key === "a") && open?.id.startsWith("task:") && open.pending) {
+        const task = reviewTasks.find((item) => `task:${item.id}` === open.id)
+        if (task && key === "a") void approve(task)
+      }
+      if (key === "r" && open?.pending && (open.id.startsWith("task:") || open.id.startsWith("delivery:"))) {
+        const task = [...reviewTasks, ...deliveries].find((item) => open.id.endsWith(item.id))
+        if (task) {
+          setChangesFor(task)
+          setNote("")
+        }
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  })
+
+  async function approveKnowledge(versionId: string) {
+    if (locked("Approving a knowledge update")) {
+      settle(`knowledge:${versionId}`, "Approved")
+      return
+    }
+    setBusy(true)
+    try {
+      await serverPost(`/workspaces/${workspaceId}/knowledge/versions/${versionId}/approve`)
+      await qc.invalidateQueries({ queryKey: ["knowledge"] })
+      await qc.invalidateQueries({ queryKey: ["knowledge-pending"] })
+      toast("Knowledge updated")
+      settle(`knowledge:${versionId}`, "Approved")
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function approve(task: Task) {
+    if (locked("Approving")) {
+      settle(task.system_kind === "loop_delivery" ? `delivery:${task.id}` : `task:${task.id}`, "Approved")
+      return
+    }
+    setBusy(true)
+    try {
+      await approveTask(task.id, "Approved")
+      await refreshWork(qc)
+      toast("Approved")
+      settle(task.system_kind === "loop_delivery" ? `delivery:${task.id}` : `task:${task.id}`, "Approved")
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function dismissDelivery(task: Task) {
+    if (locked("Dismissing")) {
+      settle(`delivery:${task.id}`, "Dismissed")
+      return
+    }
+    setBusy(true)
+    try {
+      await serverPost(`/workspaces/${workspaceId}/loop-deliveries/${task.id}/dismiss`)
+      await refreshWork(qc)
+      toast("Dismissed")
+      settle(`delivery:${task.id}`, "Dismissed")
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function sendBack() {
+    if (!changesFor) return
+    if (locked("Sending changes")) {
+      settle(changesFor.system_kind === "loop_delivery" ? `delivery:${changesFor.id}` : `task:${changesFor.id}`, "Sent back")
+      setChangesFor(null)
+      return
+    }
+    setBusy(true)
+    try {
+      if (changesFor.system_kind === "loop_delivery") {
+        await serverPost(`/workspaces/${workspaceId}/loop-deliveries/${changesFor.id}/changes`, { note })
+        toast("Sent back to the last step")
+      } else {
+        await requestTaskChanges(workspaceId, changesFor.id, note)
+        toast("Sent back")
+      }
+      await refreshWork(qc)
+      settle(changesFor.system_kind === "loop_delivery" ? `delivery:${changesFor.id}` : `task:${changesFor.id}`, "Sent back")
+      setChangesFor(null)
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function decideRequest(id: string, action: "approve" | "decline") {
+    const status = action === "approve" ? "Approved" : "Declined"
+    if (locked(action === "approve" ? "Approving" : "Declining")) {
+      settle(`request:${id}`, status)
+      return
+    }
     setBusy(true)
     try {
       await serverSend("POST", `/workspaces/${workspaceId}/task-requests/${id}/${action}`, { note })
       await qc.invalidateQueries({ queryKey: ["task-requests"] })
       await qc.invalidateQueries({ queryKey: ["tasks"] })
-      setNoteFor(null)
       setNote("")
+      settle(`request:${id}`, status)
       toast(action === "approve" ? "Approved. It is on the shared queue." : "Declined")
     } catch (error) {
       toast.error((error as Error).message)
@@ -317,74 +344,237 @@ function TaskRequests() {
     }
   }
 
-  async function seen(id: string, part: "result" | "notice") {
-    if (locked("Marking that seen")) return
-    await serverSend("POST", `/workspaces/${workspaceId}/task-requests/${id}/seen`, { part })
-    await qc.invalidateQueries({ queryKey: ["task-requests"] })
+  async function seenRequest(id: string, part: "result" | "notice") {
+    const key = part === "result" ? `result:${id}` : `notice-request:${id}`
+    if (locked("Marking that seen")) {
+      settle(key, "Seen")
+      return
+    }
+    try {
+      await serverSend("POST", `/workspaces/${workspaceId}/task-requests/${id}/seen`, { part })
+      await qc.invalidateQueries({ queryKey: ["task-requests"] })
+      settle(key, "Seen")
+    } catch (error) {
+      toast.error((error as Error).message)
+    }
   }
 
+  if (tasksQuery.isLoading) return <LoadingBlock />
+  if (tasksQuery.error) return <ErrorText message={tasksQuery.error.message} />
+
   return (
-    <div className="mb-6 space-y-6">
-      {data.incoming.length ? (
-        <section className="space-y-3">
-          <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Requests for your assistants</h2>
-          {data.incoming.map((row) => (
-            <article key={row.id} className="space-y-3 rounded-lg border p-3">
-              <div>
-                <h3 className="text-sm font-medium">{row.title}</h3>
-                <p className="mt-1 text-sm text-muted-foreground">{row.requester_name} asked {row.target_name}</p>
-                <p className="mt-2 text-sm whitespace-pre-wrap">{row.brief}</p>
-              </div>
-              {noteFor === row.id ? (
-                <Textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="Optional note" />
-              ) : null}
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <Button className="w-full sm:w-auto" disabled={busy} onClick={() => void decide(row.id, "approve")}>Approve</Button>
-                <Button className="w-full sm:w-auto" variant="outline" disabled={busy} onClick={() => noteFor === row.id ? void decide(row.id, "decline") : setNoteFor(row.id)}>
-                  {noteFor === row.id ? "Decline with note" : "Decline"}
-                </Button>
-              </div>
-            </article>
+    <div>
+      <PageHeader title="Inbox" description="A list of messages and approvals. Open one to read it. J and K move, A approves a task, R asks for changes." />
+      <div className="mb-3 flex gap-2 overflow-x-auto" role="tablist" aria-label="Inbox filters">
+        {TABS.map((item) => (
+          <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={cn("min-h-11 shrink-0 rounded-full border px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", tab === item.id && "border-foreground bg-accent")} onClick={() => show({ tab: item.id, item: null })}>
+            {item.label} ({counts[item.id]})
+          </button>
+        ))}
+      </div>
+      <div className={cn("md:grid md:grid-cols-[minmax(18rem,24rem)_minmax(0,1fr)] md:gap-4", open && !desktop && "hidden")}>
+        <ul className="divide-y overflow-hidden rounded-lg border" aria-label="Inbox">
+          {visible.length === 0 ? <li className="p-4 text-sm text-muted-foreground">Nothing in this tab.</li> : visible.map((item) => (
+            <li key={item.id}>
+              <button type="button" aria-current={open?.id === item.id ? "true" : undefined} className={cn("flex h-16 w-full items-center gap-3 px-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", open?.id === item.id && "bg-accent")} onClick={() => show({ item: item.id })}>
+                <span className="relative shrink-0">
+                  <AgentAvatar name={item.sender} avatarUrl={item.avatarUrl} seed={item.seed} size="md" />
+                  {!item.read ? <span className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-primary" aria-hidden /> : null}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-baseline gap-2">
+                    <span className={cn("min-w-0 flex-1 truncate text-sm", !item.read && "font-semibold")}>{item.title}</span>
+                    <span className="shrink-0 text-xs text-muted-foreground">{item.at ? timeAgo(item.at) : ""}</span>
+                  </span>
+                  <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                    <span className="shrink-0">{item.sender}</span>
+                    <span className="shrink-0 rounded-full border px-1.5">{item.kind === "approval" ? "Approval" : "Message"}</span>
+                    {item.pending ? <span className="shrink-0 rounded-full bg-amber-100 px-1.5 text-amber-950 dark:bg-amber-950 dark:text-amber-100">Action required</span> : null}
+                    {item.status ? <span className="shrink-0 rounded-full bg-muted px-1.5">{item.status}</span> : null}
+                    <span className="truncate">{item.preview}</span>
+                  </span>
+                </span>
+              </button>
+            </li>
           ))}
+        </ul>
+        <section className="mt-4 hidden min-h-64 rounded-lg border p-4 md:mt-0 md:block" aria-label="Message">
+          {open ? <InboxDetail item={open} busy={busy} note={note} setNote={setNote} onApproveTask={(task) => void approve(task)} onChanges={(task) => { setChangesFor(task); setNote("") }} onDismiss={(task) => void dismissDelivery(task)} onApproveKnowledge={(id) => void approveKnowledge(id)} onDecide={(id, action) => void decideRequest(id, action)} onSeen={(id, part) => void seenRequest(id, part)} onApprovalDone={(id, status) => settle(`approval:${id}`, status)} /> : <p className="text-sm text-muted-foreground">Select a message.</p>}
+        </section>
+      </div>
+      {open && !desktop ? (
+        <section aria-label="Message">
+          <button type="button" className="mb-3 inline-flex min-h-11 items-center gap-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => show({ item: null })}>
+            <ArrowLeft className="size-4" /> Back
+          </button>
+          <InboxDetail item={open} busy={busy} note={note} setNote={setNote} onApproveTask={(task) => void approve(task)} onChanges={(task) => { setChangesFor(task); setNote("") }} onDismiss={(task) => void dismissDelivery(task)} onApproveKnowledge={(id) => void approveKnowledge(id)} onDecide={(id, action) => void decideRequest(id, action)} onSeen={(id, part) => void seenRequest(id, part)} onApprovalDone={(id, status) => settle(`approval:${id}`, status)} />
         </section>
       ) : null}
-      {data.waiting.length ? (
-        <section className="space-y-3">
-          <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Waiting on an owner</h2>
-          {data.waiting.map((row) => (
-            <article key={row.id} className="rounded-lg border p-3">
-              <h3 className="text-sm font-medium">{row.title}</h3>
-              <p className="mt-1 text-sm text-muted-foreground">Waiting on {row.owner_name}. {row.target_name} has not been asked yet.</p>
-              <p className="mt-2 text-sm whitespace-pre-wrap">{row.brief}</p>
-            </article>
-          ))}
-        </section>
+      {visible.length === 0 && tab === "all" ? <div className="mt-4"><EmptyState title="Nothing is waiting" body="When an assistant needs a decision, it lands here." action={{ label: "Open the board", to: paths.board }} /></div> : null}
+      <ResponsiveDialog open={Boolean(changesFor)} onOpenChange={(open) => !open && setChangesFor(null)} title="Request changes" description="The task goes back to the assistant with your note.">
+        <Textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="What should change?" />
+        <Button className="mt-3 w-full" disabled={busy} onClick={() => void sendBack()}>
+          Send back
+        </Button>
+      </ResponsiveDialog>
+    </div>
+  )
+}
+
+function InboxDetail({
+  item,
+  busy,
+  note,
+  setNote,
+  onApproveTask,
+  onChanges,
+  onDismiss,
+  onApproveKnowledge,
+  onDecide,
+  onSeen,
+  onApprovalDone,
+}: {
+  item: Row
+  busy: boolean
+  note: string
+  setNote: (value: string) => void
+  onApproveTask: (task: Task) => void
+  onChanges: (task: Task) => void
+  onDismiss: (task: Task) => void
+  onApproveKnowledge: (id: string) => void
+  onDecide: (id: string, action: "approve" | "decline") => void
+  onSeen: (id: string, part: "result" | "notice") => void
+  onApprovalDone: (id: string, status: string) => void
+}) {
+  const paths = usePaths()
+  const tasks = useTasks()
+  const approvals = useOpenApprovals()
+  const knowledge = usePendingKnowledge()
+  const notices = useServiceNotices()
+  const agents = useAgents()
+  const requests = useTaskRequestInbox()
+  const [idKind, id] = splitId(item.id)
+  const task = (tasks.data ?? []).find((row) => row.id === id)
+  const agent = (agents.data ?? []).find((row) => row.id === (task?.completed_by_agent_id ?? task?.assignee_agent_id ?? task?.last_abandoned_by))
+
+  return (
+    <article>
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-base font-semibold">{item.title}</h2>
+        <span className="rounded-full border px-2 py-0.5 text-xs">{item.kind === "approval" ? "Approval" : "Message"}</span>
+        {item.pending ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-950 dark:bg-amber-950 dark:text-amber-100">Action required</span> : null}
+        {item.status ? <span className="rounded-full bg-muted px-2 py-0.5 text-xs">{item.status}</span> : null}
+      </div>
+      <p className="mt-2 inline-flex items-center gap-2 text-sm text-muted-foreground">
+        <AgentAvatar name={item.sender} avatarUrl={item.avatarUrl} seed={item.seed} size="sm" />
+        {item.sender}
+      </p>
+      {item.status ? <p className="mt-4 text-sm text-muted-foreground">This is marked {item.status.toLowerCase()}. The next item is ready in the list.</p> : null}
+      {!item.status && idKind === "task" && task ? (
+        <div className="mt-4 space-y-4">
+          <MarkdownView content={task.brief} />
+          {task.result_summary ? <MarkdownView content={task.result_summary} /> : null}
+          {(task.abandoned_count ?? 0) >= 3 ? <p className="text-sm text-amber-800">Claimed and not finished {task.abandoned_count} times.</p> : null}
+          <Link className="inline-flex min-h-11 items-center text-sm underline" to={paths.task(task.id)}>Open the full task</Link>
+          {task.system_kind === "design_system_build" ? <Link className="inline-flex min-h-11 items-center text-sm underline" to={`${paths.knowledge}?build=${task.id}`}>Open the draft preview</Link> : null}
+          <div className="grid grid-cols-2 gap-2">
+            <Button disabled={busy} onClick={() => onApproveTask(task)}>Approve</Button>
+            <Button variant="outline" disabled={busy} onClick={() => onChanges(task)}>Request changes</Button>
+          </div>
+        </div>
       ) : null}
-      {data.results.length ? (
-        <section className="space-y-3">
-          <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Result ready</h2>
-          {data.results.map((row) => (
-            <article key={row.id} className="space-y-2 rounded-lg border p-3">
-              <h3 className="text-sm font-medium">{row.title}</h3>
-              <p className="text-sm text-muted-foreground">{row.target_name} finished this.</p>
-              {row.result ? <p className="text-sm whitespace-pre-wrap">{row.result}</p> : null}
-              <Button className="w-full sm:w-auto" variant="outline" onClick={() => void seen(row.id, "result")}>Mark seen</Button>
-            </article>
-          ))}
-        </section>
+      {!item.status && idKind === "delivery" && task ? (
+        <div className="mt-4">
+          <LoopMail task={task} agentName={agent?.name ?? item.sender} avatarUrl={agent?.avatar_url} busy={busy} onAccept={() => onApproveTask(task)} onChanges={() => onChanges(task)} onDismiss={() => onDismiss(task)} />
+        </div>
       ) : null}
-      {data.notices.length ? (
-        <section className="space-y-3">
-          <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Request updates</h2>
-          {data.notices.map((row) => (
-            <article key={row.id} className="space-y-2 rounded-lg border p-3">
-              <h3 className="text-sm font-medium">{row.title}</h3>
-              <p className="text-sm text-muted-foreground">{row.detail}</p>
-              <Button className="w-full sm:w-auto" variant="outline" onClick={() => void seen(row.id, "notice")}>Mark seen</Button>
-            </article>
-          ))}
-        </section>
+      {!item.status && idKind === "approval" ? (
+        <div className="mt-4">
+          <ApprovalCard approval={(approvals.data ?? []).find((row) => row.id === id) ?? { id, summary: item.body, agent_id: null }} agentName={item.sender} avatarUrl={item.avatarUrl} onDone={(status) => onApprovalDone(id, status)} />
+        </div>
       ) : null}
+      {!item.status && idKind === "knowledge" ? (
+        <KnowledgeDetail id={id} versions={knowledge.data ?? []} busy={busy} onApprove={onApproveKnowledge} />
+      ) : null}
+      {!item.status && idKind === "request" ? <RequestDetail id={id} rows={requests.data?.incoming ?? []} note={note} setNote={setNote} busy={busy} onDecide={onDecide} /> : null}
+      {!item.status && idKind === "waiting" ? <MarkdownView content={(requests.data?.waiting ?? []).find((row) => row.id === id)?.brief || item.body} /> : null}
+      {!item.status && idKind === "result" ? (
+        <div className="mt-4 space-y-3">
+          <MarkdownView content={(requests.data?.results ?? []).find((row) => row.id === id)?.result || item.body} />
+          <Button variant="outline" onClick={() => onSeen(id, "result")}>Mark seen</Button>
+        </div>
+      ) : null}
+      {!item.status && idKind === "notice-request" ? (
+        <div className="mt-4 space-y-3">
+          <p className="text-sm">{(requests.data?.notices ?? []).find((row) => row.id === id)?.detail || item.body}</p>
+          <Button variant="outline" onClick={() => onSeen(id, "notice")}>Mark seen</Button>
+        </div>
+      ) : null}
+      {!item.status && idKind === "checkin" ? <CheckInDetail id={id} notices={notices.data ?? []} agents={agents.data ?? []} /> : null}
+      {!item.status && idKind === "stalled" && task ? (
+        <div className="mt-4 space-y-3">
+          <p className="text-sm">This keeps stalling with {item.sender}. They claimed it and didn't finish {task.abandoned_count} times.</p>
+          <MarkdownView content={task.brief} />
+          <Link className="inline-flex min-h-11 items-center text-sm underline" to={paths.task(task.id)}>Open the task</Link>
+        </div>
+      ) : null}
+    </article>
+  )
+}
+
+function splitId(value: string): [string, string] {
+  const index = value.indexOf(":")
+  return [value.slice(0, index), value.slice(index + 1)]
+}
+
+function KnowledgeDetail({ id, versions, busy, onApprove }: { id: string; versions: { id: string; document_id: string; title: string; version: number; summary: string; markdown: string; previous: string; created_by_agent: string | null }[]; busy: boolean; onApprove: (id: string) => void }) {
+  const paths = usePaths()
+  const version = versions.find((item) => item.id === id)
+  if (!version) return <MarkdownView content="" />
+  const diff = lineDiff(version.previous, version.markdown).filter((line) => line.kind !== "same").slice(0, 12)
+  return (
+    <div className="mt-4 space-y-3">
+      <p className="text-sm text-muted-foreground">Version {version.version}. It does not replace the current document until you approve it.</p>
+      <MarkdownView content={version.markdown} />
+      {diff.length ? (
+        <pre className="overflow-x-auto text-xs">
+          {diff.map((line, index) => (
+            <div key={index} className={line.kind === "add" ? "text-emerald-700" : "text-red-700"}>{line.kind === "add" ? "+ " : "− "}{line.text}</div>
+          ))}
+        </pre>
+      ) : null}
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <Button disabled={busy} onClick={() => onApprove(version.id)}>Approve</Button>
+        <Button variant="outline" asChild><Link to={paths.knowledgeDoc(version.document_id)}>Open document</Link></Button>
+      </div>
+    </div>
+  )
+}
+
+function RequestDetail({ id, rows, note, setNote, busy, onDecide }: { id: string; rows: { id: string; title: string; brief: string; requester_name: string; target_name: string }[]; note: string; setNote: (value: string) => void; busy: boolean; onDecide: (id: string, action: "approve" | "decline") => void }) {
+  const request = rows.find((row) => row.id === id)
+  return (
+    <div className="mt-4 space-y-3">
+      <p className="text-sm text-muted-foreground">{request ? `${request.requester_name} asked ${request.target_name}` : ""}</p>
+      <MarkdownView content={request?.brief || ""} />
+      <Textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="Optional note" />
+      <div className="grid grid-cols-2 gap-2">
+        <Button disabled={busy} onClick={() => onDecide(id, "approve")}>Approve</Button>
+        <Button variant="outline" disabled={busy} onClick={() => onDecide(id, "decline")}>Decline</Button>
+      </div>
+    </div>
+  )
+}
+
+function CheckInDetail({ id, notices, agents }: { id: string; notices: { id: string; agent_id: string; kind?: string; headline: string; body: string }[]; agents: { id: string; name: string }[] }) {
+  const paths = usePaths()
+  const notice = notices.find((item) => item.id === id)
+  const agent = agents.find((item) => item.id === notice?.agent_id)
+  if (!notice) return null
+  return (
+    <div className="mt-4 space-y-3">
+      <MarkdownView content={notice.body} />
+      {agent ? <Link className="inline-flex min-h-11 items-center text-sm underline" to={notice.kind === "load" ? paths.agentAnalytics(agent.id) : paths.checkIns(agent.id)}>{notice.kind === "load" ? "See analytics" : "Set up check-ins"}</Link> : null}
     </div>
   )
 }
@@ -519,7 +709,9 @@ function ApprovalCard({
   approval,
   agentName,
   avatarUrl,
+  onDone,
 }: {
+  onDone?: (status: string) => void
   approval: {
     id: string
     summary: string
@@ -547,7 +739,11 @@ function ApprovalCard({
   const chosen = picks.filter((item) => item.selected).length
 
   async function act(kind: "approve" | "respond") {
-    if (locked(kind === "approve" ? "Approving" : "Sending a response")) return
+    const status = kind === "approve" ? "Approved" : "Sent back"
+    if (locked(kind === "approve" ? "Approving" : "Sending a response")) {
+      onDone?.(status)
+      return
+    }
     if (kind === "respond" && !response.trim()) {
       toast.error("Write a response first")
       return
@@ -564,6 +760,7 @@ function ApprovalCard({
       await qc.invalidateQueries({ queryKey: ["loop-approvals"] })
       await qc.invalidateQueries({ queryKey: ["tasks"] })
       toast(kind === "approve" ? "Approved" : "Sent back to the assistant who did this step")
+      onDone?.(status)
     } catch (error) {
       toast.error((error as Error).message)
     } finally {

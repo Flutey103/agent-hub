@@ -68,6 +68,7 @@ async function database(): Promise<PGlite> {
     "supabase/migrations/20261203090000_board_loop_refresh.sql",
     "supabase/migrations/20261203140000_design_build.sql",
     "supabase/migrations/20261203160000_supabase_invites.sql",
+    "supabase/migrations/20261206080000_inbox_reads.sql",
   ]) {
     await db.exec(readFileSync(resolve(root, file), "utf8"));
   }
@@ -108,6 +109,10 @@ test("RLS and hub functions refuse cross-tenant access", { timeout: 120_000 }, a
     "select column_name from information_schema.columns where table_schema = 'public' and table_name = 'tasks' and column_name = 'completed_by_agent_id'",
   );
   assert.equal(completer.rows.length, 1);
+  const inboxReads = await db.query<{ column_name: string }>(
+    "select column_name from information_schema.columns where table_schema = 'public' and table_name = 'inbox_reads' and column_name = 'read_at'",
+  );
+  assert.equal(inboxReads.rows.length, 1);
 
   const again = await db.query<{ id: string }>("select private.provision_personal_workspace($1::uuid) as id", [USER_A]);
   assert.equal(again.rows[0].id, workspaceA.id);
