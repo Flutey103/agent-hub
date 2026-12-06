@@ -15,6 +15,7 @@ import { db, HubError } from "./db.js";
 import { ConfigError } from "./env.js";
 import { addFileComment, listFileComments, setCommentResolved } from "./file-comments.js";
 import { checklistImagesView } from "./checklist-images.js";
+import { listInboxReads, markInboxRead } from "./inbox-reads.js";
 import { approveLoopApproval, archiveLoop, completeHumanTask, createNamedLoop, dismissLoopDelivery, listLoopDetail, listOpenApprovals, requestLoopDeliveryChanges, requestRework, respondToLoopApproval, saveLoopSchedule, saveLoopSteps, setLoopPaused, startLoop } from "./loops.js";
 import { acceptInvite, createInvite, listInvites, listPeople, promoteMember, removeMember, renameWorkspace, resendInvite, revokeInvite } from "./invites.js";
 import { approveTaskRequest, cancelHumanTask, createHumanTask, declineTaskRequest, dismissHumanTask, editHumanTask, finishHumanTask, listTaskRequestsForUser, markTaskRequestSeen, moveHumanTask, requestHumanChanges, sendHumanTaskBack, setTaskArchived, updateAgentFields, withdrawTaskRequest } from "./task-requests.js";
@@ -511,6 +512,29 @@ api.get("/workspaces/:workspaceId/tasks/:taskId/checklist-images", async (c) => 
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
     return c.json(await checklistImagesView(c.req.param("workspaceId"), c.req.param("taskId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/inbox/reads", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json({ reads: await listInboxReads(user.id, c.req.param("workspaceId")) });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/inbox/reads", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    const saved = await markInboxRead(user.id, c.req.param("workspaceId"), typeof body.item_key === "string" ? body.item_key : "");
+    return c.json(saved);
   } catch (error) {
     return toolError(c, error);
   }
