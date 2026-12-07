@@ -35,7 +35,7 @@ export const pricingPlans: PricingPlan[] = [
     cadence: "/mo",
     description: "For an operator running several businesses.",
     highlighted: true,
-    features: ["5 workspaces", "Unlimited agents", "25 loops", "50,000 tool calls a month", "1-year history", "API keys"],
+    features: ["5 workspaces", "Unlimited agents", "25 loops", "50,000 tool calls a month", "1-year history"],
     cta: "Get started",
   },
   {

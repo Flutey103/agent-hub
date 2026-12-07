@@ -72,11 +72,11 @@ Wrangler serves the API, MCP and the built UI on `http://127.0.0.1:43123`. Creat
 npm run agent:key -- claude-creative --workspace personal-0123456789ab
 ```
 
-The key is printed once; only its SHA-256 hash is stored. Revoking it from the Agents page clears the hash.
+The key is printed once; only its SHA-256 hash is stored. The Agents page no longer issues keys. Revoking one that already exists still clears the hash.
 
 ## Connecting agents
 
-**Claude, ChatGPT, or grok.com as a connector.** Paste the MCP URL (`https://<host>/mcp`) into the client's custom connector form. The client discovers OAuth and sends you to `/authorize`. If you are already signed in on this site, the page skips the password form and shows the consent screen: pick a workspace, name the agent (prefilled from the client name), and approve. Otherwise sign in with a password or an email link. The link returns to the same `/authorize` request, which matters when the account has no password. Approving registers a new agent in the workspace. The capability preset defaults to all capabilities. Static `Authorization: Bearer ah_...` keys still work on `/mcp` and on `/api/tools/*` for headless agents and the Grok API. The approval page loads `/oauth-session.js` from the built UI, so it uses the same public Supabase settings as the app.
+**Claude, ChatGPT, or grok.com as a connector.** Paste the MCP URL (`https://<host>/mcp`) into the client's custom connector form. The client discovers OAuth and sends you to `/authorize`. If you are already signed in on this site, the page skips the password form and shows the consent screen: pick a workspace, name the agent (prefilled from the client name), and approve. Otherwise sign in with a password or an email link. The link returns to the same `/authorize` request, which matters when the account has no password. Approving registers a new agent in the workspace. The capability preset defaults to all capabilities. The approval page loads `/oauth-session.js` from the built UI, so it uses the same public Supabase settings as the app.
 
 The approval cookies the OAuth library sets are `__Host-` cookies, so the consent step needs HTTPS. Use the deployed `https://` origin for a real connector. `wrangler dev` on `http://127.0.0.1` can still serve the API and the board.
 
@@ -88,9 +88,9 @@ claude mcp add --transport http agent-hub http://127.0.0.1:43123/mcp --header "A
 
 Then a scheduled routine such as "Open agent-hub, list my tasks, claim the highest priority one and work it to completion" turns Claude into a worker on a timer.
 
-**ChatGPT actions.** Create a Custom GPT with an Action imported from `http://<host>/api/openapi.json` using the Bearer API key, or use the connector flow above.
+**ChatGPT.** Use the connector flow above.
 
-**Grok.** Add the MCP URL as a custom connector, call the REST endpoints with an API key, or let the hub run a headless agent: set `XAI_API_KEY`, mark the agent `headless`, and the runner claims and works matching tasks in that agent's workspace every scheduler tick.
+**Grok.** Add the MCP URL as a custom connector. A headless runner can still claim work for an agent marked `headless`: set `XAI_API_KEY` and the runner works matching tasks in that agent's workspace every scheduler tick.
 
 **Headless mode** is the reliable path for unattended loops. A Cron Trigger every five minutes expires leases, then starts a loop when its schedule is due and no run of that loop is already in progress. Missed windows become one run, not a backlog. Agents see that run's step on `list_my_tasks` and cannot start a loop themselves. The same starter runs when an agent checks in, so a due loop still opens if the cron tick was missed. Each headless agent then claims and works one task through its provider's API with the hub tools attached. Anthropic agents use `claude-opus-5-5` by default; OpenAI and xAI agents use the model on the agent row. Deploy steps and the secret list are in [DEPLOY.md](DEPLOY.md).
 

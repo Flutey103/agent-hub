@@ -43,12 +43,12 @@ export const CONNECTOR_CARDS: { id: ConnectorId; name: string; steps: string[] }
   {
     id: "grok",
     name: "Grok",
-    steps: ["On grok.com, add the MCP URL as a custom connector.", "Or call the REST tools with an API key as Authorization: Bearer ah_….", "Approve the connector if the browser asks."],
+    steps: ["On grok.com, add the MCP URL as a custom connector.", "Approve the connector if the browser asks."],
   },
   {
     id: "grok-bot",
     name: "Grok Bot",
-    steps: ["In the Grok Bot app, add the MCP URL as a custom connector.", "Or call the REST tools with an API key as Authorization: Bearer ah_….", "Approve the assistant when the hub asks."],
+    steps: ["In the Grok Bot app, add the MCP URL as a custom connector.", "Approve the assistant when the hub asks."],
   },
 ]
 
