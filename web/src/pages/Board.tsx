@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { Archive, ArchiveRestore, Check, CircleCheck, MessageSquare, Paperclip, Plus } from "lucide-react"
+import { Archive, ArchiveRestore, Check, ChevronDown, CircleCheck, MessageSquare, Paperclip, Plus } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
@@ -17,13 +17,14 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverSend } from "@/lib/api"
 import { demoBoardFiles } from "@/lib/demo-data"
-import { useActivity, useAgents, useBoardEvents, useBoardTasks, useLoopRuns, useLoopSteps, useLoops, useOpenApprovals, useSystemTasks, useTasks, useWorkSignals, type WorkSignals } from "@/lib/queries"
+import { useActivity, useAgents, useBoardEvents, useBoardTasks, useKnowledgeLibrary, useLoopRuns, useLoopSteps, useLoops, useOpenApprovals, useSystemTasks, useTasks, useWorkSignals, type WorkSignals } from "@/lib/queries"
 import { approveTask, cancelTask, refreshWork, requestTaskChanges, usePreviewLock } from "@/lib/task-actions"
 import { PRIORITY_LABEL, type Agent, type BoardTask, type BoardTaskSource, type Task } from "@/lib/types"
 import { cn, usePageTitle } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
 
 const FILTER_KEY = "agent-hub.board-filters"
+const FILTERS_OPEN_KEY = "agent-hub.board-filters-open"
 const KIND_OPTIONS = [
   { value: "any", label: "Any kind" },
   { value: "task", label: "Task" },
@@ -59,7 +60,6 @@ export default function BoardPage() {
   const signals = useWorkSignals()
   const agents = useAgents()
   const [params, setParams] = useSearchParams()
-  const [filtersOpen, setFiltersOpen] = useState(false)
   const [mobileColumn, setMobileColumn] = useState<BoardColumnId>("todo")
   const [selected, setSelected] = useState<BoardTask | null>(null)
   const tasks = tasksQuery.data ?? []
@@ -307,16 +307,14 @@ export default function BoardPage() {
         <Metric label="Done by you" value={weeks.thisWeek.humanCompleted} />
       </section>
       {eventsQuery.error ? <ErrorText message={eventsQuery.error.message} /> : null}
-      {userId ? <div className="mb-4"><KnowledgeLinks entityType="board" entityId={userId} inherit={["workspace"]} title="Knowledge on this board" /></div> : null}
       <FilterBar
         filters={filters}
         cards={cards}
         agents={agents.data ?? []}
         loops={loops.data ?? []}
-        open={filtersOpen}
-        onOpenChange={setFiltersOpen}
         onChange={setFilters}
       />
+      {userId ? <BoardAdvanced userId={userId} /> : null}
       <ColumnScroller controls={false} className="mb-3 md:hidden" contentClassName="flex gap-2">
         {(filters.status === "any" ? BOARD_COLUMNS : columns).map((column) => (
           <button
@@ -598,24 +596,32 @@ function WorkCardView({
   )
 }
 
+function filtersOpenStorageKey(userId: string | null) {
+  return `${FILTERS_OPEN_KEY}.${userId ?? "local"}`
+}
+
 function FilterBar({
   filters,
   cards,
   agents,
   loops,
-  open,
-  onOpenChange,
   onChange,
 }: {
   filters: BoardFilters
   cards: WorkCard[]
   agents: Agent[]
   loops: { id: string; name: string }[]
-  open: boolean
-  onOpenChange: (open: boolean) => void
   onChange: (filters: BoardFilters) => void
 }) {
   const { email, userId, displayName, avatarUrl } = useWorkspace()
+  const openKey = filtersOpenStorageKey(userId)
+  const [open, setOpen] = useState(() => {
+    try {
+      return localStorage.getItem(openKey) === "1"
+    } catch {
+      return false
+    }
+  })
   const me = displayName || personName(email)
   const assigneeOptions = [
     { value: "any", label: `Anyone (${countFor(cards, filters, "assignee", "any")})` },
@@ -627,49 +633,72 @@ function FilterBar({
   const hidden = hiddenByFilters(cards, filters)
   function clearFilters() {
     onChange(EMPTY_FILTERS)
-    onOpenChange(false)
+  }
+  function toggleOpen() {
+    setOpen((current) => {
+      const next = !current
+      try {
+        localStorage.setItem(openKey, next ? "1" : "0")
+      } catch {
+        // The toggle still applies when storage is unavailable.
+      }
+      return next
+    })
   }
   const clearLabel = `Clear filters (${active.length})`
-  const fields = (
-    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-      <div className="flex gap-2 sm:col-span-2 lg:col-span-3">
-        <Input className="min-w-0 flex-1" value={filters.q} onChange={(event) => onChange({ ...filters, q: event.target.value })} placeholder="Search" aria-label="Search the board" />
-        <Button type="button" variant={filters.view === "archived" ? "secondary" : "outline"} className="shrink-0" onClick={() => onChange({ ...filters, view: filters.view === "archived" ? "active" : "archived" })}>
-          Archived
-        </Button>
-        {active.length > 0 ? <Button type="button" className="shrink-0" onClick={clearFilters}>{clearLabel}</Button> : null}
-      </div>
-      <Select value={filters.assignee} onValueChange={(assignee) => onChange({ ...filters, assignee })} options={assigneeOptions} />
-      <Select value={filters.kind} onValueChange={(kind) => onChange({ ...filters, kind })} options={KIND_OPTIONS.map((option) => ({ ...option, label: `${option.label} (${countFor(cards, filters, "kind", option.value)})` }))} />
-      <Select value={filters.loop} onValueChange={(loop) => onChange({ ...filters, loop })} options={[{ value: "any", label: `Any loop (${countFor(cards, filters, "loop", "any")})` }, ...loops.map((loop) => ({ value: loop.id, label: `${loop.name} (${countFor(cards, filters, "loop", loop.id)})` }))]} />
-      <Select value={filters.status} onValueChange={(status) => onChange({ ...filters, status })} options={[{ value: "any", label: `Any column (${cards.length})` }, ...BOARD_COLUMNS.map((column) => ({ value: column.id, label: `${column.label} (${countFor(cards, filters, "status", column.id)})` }))]} />
-      <Select value={filters.priority} onValueChange={(priority) => onChange({ ...filters, priority })} options={[{ value: "any", label: "Any priority" }, ...Object.entries(PRIORITY_LABEL).map(([value, label]) => ({ value, label: `${label} (${countFor(cards, filters, "priority", value)})` }))]} />
-      <Select value={filters.due} onValueChange={(due) => onChange({ ...filters, due })} options={[{ value: "any", label: "Any due date" }, { value: "overdue", label: `Overdue (${countFor(cards, filters, "due", "overdue")})` }, { value: "week", label: `Due this week (${countFor(cards, filters, "due", "week")})` }, { value: "none", label: `No due date (${countFor(cards, filters, "due", "none")})` }]} />
-    </div>
-  )
   return (
     <div className="mb-4 space-y-2">
-      <div className="hidden md:block">{fields}</div>
-      <div className="flex flex-wrap gap-2 md:hidden">
-        {active.length > 0 ? <Button type="button" className="shrink-0" onClick={clearFilters}>{clearLabel}</Button> : null}
-        <Button type="button" variant={filters.view === "archived" ? "secondary" : "outline"} onClick={() => onChange({ ...filters, view: filters.view === "archived" ? "active" : "archived" })}>Archived</Button>
-        <Button variant="outline" onClick={() => onOpenChange(true)}>Filters{active.length ? ` (${active.length})` : ""}</Button>
-        {active.map((key) => (
-          <button key={key} type="button" className="min-h-11 rounded-full border px-3 text-sm" onClick={() => onChange({ ...filters, [key]: EMPTY_FILTERS[key] })}>
-            Clear {key}
-          </button>
-        ))}
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" aria-expanded={open} aria-controls="board-filters-panel" onClick={toggleOpen}>
+          {active.length ? `Filters · ${active.length}` : "Filters"}
+          <ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} aria-hidden />
+        </Button>
+        <Button type="button" variant={filters.view === "archived" ? "secondary" : "outline"} onClick={() => onChange({ ...filters, view: filters.view === "archived" ? "active" : "archived" })}>
+          Archived
+        </Button>
+        {active.length > 0 ? <Button type="button" onClick={clearFilters}>{clearLabel}</Button> : null}
+      </div>
+      <div id="board-filters-panel" hidden={!open} className={cn("gap-2 sm:grid-cols-2 lg:grid-cols-3", open ? "grid" : "hidden")}>
+        <Input className="min-w-0 sm:col-span-2 lg:col-span-3" value={filters.q} onChange={(event) => onChange({ ...filters, q: event.target.value })} placeholder="Search" aria-label="Search the board" />
+        <Select value={filters.assignee} onValueChange={(assignee) => onChange({ ...filters, assignee })} options={assigneeOptions} />
+        <Select value={filters.kind} onValueChange={(kind) => onChange({ ...filters, kind })} options={KIND_OPTIONS.map((option) => ({ ...option, label: `${option.label} (${countFor(cards, filters, "kind", option.value)})` }))} />
+        <Select value={filters.loop} onValueChange={(loop) => onChange({ ...filters, loop })} options={[{ value: "any", label: `Any loop (${countFor(cards, filters, "loop", "any")})` }, ...loops.map((loop) => ({ value: loop.id, label: `${loop.name} (${countFor(cards, filters, "loop", loop.id)})` }))]} />
+        <Select value={filters.status} onValueChange={(status) => onChange({ ...filters, status })} options={[{ value: "any", label: `Any column (${cards.length})` }, ...BOARD_COLUMNS.map((column) => ({ value: column.id, label: `${column.label} (${countFor(cards, filters, "status", column.id)})` }))]} />
+        <Select value={filters.priority} onValueChange={(priority) => onChange({ ...filters, priority })} options={[{ value: "any", label: "Any priority" }, ...Object.entries(PRIORITY_LABEL).map(([value, label]) => ({ value, label: `${label} (${countFor(cards, filters, "priority", value)})` }))]} />
+        <Select value={filters.due} onValueChange={(due) => onChange({ ...filters, due })} options={[{ value: "any", label: "Any due date" }, { value: "overdue", label: `Overdue (${countFor(cards, filters, "due", "overdue")})` }, { value: "week", label: `Due this week (${countFor(cards, filters, "due", "week")})` }, { value: "none", label: `No due date (${countFor(cards, filters, "due", "none")})` }]} />
       </div>
       {hidden > 0 ? (
         <p className="text-sm text-muted-foreground" role="status">
           Some tasks are hidden by filters.{" "}
-          <button type="button" className="font-medium text-foreground underline underline-offset-2" onClick={clearFilters}>Clear filters</button>.
+          <button type="button" className="inline-flex min-h-11 items-center font-medium text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={clearFilters}>Clear filters</button>.
         </p>
       ) : null}
-      <ResponsiveDialog open={open} onOpenChange={onOpenChange} title="Filters" description="These stay in the link, so you can share this view.">
-        {fields}
-      </ResponsiveDialog>
     </div>
+  )
+}
+
+function BoardAdvanced({ userId }: { userId: string }) {
+  const library = useKnowledgeLibrary()
+  const documents = library.data?.documents ?? []
+  const attached = (library.data?.associations ?? []).filter((item) => item.entity_type === "board" && item.entity_id === userId && documents.some((document) => document.id === item.document_id))
+  const [open, setOpen] = useState(false)
+  const hint = attached.length === 0 ? "Advanced" : `Advanced · ${attached.length} ${attached.length === 1 ? "document" : "documents"}`
+  return (
+    <section className="mb-4">
+      <button
+        type="button"
+        className="inline-flex min-h-11 items-center gap-2 rounded-md px-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        aria-expanded={open}
+        aria-controls="board-advanced-panel"
+        onClick={() => setOpen((current) => !current)}
+      >
+        <ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} aria-hidden />
+        {hint}
+      </button>
+      <div id="board-advanced-panel" hidden={!open} className={cn("mt-2", !open && "hidden")}>
+        <KnowledgeLinks entityType="board" entityId={userId} inherit={["workspace"]} title="Knowledge on this board" />
+      </div>
+    </section>
   )
 }
 
