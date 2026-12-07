@@ -51,6 +51,7 @@ interface VersionRow {
   agent_id: string | null;
   created_at: string;
   status?: string | null;
+  build_task_id?: string | null;
 }
 
 interface AssetRow {
@@ -77,7 +78,7 @@ export interface DesignLogo extends LogoCatalogueItem {
 }
 
 async function versionsFor(workspaceId: string): Promise<VersionRow[]> {
-  const listed = await db.from("design_system_versions").select("id, design_system_id, version, schema_version, payload, source, agent_id, created_at, status").eq("workspace_id", workspaceId).order("version", { ascending: false });
+  const listed = await db.from("design_system_versions").select("id, design_system_id, version, schema_version, payload, source, agent_id, created_at, status, build_task_id").eq("workspace_id", workspaceId).order("version", { ascending: false });
   if (listed.error) throw new HubError(listed.error.message, 500);
   return (listed.data ?? []) as VersionRow[];
 }
@@ -128,20 +129,57 @@ export async function listDesignSystems(workspaceId: string) {
   if (systems.error) throw new HubError(systems.error.message, 500);
   const versions = await versionsFor(workspaceId);
   const assets = await assetsFor(workspaceId);
+  const taskIds = versions.map((row) => row.build_task_id).filter((id): id is string => Boolean(id));
+  const taskRows = taskIds.length ? await db.from("tasks").select("id, status").in("id", taskIds) : { data: [], error: null };
+  if (taskRows.error) throw new HubError(taskRows.error.message, 500);
+  const taskStatus = new Map(((taskRows.data ?? []) as { id: string; status: string }[]).map((row) => [row.id, row.status]));
   return ((systems.data ?? []) as SystemRow[]).map((system) => {
     const history = versions.filter((row) => row.design_system_id === system.id && (!row.status || row.status === "published"));
     const latest = history[0] ?? null;
     const previous = history[1] ?? null;
     const diff = latest ? tokenDiff(previous?.payload ?? null, latest.payload) : { added: [], removed: [] };
+    const open = versions.filter((row) => row.design_system_id === system.id && row.status && row.status !== "published" && row.status !== "discarded");
+    const building = open.some((row) => row.build_task_id && ["queued", "claimed"].includes(taskStatus.get(row.build_task_id) ?? ""));
+    const reviewStatus = building ? "building" : open.some((row) => row.status === "in_review") ? "awaiting" : open.some((row) => row.status === "draft") ? "draft" : null;
+    const openVersion = open[0] ?? null;
     return {
       ...system,
       latest: latest ? { id: latest.id, version: latest.version, schema_version: latest.schema_version, payload: latest.payload, source: latest.source, agent_id: latest.agent_id, created_at: latest.created_at } : null,
       previous: previous ? { version: previous.version, payload: previous.payload } : null,
       diff,
+      review_status: reviewStatus,
+      open_version: openVersion ? { id: openVersion.id, status: openVersion.status ?? "draft", build_task_id: openVersion.build_task_id ?? null } : null,
       logos: presentLogos(assets.filter((asset) => asset.design_system_id === system.id && asset.kind === "logo").map(toLogo)),
       assets: assets.filter((asset) => asset.design_system_id === system.id && asset.kind !== "logo").map(({ storage_path: _path, ...asset }) => asset),
     };
   });
+}
+
+export async function setDefaultDesignSystem(input: { userId: string; workspaceId: string; id: string }) {
+  await requireWorkspaceAdmin(input.userId, input.workspaceId);
+  const found = await db.from("design_systems").select("id").eq("id", input.id).eq("workspace_id", input.workspaceId).maybeSingle();
+  if (found.error) throw new HubError(found.error.message, 500);
+  if (!found.data) throw new HubError("Design system not found", 404);
+  const cleared = await db.from("design_systems").update({ is_default: false }).eq("workspace_id", input.workspaceId).eq("is_default", true);
+  if (cleared.error) throw new HubError(cleared.error.message, 500);
+  const saved = await db.from("design_systems").update({ is_default: true, updated_at: new Date().toISOString() }).eq("id", input.id).eq("workspace_id", input.workspaceId);
+  if (saved.error) throw new HubError(saved.error.message, 500);
+  return { ok: true };
+}
+
+export async function deleteDesignSystem(input: { userId: string; workspaceId: string; id: string }) {
+  await requireWorkspaceAdmin(input.userId, input.workspaceId);
+  const existing = await db.from("design_systems").select("id").eq("id", input.id).eq("workspace_id", input.workspaceId).maybeSingle();
+  if (existing.error) throw new HubError(existing.error.message, 500);
+  if (!existing.data) throw new HubError("Design system not found", 404);
+  const assets = await db.from("design_assets").select("storage_path").eq("design_system_id", input.id).eq("workspace_id", input.workspaceId);
+  if (assets.error) throw new HubError(assets.error.message, 500);
+  const removed = await db.from("design_systems").delete().eq("id", input.id).eq("workspace_id", input.workspaceId);
+  if (removed.error) throw new HubError(removed.error.message, 500);
+  for (const asset of (assets.data ?? []) as { storage_path?: string }[]) {
+    if (asset.storage_path) await removeLoopObject(asset.storage_path);
+  }
+  return { ok: true };
 }
 
 async function ensureSystem(workspaceId: string, name: string, id?: string | null): Promise<SystemRow> {

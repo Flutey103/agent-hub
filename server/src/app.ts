@@ -26,7 +26,7 @@ import { clearSessionCookie, sessionCookie } from "./session-cookie.js";
 import { deleteWorkspaceTask } from "./tasks-admin.js";
 import { issueSelfTask, selfTaskTemplates } from "./capability-sync.js";
 import { approveCrossOwnerDelegate, closeConversation, conversationForUser, decideApproval, deleteGrant, listConversationsForUser, listGrants, replyAsUser, upsertGrant } from "./agent-messages.js";
-import { deleteDesignLogo, issueDesignShare, listDesignSystems, reorderDesignLogos, saveDesignLogo, saveDesignSystem, updateDesignLogo } from "./design-systems.js";
+import { deleteDesignLogo, deleteDesignSystem, issueDesignShare, listDesignSystems, reorderDesignLogos, saveDesignLogo, saveDesignSystem, setDefaultDesignSystem, updateDesignLogo } from "./design-systems.js";
 import { createDesignBuild, publishDesignBuild, readDesignVersion } from "./design-build.js";
 import {
   addKnowledgeVersion,
@@ -1045,6 +1045,26 @@ api.get("/workspaces/:workspaceId/design-systems", async (c) => {
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
     return c.json({ systems: await listDesignSystems(c.req.param("workspaceId")) });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/design-systems/:systemId/default", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await setDefaultDesignSystem({ userId: user.id, workspaceId: c.req.param("workspaceId"), id: c.req.param("systemId") }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.delete("/workspaces/:workspaceId/design-systems/:systemId", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await deleteDesignSystem({ userId: user.id, workspaceId: c.req.param("workspaceId"), id: c.req.param("systemId") }));
   } catch (error) {
     return toolError(c, error);
   }

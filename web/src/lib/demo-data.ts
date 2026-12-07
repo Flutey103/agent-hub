@@ -587,11 +587,13 @@ export const demoDesignSystems = [
     name: "Northwind (sample)",
     slug: "northwind",
     is_default: true,
+    review_status: null as null | "building" | "awaiting" | "draft",
+    open_version: null as null | { id: string; status: string; build_task_id: string | null },
     updated_at: ago(2 * 60 * minute),
     latest: { id: "dsv-2", version: 2, schema_version: 1, payload: sampleTokens, source: "agent" as const, agent_id: "agent-claude", created_at: ago(2 * 60 * minute) },
     previous: { version: 1, payload: earlierTokens },
     diff: tokenDiff(earlierTokens, sampleTokens),
-    assets: [],
+    assets: [] as { id: string; name: string; kind: string; url: string }[],
     logos: [
       {
         id: "logo-primary",
@@ -650,6 +652,38 @@ export const demoDesignSystems = [
         url: sampleLogo("N", "#b45309"),
       },
     ],
+  },
+  {
+    id: "ds-field",
+    name: "Field notes",
+    slug: "field-notes",
+    is_default: false,
+    review_status: "draft" as null | "building" | "awaiting" | "draft",
+    open_version: { id: "dsv-field-draft", status: "draft", build_task_id: null },
+    updated_at: ago(60 * minute),
+    latest: {
+      id: "dsv-field",
+      version: 1,
+      schema_version: 1,
+      payload: {
+        ...sampleTokens,
+        colors: {
+          ...sampleTokens.colors,
+          brand: [
+            { name: "primary", light: "#1d4ed8", dark: "#93c5fd" },
+            { name: "accent", light: "#0f766e", dark: "#5eead4" },
+          ],
+        },
+        components: [],
+      },
+      source: "manual" as const,
+      agent_id: null,
+      created_at: ago(60 * minute),
+    },
+    previous: null,
+    diff: { added: [] as string[], removed: [] as string[] },
+    assets: [] as { id: string; name: string; kind: string; url: string }[],
+    logos: [],
   },
 ]
 
