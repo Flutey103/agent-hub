@@ -9,11 +9,9 @@ import { AvatarUpload } from "@/components/avatar-upload"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
 import { CONNECTOR_CARDS, connectorFor } from "../../../shared/connectors"
-import { CAPABILITY_PRESETS } from "@/lib/capabilities"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { Button } from "@/components/ui/button"
 import { Field, Input } from "@/components/ui/input"
-import { Select } from "@/components/ui/menu"
 import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverPost, serverSend } from "@/lib/api"
 import type { SelfTaskId } from "../../../shared/capability-report"
@@ -64,14 +62,7 @@ export default function AgentsPage() {
   const activity = useActivity(80)
   const endpoint = mcpEndpoint()
   const [copied, setCopied] = useState(false)
-  const [name, setName] = useState("")
-  const [provider, setProvider] = useState("other")
-  const [mode, setMode] = useState("connected")
-  const [preset, setPreset] = useState("all")
-  const [extra, setExtra] = useState("")
-  const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [issued, setIssued] = useState<{ name: string; apiKey: string } | null>(null)
   const [profile, setProfile] = useState<Agent | null>(null)
   const [revoke, setRevoke] = useState<Agent | null>(null)
   const [removeAgent, setRemoveAgent] = useState<Agent | null>(null)
@@ -96,29 +87,6 @@ export default function AgentsPage() {
     await navigator.clipboard.writeText(text)
     setCopied(true)
     window.setTimeout(() => setCopied(false), 1500)
-  }
-
-  async function createKey(event: FormEvent) {
-    event.preventDefault()
-    if (locked("Creating a key")) return
-    setBusy(true)
-    setError(null)
-    try {
-      const created = await serverSend<{ agent: { name: string }; api_key: string }>("POST", `/workspaces/${workspaceId}/api-keys`, {
-        name,
-        provider,
-        mode,
-        preset,
-        capabilities: extra.split(",").map((item) => item.trim()).filter(Boolean),
-      })
-      setIssued({ name: created.agent.name, apiKey: created.api_key })
-      setName("")
-      await qc.invalidateQueries({ queryKey: ["agents"] })
-    } catch (createError) {
-      setError((createError as Error).message)
-    } finally {
-      setBusy(false)
-    }
   }
 
   async function confirmRevoke() {
@@ -198,7 +166,7 @@ export default function AgentsPage() {
     <div className="space-y-4">
       <PageHeader
         title="Agents"
-        description="Connect a chat assistant with the MCP URL, or issue a revocable API key."
+        description="Connect a chat assistant with the MCP URL. You'll approve it and choose this workspace."
         actions={
           canBackfill ? (
             <Button variant="outline" onClick={() => void refreshIcons()}>
@@ -217,48 +185,7 @@ export default function AgentsPage() {
           </Button>
         </div>
         <ConnectorCards agents={rows} onOpen={setProfile} />
-      </section>
-
-      <section className="space-y-3 rounded-lg border p-4">
-        <h2 className="font-medium">API keys</h2>
-        <p className="text-sm text-muted-foreground">A key is shown once and stored only as a hash. Revoking it stops that key immediately. The key belongs to the product connection, not one workspace.</p>
-        {canAdmin ? (
-        <form className="grid gap-2 sm:grid-cols-2" onSubmit={createKey}>
-          <Field label="Name">
-            <Input value={name} onChange={(event) => setName(event.target.value)} required maxLength={80} />
-          </Field>
-          <Field label="Provider">
-            <Select value={provider} onValueChange={setProvider} options={[{ value: "anthropic", label: "Anthropic" }, { value: "openai", label: "OpenAI" }, { value: "xai", label: "xAI" }, { value: "other", label: "Other" }]} />
-          </Field>
-          <Field label="Mode">
-            <Select value={mode} onValueChange={setMode} options={[{ value: "connected", label: "Connected" }, { value: "headless", label: "Headless" }]} />
-          </Field>
-          <Field label="Capabilities">
-            <Select value={preset} onValueChange={setPreset} options={CAPABILITY_PRESETS.map((item) => ({ value: item.id, label: item.label }))} />
-          </Field>
-          <div className="sm:col-span-2">
-            <Field label="Extra capabilities" hint="Optional, comma separated">
-              <Input value={extra} onChange={(event) => setExtra(event.target.value)} />
-            </Field>
-          </div>
-          <Button type="submit" className="sm:col-span-2 sm:w-fit" disabled={busy}>
-            {busy ? "Creating…" : "Create API key"}
-          </Button>
-        </form>
-        ) : (
-          <p className="text-sm text-muted-foreground">Only an owner or admin can add an assistant to this workspace.</p>
-        )}
         {error ? <p className="text-sm text-destructive">{error}</p> : null}
-        {issued ? (
-          <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-800 dark:bg-amber-950/40">
-            <p className="font-medium">Key for {issued.name}</p>
-            <p className="mt-1 text-muted-foreground">Copy it now. It will not be shown again.</p>
-            <code className="mt-2 block overflow-wrap-anywhere rounded bg-background px-2 py-2">{issued.apiKey}</code>
-            <Button className="mt-2" variant="outline" onClick={() => void navigator.clipboard.writeText(issued.apiKey)}>
-              Copy key
-            </Button>
-          </div>
-        ) : null}
       </section>
 
       <ResponsiveDialog open={Boolean(liveProfile)} onOpenChange={(open) => !open && setProfile(null)} title={liveProfile?.name ?? "Assistant"} description="Status, capabilities and recent actions.">

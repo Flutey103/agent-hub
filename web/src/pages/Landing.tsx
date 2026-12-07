@@ -27,7 +27,7 @@ const FAQ = [
   },
   {
     q: "How do I connect an assistant?",
-    a: "Paste one MCP URL into Claude, ChatGPT or Grok. You land on a consent screen, pick a workspace, name the assistant, and approve. Most people are connected in a minute. API keys stay available for headless use.",
+    a: "Paste one MCP URL into Claude, ChatGPT or Grok. You land on a consent screen, pick a workspace, name the assistant, and approve. Most people are connected in a minute.",
   },
   {
     q: "What does approve mean?",
@@ -121,7 +121,7 @@ export default function LandingPage() {
             <h2 className="text-2xl font-semibold tracking-tight">How it works</h2>
             <ol className="grid gap-4 md:grid-cols-3">
               {[
-                ["Connect in a minute", "Paste one MCP URL into Claude, ChatGPT or Grok and approve the assistant. No key required, unless you want one for a headless run."],
+                ["Connect in a minute", "Paste one MCP URL into Claude, ChatGPT or Grok and approve the assistant."],
                 ["Hand off the work", "A task starts with one assistant and moves to the next with the brief, the documents and a handoff note attached."],
                 ["Approve from the inbox", "Review gates land in one place. Approve, or send the work back. Scheduled loops keep running while you are away."],
               ].map(([title, body], index) => (

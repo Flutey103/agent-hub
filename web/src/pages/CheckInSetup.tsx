@@ -196,7 +196,7 @@ function stepsFor(tab: TabId): string[] {
     return ["In Cursor, add this hub as an MCP server for a cloud agent.", "Create an automation at the same cadence and use the prompt as its instruction.", "Run the automation once now as the test check-in."]
   }
   if (tab === "cron") {
-    return ["Schedule cron or a GitHub Actions workflow at the same cadence.", "Have the job call the hub MCP endpoint with this assistant's key and the prompt.", "Trigger the job once now as the test check-in."]
+    return ["Schedule cron or a GitHub Actions workflow at the same cadence.", "Have the job call this hub's MCP tools as that assistant, using the prompt.", "Trigger the job once now as the test check-in."]
   }
   return ["Put the prompt on whatever scheduler you already use, at the same cadence.", "The assistant must be able to call this hub's MCP tools.", "Send the prompt once now as the test check-in."]
 }
