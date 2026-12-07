@@ -222,6 +222,28 @@ export function tokensToTailwind(tokens: DesignTokens): string {
   return `module.exports = ${JSON.stringify(config, null, 2)}\n`;
 }
 
+/** A few brand and semantic colours for a tile. Agents still receive the full token set. */
+export function keyColorSwatches(tokens: DesignTokens, limit = 6): { name: string; hex: string }[] {
+  const ordered = [...tokens.colors.brand, ...tokens.colors.semantic, ...tokens.colors.neutral]
+  const seen = new Set<string>()
+  const swatches: { name: string; hex: string }[] = []
+  for (const color of ordered) {
+    const hex = color.light?.trim()
+    if (!hex || seen.has(hex.toLowerCase())) continue
+    seen.add(hex.toLowerCase())
+    swatches.push({ name: color.name, hex })
+    if (swatches.length >= limit) break
+  }
+  return swatches
+}
+
+export function designInventory(tokens: DesignTokens): { tokens: number; components: number } {
+  return {
+    tokens: tokens.colors.brand.length + tokens.colors.neutral.length + tokens.colors.semantic.length + tokens.typography.scale.length + tokens.spacing.length + tokens.radius.length + tokens.shadows.length,
+    components: tokens.components.length,
+  }
+}
+
 export function starterTokens(): DesignTokens {
   return parseDesignTokens({
     schema_version: 1,

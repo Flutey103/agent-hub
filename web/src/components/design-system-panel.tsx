@@ -1,96 +1,221 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
+import { useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
-import { contrastLabel, parseDesignTokens, starterTokens, tokensFromCss, tokensToCss, tokensToTailwind, type ColorToken, type DesignTokens } from "../../../shared/design-tokens"
+import { contrastLabel, designInventory, keyColorSwatches, parseDesignTokens, starterTokens, tokensFromCss, tokensToCss, tokensToTailwind, type ColorToken, type DesignTokens } from "../../../shared/design-tokens"
 import { DesignBuildButton, DesignBuildPreview } from "@/components/design-build-panel"
 import { DesignLogos } from "@/components/design-logos"
 import { MarkdownView } from "@/components/markdown-view"
+import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { Button } from "@/components/ui/button"
 import { Field, Input, Textarea } from "@/components/ui/input"
 import { Select } from "@/components/ui/menu"
 import { EmptyState } from "@/components/ui-bits"
-import { serverPost } from "@/lib/api"
+import { serverPost, serverSend } from "@/lib/api"
 import { useAgents, useDesignSystems } from "@/lib/queries"
 import { usePreviewLock } from "@/lib/task-actions"
 import { useCanAdmin, useWorkspace } from "@/lib/workspace"
 
 type SystemRecord = NonNullable<ReturnType<typeof useDesignSystems>["data"]>[number]
 
+const STATUS_LABEL = { building: "Building", awaiting: "Awaiting approval", draft: "Draft" } as const
+
 export function DesignSystemPanel() {
-  const canAdmin = useCanAdmin()
   const systems = useDesignSystems()
-  const [picked, setPicked] = useState<string | null>(null)
-  const [editing, setEditing] = useState(false)
+  const [params, setParams] = useSearchParams()
+  const [creating, setCreating] = useState(false)
   const [draft, setDraft] = useState<DesignTokens | null>(null)
   const [draftName, setDraftName] = useState("Starter")
-  const current = (systems.data ?? []).find((system) => system.id === picked) ?? (systems.data ?? []).find((system) => system.is_default) ?? systems.data?.[0] ?? null
+  const selected = params.get("system")
+  const current = (systems.data ?? []).find((system) => system.id === selected) ?? null
 
-  if (systems.isLoading) return <p className="text-sm text-muted-foreground">Loading the design system…</p>
-  if (systems.error) return <p className="text-sm text-destructive">{systems.error.message}</p>
-  if (!current && !draft) {
-    return (
-      <DesignEmpty
-        onStarter={() => {
-          setDraft(starterTokens())
-          setDraftName("Starter")
-          setEditing(true)
-        }}
-        onImport={(tokens, name) => {
-          setDraft(tokens)
-          setDraftName(name)
-          setEditing(true)
-        }}
-      />
-    )
+  function openSystem(id: string | null) {
+    const next = new URLSearchParams(params)
+    if (id) next.set("system", id)
+    else next.delete("system")
+    setParams(next, { replace: true })
   }
 
-  const tokens = draft ?? current?.latest?.payload
-  if (!tokens) return <DesignEmpty onStarter={() => { setDraft(starterTokens()); setEditing(true) }} onImport={(next, name) => { setDraft(next); setDraftName(name); setEditing(true) }} />
+  if (systems.isLoading) return <p className="text-sm text-muted-foreground">Loading design systems…</p>
+  if (systems.error) return <p className="text-sm text-destructive">{systems.error.message}</p>
+  if (draft) {
+    return (
+      <div className="space-y-4">
+        <button type="button" className="inline-flex min-h-11 items-center text-sm text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setDraft(null)}>Back to design systems</button>
+        <TokenEditor name={draftName} tokens={draft} systemId={null} coloursOnly onChange={(next, name) => { setDraft(next); setDraftName(name) }} onSaved={() => setDraft(null)} />
+        <DesignBuildButton systemId={null} systemName={draftName} />
+      </div>
+    )
+  }
+  if (current) return <DesignDetail system={current} onBack={() => openSystem(null)} />
+
+  const list = systems.data ?? []
+  return (
+    <div className="space-y-3">
+      {list.length === 0 ? <EmptyState title="No design systems yet" body="Create one, or ask an assistant to build it from a repository. Agents still receive the full token set." /> : null}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {list.map((system) => <SystemTile key={system.id} system={system} onOpen={() => openSystem(system.id)} />)}
+        <button type="button" className="flex min-h-44 flex-col items-start justify-between rounded-lg border border-dashed p-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setCreating(true)}>
+          <span className="text-sm font-medium">New design system</span>
+          <span className="text-xs text-muted-foreground">Start from a template, import tokens, or build from a repo.</span>
+        </button>
+      </div>
+      <ResponsiveDialog open={creating} onOpenChange={setCreating} title="New design system" description="Create one here, or hand the work to an assistant.">
+        <DesignEmpty
+          onStarter={() => {
+            setDraft(starterTokens())
+            setDraftName("Starter")
+            setCreating(false)
+          }}
+          onImport={(tokens, name) => {
+            setDraft(tokens)
+            setDraftName(name)
+            setCreating(false)
+          }}
+        />
+      </ResponsiveDialog>
+    </div>
+  )
+}
+
+function SystemTile({ system, onOpen }: { system: SystemRecord; onOpen: () => void }) {
+  const tokens = system.latest?.payload
+  const swatches = tokens ? keyColorSwatches(tokens) : []
+  const counts = tokens ? designInventory(tokens) : { tokens: 0, components: 0 }
+  const logo = system.logos?.find((item) => item.is_primary) ?? system.logos?.[0]
+  const review = "review_status" in system ? system.review_status : null
+  return (
+    <button type="button" onClick={onOpen} className="flex min-h-44 flex-col rounded-lg border bg-card p-4 text-left shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <span className="flex items-start justify-between gap-2">
+        <span className="font-medium">{system.name}</span>
+        {logo ? <img src={logo.url} alt="" className="h-10 w-16 shrink-0 object-contain" /> : <span className="shrink-0 text-xs text-muted-foreground">No logos uploaded</span>}
+      </span>
+      <span className="mt-3 flex gap-1">
+        {swatches.map((swatch) => (
+          <span key={`${swatch.name}-${swatch.hex}`} title={`${swatch.name} ${swatch.hex}`} className="h-8 min-w-8 flex-1 rounded-md border" style={{ background: swatch.hex }}>
+            <span className="sr-only">{swatch.name} {swatch.hex}</span>
+          </span>
+        ))}
+      </span>
+      {swatches.length ? <span className="mt-1 font-mono text-[10px] text-muted-foreground">{swatches.map((swatch) => swatch.hex).join("  ")}</span> : null}
+      <span className="mt-auto flex flex-wrap gap-1 pt-3">
+        {system.is_default ? <Badge>Default</Badge> : null}
+        {review ? <Badge>{STATUS_LABEL[review]}</Badge> : null}
+      </span>
+      <span className="pt-1 text-xs text-muted-foreground">{counts.tokens} tokens · {counts.components} components</span>
+    </button>
+  )
+}
+
+function Badge({ children }: { children: string }) {
+  return <span className="rounded-full border px-2 py-0.5 text-xs">{children}</span>
+}
+
+function DesignDetail({ system, onBack }: { system: SystemRecord; onBack: () => void }) {
+  const { workspaceId } = useWorkspace()
+  const canAdmin = useCanAdmin()
+  const locked = usePreviewLock()
+  const qc = useQueryClient()
+  const tokens = system.latest?.payload ?? starterTokens()
+  const review = "review_status" in system ? system.review_status : null
+  const openVersion = "open_version" in system ? system.open_version : null
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [busy, setBusy] = useState(false)
+
+  async function makeDefault() {
+    if (locked("Setting the default")) return
+    setBusy(true)
+    try {
+      await serverPost(`/workspaces/${workspaceId}/design-systems/${system.id}/default`, {})
+      toast("Default design system")
+      await qc.invalidateQueries({ queryKey: ["design-systems"] })
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not set the default")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function approveDraft() {
+    if (!openVersion || locked("Publishing")) return
+    setBusy(true)
+    try {
+      await serverPost(`/workspaces/${workspaceId}/design-systems/versions/${openVersion.id}/publish`, { make_default: false })
+      toast("Published")
+      await qc.invalidateQueries({ queryKey: ["design-systems"] })
+      await qc.invalidateQueries({ queryKey: ["tasks"] })
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not publish")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function remove() {
+    if (locked("Deleting a design system")) return
+    setBusy(true)
+    try {
+      await serverSend("DELETE", `/workspaces/${workspaceId}/design-systems/${system.id}`)
+      toast("Design system deleted")
+      setConfirmDelete(false)
+      await qc.invalidateQueries({ queryKey: ["design-systems"] })
+      onBack()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not delete")
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          {(systems.data ?? []).length > 1 ? (
-            <Select value={current?.id ?? ""} onValueChange={setPicked} options={(systems.data ?? []).map((system) => ({ value: system.id, label: system.name }))} />
-          ) : (
-            <h2 className="font-medium">{draft ? draftName : current?.name}</h2>
-          )}
-          <p className="mt-1 text-xs text-muted-foreground">
-            {current?.latest ? `Version ${current.latest.version} · ${current.latest.source === "agent" ? "From an assistant" : "Edited here"}` : "Not saved yet"}
-            {current?.is_default ? " · Default" : ""}
-          </p>
-        </div>
-        <div className="grid grid-cols-2 gap-2 sm:flex">
-          {canAdmin ? <Button variant={editing ? "default" : "outline"} onClick={() => setEditing((value) => !value)}>{editing ? "View" : "Edit"}</Button> : <p className="text-sm text-muted-foreground">Only an admin can change the design system.</p>}
-          <Button variant="outline" onClick={() => download(`${(current?.slug ?? "design")}.json`, JSON.stringify(tokens, null, 2), "application/json")}>JSON</Button>
-          <Button variant="outline" onClick={() => download(`${(current?.slug ?? "design")}.css`, tokensToCss(tokens), "text/css")}>CSS</Button>
-          <Button variant="outline" onClick={() => download(`${(current?.slug ?? "design")}.cjs`, tokensToTailwind(tokens), "text/javascript")}>Tailwind</Button>
-          <DesignBuildButton systemId={current?.id ?? null} systemName={current?.name ?? null} />
-        </div>
+      <button type="button" className="inline-flex min-h-11 items-center text-sm text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={onBack}>Back to design systems</button>
+      <div className="flex flex-wrap gap-1">
+        {system.is_default ? <Badge>Default</Badge> : null}
+        {review ? <Badge>{STATUS_LABEL[review]}</Badge> : null}
       </div>
-      <DesignBuildPreview />
-      {current && (current.diff.added.length || current.diff.removed.length) ? (
-        <p className="text-xs text-muted-foreground">Since version {current.previous?.version}: {current.diff.added.length} added, {current.diff.removed.length} removed.</p>
-      ) : null}
-      {editing ? (
-        <TokenEditor
-          name={draft ? draftName : current?.name ?? "Design system"}
-          tokens={tokens}
-          systemId={draft ? null : current?.id ?? null}
-          onChange={(next, name) => {
-            setDraft(next)
-            setDraftName(name)
-          }}
-          onSaved={() => {
-            setDraft(null)
-            setEditing(false)
-          }}
-        />
+      {canAdmin ? (
+        <TokenEditor name={system.name} tokens={tokens} systemId={system.id} coloursOnly onChange={() => undefined} onSaved={() => undefined} />
       ) : (
-        <TokenGuide tokens={tokens} assets={current?.assets ?? []} />
+        <h2 className="font-medium">{system.name}</h2>
       )}
-      {current?.id ? <DesignLogos systemId={current.id} logos={current.logos ?? []} /> : <p className="text-sm text-muted-foreground">Save the design system before adding logos.</p>}
+      <section className="space-y-3">
+        <h3 className="text-sm font-medium">Logos & assets</h3>
+        <DesignLogos systemId={system.id} logos={system.logos ?? []} />
+        {system.assets?.length ? (
+          <div className="flex flex-wrap gap-3">
+            {system.assets.map((asset) => (
+              <figure key={asset.id} className="w-24">
+                <img src={asset.url} alt="" className="h-16 w-full rounded-md border object-contain" />
+                <figcaption className="mt-1 text-xs text-muted-foreground">{asset.name}</figcaption>
+              </figure>
+            ))}
+          </div>
+        ) : null}
+      </section>
+      {canAdmin ? (
+        <div className="grid gap-2 sm:grid-cols-2">
+          {system.is_default ? null : <Button variant="outline" disabled={busy} onClick={() => void makeDefault()}>Set as default</Button>}
+          {openVersion && (review === "draft" || review === "awaiting") ? <Button disabled={busy} onClick={() => void approveDraft()}>Approve draft</Button> : null}
+          <Button variant="destructive" disabled={busy} onClick={() => setConfirmDelete(true)}>Delete</Button>
+        </div>
+      ) : <p className="text-sm text-muted-foreground">Only an admin can change the design system.</p>}
+      <details className="rounded-lg border">
+        <summary className="min-h-11 cursor-pointer px-3 py-3 text-sm font-medium">Advanced / agent detail</summary>
+        <div className="space-y-4 border-t p-3">
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => download(`${system.slug}.json`, JSON.stringify(tokens, null, 2), "application/json")}>JSON</Button>
+            <Button variant="outline" onClick={() => download(`${system.slug}.css`, tokensToCss(tokens), "text/css")}>CSS</Button>
+            <Button variant="outline" onClick={() => download(`${system.slug}.cjs`, tokensToTailwind(tokens), "text/javascript")}>Tailwind</Button>
+            <DesignBuildButton systemId={system.id} systemName={system.name} />
+          </div>
+          <DesignBuildPreview />
+          <TokenGuide tokens={tokens} assets={system.assets ?? []} />
+        </div>
+      </details>
+      <ResponsiveDialog open={confirmDelete} onOpenChange={setConfirmDelete} title="Delete this design system?" description="Agents will no longer be able to read it. This cannot be undone.">
+        <Button variant="destructive" className="w-full" disabled={busy} onClick={() => void remove()}>Delete design system</Button>
+      </ResponsiveDialog>
     </div>
   )
 }
@@ -277,12 +402,14 @@ function TokenEditor({
   name,
   tokens,
   systemId,
+  coloursOnly = false,
   onChange,
   onSaved,
 }: {
   name: string
   tokens: DesignTokens
   systemId: string | null
+  coloursOnly?: boolean
   onChange: (tokens: DesignTokens, name: string) => void
   onSaved: () => void
 }) {
@@ -343,21 +470,25 @@ function TokenEditor({
           <Button type="button" variant="outline" onClick={() => patch({ ...tokens, colors: { ...tokens.colors, [group]: [...tokens.colors[group], { name: "new", light: "#888888", dark: "#cccccc" }] } })}>Add colour</Button>
         </section>
       ))}
-      <section className="space-y-2">
-        <h3 className="text-sm font-medium">Spacing</h3>
-        {tokens.spacing.map((token, index) => (
-          <div key={token.name + index} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <Input aria-label="Spacing name" value={token.name} onChange={(event) => patch({ ...tokens, spacing: tokens.spacing.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item) })} />
-            <Input aria-label="Spacing value" value={token.value} onChange={(event) => patch({ ...tokens, spacing: tokens.spacing.map((item, itemIndex) => itemIndex === index ? { ...item, value: event.target.value } : item) })} />
-          </div>
-        ))}
-      </section>
-      <Field label="Voice and tone">
-        <Textarea value={tokens.voice ?? ""} onChange={(event) => patch({ ...tokens, voice: event.target.value })} />
-      </Field>
-      <Field label="Principles">
-        <Textarea value={tokens.principles ?? ""} onChange={(event) => patch({ ...tokens, principles: event.target.value })} />
-      </Field>
+      {coloursOnly ? null : (
+        <>
+          <section className="space-y-2">
+            <h3 className="text-sm font-medium">Spacing</h3>
+            {tokens.spacing.map((token, index) => (
+              <div key={token.name + index} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <Input aria-label="Spacing name" value={token.name} onChange={(event) => patch({ ...tokens, spacing: tokens.spacing.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item) })} />
+                <Input aria-label="Spacing value" value={token.value} onChange={(event) => patch({ ...tokens, spacing: tokens.spacing.map((item, itemIndex) => itemIndex === index ? { ...item, value: event.target.value } : item) })} />
+              </div>
+            ))}
+          </section>
+          <Field label="Voice and tone">
+            <Textarea value={tokens.voice ?? ""} onChange={(event) => patch({ ...tokens, voice: event.target.value })} />
+          </Field>
+          <Field label="Principles">
+            <Textarea value={tokens.principles ?? ""} onChange={(event) => patch({ ...tokens, principles: event.target.value })} />
+          </Field>
+        </>
+      )}
       <Button type="submit" disabled={busy}>{busy ? "Saving…" : "Save version"}</Button>
     </form>
   )

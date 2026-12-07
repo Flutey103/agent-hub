@@ -3,6 +3,7 @@ import { useMemo, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
+import { keyColorSwatches } from "../../../shared/design-tokens"
 import { KNOWLEDGE_FILE_LIMIT } from "../../../shared/knowledge"
 import { MarkdownView } from "@/components/markdown-view"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
@@ -77,8 +78,13 @@ function LibraryScreen() {
           </Link>
         )) : null}
         {kind !== "knowledge" ? designs.map((system) => (
-          <Link key={system.id} to={paths.knowledge} className="rounded-lg border p-3 hover:bg-accent">
+          <Link key={system.id} to={`${paths.knowledge}?system=${system.id}`} className="rounded-lg border p-3 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <div className="text-sm font-medium">{system.name}</div>
+            <span className="mt-2 flex gap-1">
+              {(system.latest?.payload ? keyColorSwatches(system.latest.payload, 4) : []).map((swatch) => (
+                <span key={swatch.hex} title={`${swatch.name} ${swatch.hex}`} className="h-4 w-4 rounded-sm border" style={{ background: swatch.hex }} />
+              ))}
+            </span>
             <p className="mt-1 text-xs text-muted-foreground">Design system{system.is_default ? " · default" : ""} · version {system.latest?.version ?? 0}</p>
           </Link>
         )) : null}
