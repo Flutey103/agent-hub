@@ -53,6 +53,15 @@ export interface PreviousOutput {
 export const BRIEF_MIN = 8
 export const CHECKLIST_HARD_CAP = 50
 
+/** Indexes of loop-builder steps that cannot be saved. */
+export function invalidLoopStepIndexes(steps: { kind: string; title: string; agent_id?: string | null }[]): number[] {
+  return steps.flatMap((step, index) => {
+    if (!step.title.trim()) return [index]
+    if (step.kind === "agent" && !step.agent_id) return [index]
+    return []
+  })
+}
+
 export function asKind(value: unknown): OutputKind {
   return OUTPUT_KINDS.includes(value as OutputKind) ? (value as OutputKind) : "brief"
 }
