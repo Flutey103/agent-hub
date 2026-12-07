@@ -23,6 +23,9 @@ const COVERAGE = [
 
 const CHIPS = ["Colours", "Type", "Spacing", "Radius and Shadow", "Motion", "Assets", "Components", "Screens", "Guides"] as const
 
+/** Keeps a label inside its card. Overrides the shared button's nowrap. */
+const optionButtonClass = "h-auto min-h-11 min-w-0 max-w-full shrink whitespace-normal px-3 text-center"
+
 interface BuildItem {
   id: string
   kind: string
@@ -49,7 +52,7 @@ interface BuildVersion {
   source_repo?: string | null
 }
 
-export function DesignBuildButton({ systemId, systemName }: { systemId: string | null; systemName: string | null }) {
+export function DesignBuildButton({ systemId, systemName, className }: { systemId: string | null; systemName: string | null; className?: string }) {
   const canAdmin = useCanAdmin()
   const { workspaceId, demo } = useWorkspace()
   const paths = usePaths()
@@ -101,7 +104,7 @@ export function DesignBuildButton({ systemId, systemName }: { systemId: string |
 
   return (
     <>
-      <Button variant="outline" onClick={() => setOpen(true)}>Build from repo</Button>
+      <Button variant="outline" className={[optionButtonClass, className].filter(Boolean).join(" ")} onClick={() => setOpen(true)}>Build from repo</Button>
       <ResponsiveDialog open={open} onOpenChange={setOpen} title="Build from repo" description="The assistant saves a draft. It becomes the default only after you approve it.">
         <div className="grid max-h-[70vh] gap-3 overflow-y-auto pr-1">
           <Field label="Assistant">
@@ -154,7 +157,7 @@ export function DesignBuildButton({ systemId, systemName }: { systemId: string |
             </Field>
           ) : null}
           {error ? <p className="text-sm text-destructive">{error}</p> : null}
-          <Button disabled={busy || !chosen || !repo.trim() || !coverage.length} onClick={() => void submit()}>
+          <Button className={`${optionButtonClass} w-full`} disabled={busy || !chosen || !repo.trim() || !coverage.length} onClick={() => void submit()}>
             {busy ? "Starting…" : "Create the build task"}
           </Button>
         </div>

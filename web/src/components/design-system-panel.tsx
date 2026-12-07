@@ -20,6 +20,9 @@ type SystemRecord = NonNullable<ReturnType<typeof useDesignSystems>["data"]>[num
 
 const STATUS_LABEL = { building: "Building", awaiting: "Awaiting approval", draft: "Draft" } as const
 
+/** Full-width actions inside a narrow option card. Overrides the button's nowrap. */
+const optionButtonClass = "h-auto min-h-11 w-full min-w-0 max-w-full shrink whitespace-normal px-3 text-center"
+
 export function DesignSystemPanel() {
   const systems = useDesignSystems()
   const [params, setParams] = useSearchParams()
@@ -230,6 +233,7 @@ function DesignEmpty({ onStarter, onImport }: { onStarter: () => void; onImport:
   const [error, setError] = useState<string | null>(null)
   const connected = (agents.data ?? []).filter((agent) => agent.is_active)
   const chosen = agentId || connected[0]?.id || ""
+  const chosenAgent = connected.find((agent) => agent.id === chosen)
 
   function importRaw() {
     try {
@@ -246,18 +250,18 @@ function DesignEmpty({ onStarter, onImport }: { onStarter: () => void; onImport:
       <DesignBuildPreview />
       <EmptyState title="No design system yet" body="Start from a small template, paste tokens, or ask a connected assistant to share the one it already uses." />
       <div className="grid gap-3 md:grid-cols-2">
-        <section className="space-y-3 rounded-lg border p-4">
-          <h2 className="text-sm font-medium">Create one here</h2>
-          <Button className="w-full" onClick={onStarter}>Use the starter</Button>
-          <DesignBuildButton systemId={null} systemName={null} />
+        <section className="min-w-0 space-y-3 rounded-lg border p-4">
+          <h2 className="text-sm font-medium text-balance">Create one here</h2>
+          <Button className={optionButtonClass} onClick={onStarter}>Use the starter</Button>
+          <DesignBuildButton className="w-full" systemId={null} systemName={null} />
           <Field label="Paste JSON or CSS variables">
             <Textarea className="min-h-28 font-mono text-xs" value={raw} onChange={(event) => setRaw(event.target.value)} placeholder='{"schema_version":1,...} or --color-brand-primary: #112233;' />
           </Field>
           {error ? <p className="text-sm text-destructive">{error}</p> : null}
-          <Button variant="outline" className="w-full" disabled={!raw.trim()} onClick={importRaw}>Import</Button>
+          <Button variant="outline" className={optionButtonClass} disabled={!raw.trim()} onClick={importRaw}>Import</Button>
         </section>
-        <section className="space-y-3 rounded-lg border p-4">
-          <h2 className="text-sm font-medium">Ask an agent to share its design system</h2>
+        <section className="min-w-0 space-y-3 rounded-lg border p-4">
+          <h2 className="break-words text-sm font-medium">Ask an agent to share its design system</h2>
           <p className="text-sm text-muted-foreground">This creates a task. On the next check-in the assistant calls upsert_design_system with its tokens.</p>
           <Field label="Assistant">
             {connected.length ? (
@@ -267,8 +271,9 @@ function DesignEmpty({ onStarter, onImport }: { onStarter: () => void; onImport:
             )}
           </Field>
           <Button
-            className="w-full"
+            className={optionButtonClass}
             disabled={!chosen}
+            aria-label={chosenAgent ? `Add task: ask ${chosenAgent.name} to share its design system` : "Add task: ask an assistant to share its design system"}
             onClick={() => {
               if (locked("Asking an assistant")) return
               void serverPost(`/workspaces/${workspaceId}/design-systems/share`, { agent_id: chosen })
@@ -279,7 +284,7 @@ function DesignEmpty({ onStarter, onImport }: { onStarter: () => void; onImport:
                 .catch((shareError: Error) => toast.error(shareError.message))
             }}
           >
-            Ask an agent to share its design system
+            Add task
           </Button>
         </section>
       </div>
