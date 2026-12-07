@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { OUTPUT_BLURB, OUTPUT_KINDS, OUTPUT_PICKER, dedupeBrief, parseCsv, picksFromBrief } from "../../shared/loop-output.js";
+import { OUTPUT_BLURB, OUTPUT_KINDS, OUTPUT_PICKER, dedupeBrief, invalidLoopStepIndexes, parseCsv, picksFromBrief } from "../../shared/loop-output.js";
 import { HubError, setDbForTests } from "../src/db.js";
 import * as hub from "../src/hub.js";
 import { assertFileSignature } from "../src/loop-files.js";
@@ -25,6 +25,15 @@ test("return type menu labels stay on one line", () => {
     assert.equal(OUTPUT_PICKER[kind].includes("—"), false);
     assert.ok(!OUTPUT_PICKER[kind].includes(OUTPUT_BLURB[kind]));
   }
+});
+
+test("a collapsed step with a missing title or assistant is the one to open", () => {
+  assert.deepEqual(invalidLoopStepIndexes([
+    { kind: "agent", title: "Research", agent_id: "claude" },
+    { kind: "agent", title: "  ", agent_id: "claude" },
+    { kind: "approval", title: "Review", agent_id: "" },
+    { kind: "agent", title: "Write", agent_id: "" },
+  ]), [1, 3]);
 });
 
 test("a csv header must match the columns, and a pdf must start with %PDF", () => {

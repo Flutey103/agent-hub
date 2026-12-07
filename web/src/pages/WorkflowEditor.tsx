@@ -1,10 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { ChevronDown } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
 import { scheduleOf, type LoopSchedule } from "../../../shared/loop-schedule"
-import { OUTPUT_BLURB, OUTPUT_KINDS, OUTPUT_PICKER, asKind, normalizeSpec, type OutputKind, type OutputSpec } from "../../../shared/loop-output"
+import { OUTPUT_BLURB, OUTPUT_KINDS, OUTPUT_PICKER, asKind, invalidLoopStepIndexes, normalizeSpec, type OutputKind, type OutputSpec } from "../../../shared/loop-output"
 import { KnowledgeLinks } from "@/components/knowledge-links"
 import { LoopScheduleForm } from "@/components/loop-schedule-form"
 import { demoLoops } from "@/lib/demo-data"
@@ -91,6 +92,8 @@ export default function WorkflowEditorPage() {
   const [scheduleReady, setScheduleReady] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [optionsFor, setOptionsFor] = useState<number | null>(null)
+  const [openSteps, setOpenSteps] = useState<Set<number>>(() => new Set([0]))
+  const [invalidSteps, setInvalidSteps] = useState<number[]>([])
 
   const detail = useQuery({
     queryKey: ["loop-detail", workspaceId, id, demo],
@@ -208,29 +211,62 @@ export default function WorkflowEditorPage() {
     : (detail.data?.files ?? [])
   const reworks = sample ? [{ id: "rw-sample", loop_run_id: "run-live", step_position: 0, note: "Sample rework. Ask Claude to name the source of each note." }] : ((detail.data?.reworks ?? []) as { id: string; loop_run_id: string; step_position: number; note: string }[])
 
+  function revealStep(index: number) {
+    setOpenSteps((current) => new Set(current).add(index))
+    requestAnimationFrame(() => document.getElementById(`loop-step-${index}`)?.scrollIntoView({ block: "nearest" }))
+  }
+
   function move(index: number, direction: -1 | 1) {
+    const target = index + direction
+    if (target < 0 || target >= steps.length) return
     setSteps((current) => {
       const next = [...current]
-      const target = index + direction
-      if (target < 0 || target >= next.length) return current
       const [item] = next.splice(index, 1)
       next.splice(target, 0, item)
       return next
     })
+    setOpenSteps((current) => {
+      const next = new Set<number>()
+      for (const item of current) {
+        if (item === index) next.add(target)
+        else if (item === target) next.add(index)
+        else next.add(item)
+      }
+      return next
+    })
+    setInvalidSteps([])
+  }
+
+  function removeStep(index: number) {
+    setSteps((current) => current.filter((_, item) => item !== index))
+    setOpenSteps((current) => {
+      const next = new Set<number>()
+      for (const item of current) {
+        if (item === index) continue
+        next.add(item > index ? item - 1 : item)
+      }
+      return next
+    })
+    setInvalidSteps([])
+  }
+
+  function addStep(step: DraftStep) {
+    const index = steps.length
+    setSteps((current) => [...current, step])
+    revealStep(index)
   }
 
   async function save() {
-    if (locked("Saving steps")) return
-    for (const step of steps) {
-      if (!step.title.trim()) {
-        setError("Every step needs a title.")
-        return
-      }
-      if (step.kind === "agent" && !step.agent_id) {
-        setError("Choose an assistant for each step that is not an approval.")
-        return
-      }
+    const invalid = invalidLoopStepIndexes(steps)
+    if (invalid.length) {
+      const missingTitle = !steps[invalid[0]]?.title.trim()
+      setInvalidSteps(invalid)
+      setError(missingTitle ? "Every step needs a title." : "Choose an assistant for each step that is not an approval.")
+      revealStep(invalid[0])
+      return
     }
+    if (locked("Saving steps")) return
+    setInvalidSteps([])
     setBusy(true)
     setError(null)
     try {
@@ -256,15 +292,26 @@ export default function WorkflowEditorPage() {
   if (!demo && detail.error) return <ErrorText message={detail.error.message} />
 
   function setReturn(index: number, kind: OutputKind) {
+    const insertApproval = kind === "checklist" && steps[index + 1]?.kind !== "approval"
     setSteps((current) => {
       const next = current.map((step, item) => (item === index ? { ...step, expected_output: kind, output_spec: normalizeSpec(kind, step.output_spec) } : step))
       if (kind === "checklist" && next[index + 1]?.kind !== "approval") next.splice(index + 1, 0, emptyApproval())
       return next
     })
+    if (insertApproval) {
+      setOpenSteps((current) => {
+        const next = new Set<number>()
+        for (const item of current) next.add(item > index ? item + 1 : item)
+        next.add(index + 1)
+        return next
+      })
+      requestAnimationFrame(() => document.getElementById(`loop-step-${index + 1}`)?.scrollIntoView({ block: "nearest" }))
+    }
   }
 
   function update(index: number, patch: Partial<DraftStep>) {
     setSteps((current) => current.map((step, item) => (item === index ? { ...step, ...patch } : step)))
+    setInvalidSteps((current) => current.filter((item) => item !== index))
   }
 
   return (
@@ -368,16 +415,48 @@ export default function WorkflowEditorPage() {
       >
         Save schedule
       </Button>
-      <div className="mt-6 space-y-3">
+      <div className="mt-6 flex flex-wrap gap-2">
+        <Button type="button" variant="outline" onClick={() => setOpenSteps(new Set(steps.map((_, index) => index)))}>Expand all</Button>
+        <Button type="button" variant="outline" onClick={() => setOpenSteps(new Set())}>Collapse all</Button>
+      </div>
+      <div className="mt-3">
         {steps.map((step, index) => {
           const owner = agents.find((agent) => agent.id === step.agent_id)
+          const open = openSteps.has(index)
+          const invalid = invalidSteps.includes(index)
+          const summary = (step.title || step.instructions || "Untitled step").replace(/\s+/g, " ").trim()
+          const short = summary.length > 48 ? `${summary.slice(0, 47)}…` : summary
+          const panelId = `loop-step-panel-${index}`
           return (
-            <section key={`${step.kind}-${index}`} className="rounded-lg border p-3">
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <h2 className="text-sm font-medium">
-                  {index + 1}. {step.kind === "approval" ? "Approval" : "Assistant step"}
-                </h2>
-                <div className="flex">
+            <div key={`${step.kind}-${index}`}>
+              <section id={`loop-step-${index}`} className={cn("rounded-lg border bg-card shadow-sm", invalid && "border-red-400")}>
+              <div className="flex items-stretch">
+                <button
+                  type="button"
+                  className="flex min-h-11 min-w-0 flex-1 items-center gap-3 px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  aria-expanded={open}
+                  aria-controls={panelId}
+                  aria-invalid={invalid || undefined}
+                  onClick={() => setOpenSteps((current) => {
+                    const next = new Set(current)
+                    if (next.has(index)) next.delete(index)
+                    else next.add(index)
+                    return next
+                  })}
+                >
+                  <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground text-xs font-medium text-background">{index + 1}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium">{short}</span>
+                    <span className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                      <span>{step.kind === "approval" ? "You" : owner?.name ?? "No assistant"}</span>
+                      {step.kind === "agent" ? <span>{OUTPUT_PICKER[step.expected_output]}</span> : <span>Approval gate</span>}
+                      {step.kind === "agent" && steps[index + 1]?.kind === "approval" ? <span>Then you approve</span> : null}
+                      {invalid ? <span className="font-medium text-red-700 dark:text-red-300">Check this step</span> : null}
+                    </span>
+                  </span>
+                  <ChevronDown className={cn("size-4 shrink-0 transition-transform", open && "rotate-180")} />
+                </button>
+                <div className="flex shrink-0 items-center pr-1">
                   <Button variant="ghost" className="px-3" disabled={index === 0} onClick={() => move(index, -1)} aria-label={`Move step ${index + 1} up`}>
                     Up
                   </Button>
@@ -386,7 +465,7 @@ export default function WorkflowEditorPage() {
                   </Button>
                 </div>
               </div>
-              <div className="space-y-2">
+              <div id={panelId} hidden={!open} className="space-y-2 border-t px-3 py-3">
                 <Field label="Title">
                   <Input value={step.title} onChange={(event) => update(index, { title: event.target.value })} maxLength={200} />
                 </Field>
@@ -473,19 +552,25 @@ export default function WorkflowEditorPage() {
                   const stepId = sample ? demoLoopSteps.find((item) => item.loop_id === id && item.position === index)?.id : (detail.data?.steps?.[index] as { id?: string } | undefined)?.id
                   return stepId ? <div className="pt-2"><KnowledgeLinks entityType="loop_step" entityId={stepId} title="Knowledge for this step" /></div> : null
                 })()}
-                <Button variant="ghost" onClick={() => setSteps((current) => current.filter((_, item) => item !== index))}>
+                <Button variant="ghost" onClick={() => removeStep(index)}>
                   Delete step
                 </Button>
               </div>
-            </section>
+              </section>
+              {index < steps.length - 1 ? (
+                <div className="flex justify-center py-1 text-muted-foreground" aria-hidden>
+                  <ChevronDown className="size-4" />
+                </div>
+              ) : null}
+            </div>
           )
         })}
       </div>
       <div className="mt-3 grid gap-2 sm:grid-cols-2">
-        <Button variant="outline" onClick={() => setSteps((current) => [...current, emptyAgent()])}>
+        <Button variant="outline" onClick={() => addStep(emptyAgent())}>
           Add step
         </Button>
-        <Button variant="outline" onClick={() => setSteps((current) => [...current, emptyApproval()])}>
+        <Button variant="outline" onClick={() => addStep(emptyApproval())}>
           Add approval
         </Button>
       </div>
