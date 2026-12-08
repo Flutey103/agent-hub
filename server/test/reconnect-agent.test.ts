@@ -63,7 +63,7 @@ test("a second approval refreshes the same agent and keeps an uploaded avatar", 
   assert.equal(second.agent.connection_key, "chatgpt@chatgpt.com");
   assert.equal(memory.rows("agents").length, 1);
   assert.ok(second.agent.capabilities.includes("web-research"));
-  assert.ok(memory.rows("agents")[0].last_seen_at);
+  assert.equal(memory.rows("agents")[0].last_seen_at ?? null, null);
 });
 
 test("merge keeps the uploaded avatar, re-points work, and deletes the other rows", async () => {

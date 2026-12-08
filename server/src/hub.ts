@@ -6,7 +6,7 @@
 import { expireBoardLeases } from "./board.js";
 import { db, HubError, must } from "./db.js";
 import { env } from "./env.js";
-import { recordCheckIn } from "./check-ins.js";
+import { noteToolCall } from "./check-ins.js";
 import { storeCapabilityReport } from "./capability-sync.js";
 import { recordAgentCompletion } from "./completion.js";
 import { requestAssistantWork } from "./task-requests.js";
@@ -116,7 +116,7 @@ async function assertLoopNotArchived(workspaceId: string, loopRunId: string | nu
 }
 
 export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolean } = {}) {
-  await recordCheckIn(agent);
+  await noteToolCall(agent, "list_my_tasks");
   await sweepExpiredLeases();
   const workspaceId = workspaceOf(agent);
   try {
