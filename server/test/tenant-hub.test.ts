@@ -162,7 +162,8 @@ test("server queries refuse another workspace", async () => {
   assert.equal(connected.agent.client_uri, "https://claude.ai/docs");
   assert.equal(connected.agent.logo_uri, null);
   assert.equal(connected.agent.website_url, "https://claude.ai");
-  assert.equal(connected.agent.avatar_url, null);
+  assert.equal(connected.agent.avatar_url, "/agent-icons/claude.svg");
+  assert.equal(connected.agent.icon_key, "claude");
   assert.equal(connected.agent.connection_key, "claude@claude.ai");
   assert.equal(connected.agent.workspace_id, WS_A);
   assert.equal(connected.agent.provider, "anthropic");

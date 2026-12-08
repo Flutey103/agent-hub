@@ -42,7 +42,7 @@ export default function HomePage() {
           <div className="flex flex-wrap gap-2">
             {agentRows.map((agent) => (
               <Link key={agent.id} to={paths.agents} className="inline-flex min-h-11 items-center gap-2 rounded-md border px-3 text-sm">
-                <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="sm" />
+                <AgentAvatar agent={agent} seed={agent.id} size="sm" />
                 <span className={`size-2 rounded-full ${agent.last_seen_at ? "bg-emerald-500" : "bg-amber-500"}`} />
                 <span>{agent.name}</span>
                 <span className="text-xs text-muted-foreground" title={`${LAST_CHECK_IN_HINT} ${LAST_ACTIVITY_HINT}`}>{lastCheckInLabel(agent.last_check_in_at)} · {lastActivityLabel(agent.last_seen_at)}</span>

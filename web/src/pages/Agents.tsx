@@ -68,7 +68,6 @@ export default function AgentsPage() {
   const [revoke, setRevoke] = useState<Agent | null>(null)
   const [removeAgent, setRemoveAgent] = useState<Agent | null>(null)
   const canAdmin = workspace.role === "owner" || workspace.role === "admin"
-  const canBackfill = canAdmin
 
   async function disconnect(agent: Agent) {
     if (locked("Disconnecting from the product")) return
@@ -133,31 +132,6 @@ export default function AgentsPage() {
     }
   }
 
-  async function askForAvatar(agent: Agent) {
-    if (locked("Asking for an avatar")) return
-    setError(null)
-    try {
-      const created = await serverSend<{ already_open: boolean }>("POST", `/workspaces/${workspaceId}/agents/${agent.id}/avatar-task`)
-      toast(created.already_open ? "That task is already waiting" : "Task created. They'll see it on their next check-in.")
-    } catch (askError) {
-      setError((askError as Error).message)
-    }
-  }
-
-  async function refreshIcons() {
-    if (locked("Refreshing icons")) return
-    setError(null)
-    try {
-      const result = await serverSend<{ updated: number; failed: number; remaining: number }>("POST", `/workspaces/${workspaceId}/avatars/backfill`)
-      await qc.invalidateQueries({ queryKey: ["agents"] })
-      const failed = result.failed ? ` ${result.failed} could not be fetched.` : ""
-      const remaining = result.remaining ? ` ${result.remaining} still to do — run it again.` : ""
-      toast(`Updated ${result.updated} ${result.updated === 1 ? "icon" : "icons"}.${failed}${remaining}`)
-    } catch (refreshError) {
-      setError((refreshError as Error).message)
-    }
-  }
-
   if (agents.isLoading) return <LoadingBlock />
   if (agents.error) return <ErrorText message={agents.error.message} />
   const rows = agents.data ?? []
@@ -168,13 +142,6 @@ export default function AgentsPage() {
       <PageHeader
         title="Agents"
         description="Connect a chat assistant with the MCP URL. You'll approve it and choose this workspace."
-        actions={
-          canBackfill ? (
-            <Button variant="outline" onClick={() => void refreshIcons()}>
-              Refresh missing icons
-            </Button>
-          ) : null
-        }
       />
       <section className="space-y-3 rounded-lg border p-4">
         <h2 className="font-medium">MCP URL</h2>
@@ -202,7 +169,6 @@ export default function AgentsPage() {
             onRevoke={() => setRevoke(liveProfile)}
             onToggle={() => void setActive(liveProfile, !liveProfile.is_active)}
             onDisconnect={liveProfile.identity_id && (canAdmin || liveProfile.created_by === userId) ? () => void disconnect(liveProfile) : undefined}
-            onAsk={() => void askForAvatar(liveProfile)}
             canDelete={!liveProfile.is_active && canAdmin}
             onDelete={() => setRemoveAgent(liveProfile)}
           />
@@ -243,7 +209,6 @@ function AgentProfile({
   checkIns,
   onRevoke,
   onToggle,
-  onAsk,
   canDelete,
   onDelete,
   onDisconnect,
@@ -256,7 +221,6 @@ function AgentProfile({
   checkIns: string[]
   onRevoke: () => void
   onToggle: () => void
-  onAsk: () => void
   canDelete: boolean
   onDelete: () => void
   onDisconnect?: () => void
@@ -269,8 +233,6 @@ function AgentProfile({
   const service = useServiceEvents()
   const loopList = useLoops()
   const stepList = useLoopSteps()
-  const [website, setWebsite] = useState(agent.website_url ?? "")
-  const [imageUrl, setImageUrl] = useState(agent.oauth_client_id ? "" : (agent.logo_uri ?? ""))
   const [rename, setRename] = useState(agent.name)
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
@@ -321,31 +283,10 @@ function AgentProfile({
     toast("Name saved")
   }
 
-  async function saveIcon(refresh: boolean) {
-    if (locked(refresh ? "Refreshing the icon" : "Saving the icon")) return
-    setBusy(true)
-    setFormError(null)
-    try {
-      const body = refresh
-        ? { refresh: true }
-        : {
-            website_url: website.trim(),
-            ...(agent.oauth_client_id ? {} : { image_url: imageUrl.trim() }),
-          }
-      const saved = await serverSend<{ avatar_source?: string | null }>("POST", `/workspaces/${workspaceId}/agents/${agent.id}/avatar`, body)
-      await qc.invalidateQueries({ queryKey: ["agents"] })
-      toast(refresh ? "Icon refreshed" : saved.avatar_source === "upload" ? "Website saved. The uploaded image is unchanged." : "Icon saved")
-    } catch (saveError) {
-      setFormError((saveError as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
   return (
     <div className="space-y-3">
       <div className="flex items-start gap-3">
-        <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="lg" />
+        <AgentAvatar agent={agent} seed={agent.id} size="lg" />
         <div className="min-w-0 flex-1 text-sm text-muted-foreground">
           <p>{usual.label}</p>
           <p>
@@ -448,31 +389,6 @@ function AgentProfile({
         }}
       />
       <AvatarUpload agent={agent} />
-      <form
-        className="space-y-2"
-        onSubmit={(event) => {
-          event.preventDefault()
-          void saveIcon(false)
-        }}
-      >
-        <Field label="Website" hint="We fetch this site's icon on the server. The browser never loads it from the other site.">
-          <Input value={website} onChange={(event) => setWebsite(event.target.value)} placeholder="https://example.com" inputMode="url" maxLength={500} />
-        </Field>
-        {agent.oauth_client_id ? null : (
-          <Field label="Icon URL" hint="Optional. An https image, if you already have one.">
-            <Input value={imageUrl} onChange={(event) => setImageUrl(event.target.value)} placeholder="https://example.com/icon.png" inputMode="url" maxLength={2000} />
-          </Field>
-        )}
-        {formError ? <p className="text-sm text-destructive">{formError}</p> : null}
-        <div className="grid gap-2 sm:grid-cols-2">
-          <Button type="submit" variant="outline" disabled={busy}>
-            {busy ? "Saving…" : "Save icon"}
-          </Button>
-          <Button type="button" variant="outline" disabled={busy} onClick={() => void saveIcon(true)}>
-            Refresh icon
-          </Button>
-        </div>
-      </form>
       <div className="flex h-12 items-end gap-px" aria-hidden>
         {bars.map((bar) => (
           <span key={bar.key} className="min-w-0 flex-1 rounded-sm bg-foreground/70" style={{ height: `${bar.height}%` }} />
@@ -496,9 +412,6 @@ function AgentProfile({
         ))}
         {recent.length === 0 ? <li className="text-muted-foreground">No actions recorded yet.</li> : null}
       </ul>
-      <Button className="w-full" variant="outline" onClick={onAsk}>
-        Ask agent to make its avatar
-      </Button>
       <div className="grid gap-2 sm:grid-cols-2">
         <Button variant="outline" onClick={onToggle}>
           {agent.is_active ? "Deactivate in this workspace" : "Reactivate in this workspace"}

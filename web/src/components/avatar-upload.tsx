@@ -82,7 +82,7 @@ export function AvatarUpload({ agent }: { agent: Agent }) {
     try {
       await serverSend("POST", `/workspaces/${workspaceId}/agents/${agent.id}/avatar/remove`)
       await qc.invalidateQueries({ queryKey: ["agents"] })
-      toast("Custom image removed")
+      toast("Default icon restored")
     } catch (removeError) {
       setError((removeError as Error).message)
     } finally {
@@ -130,7 +130,7 @@ export function AvatarUpload({ agent }: { agent: Agent }) {
       )}
       {agent.avatar_source === "upload" ? (
         <Button variant="outline" className="w-full" disabled={busy} onClick={() => void remove()}>
-          Remove custom image
+          Reset to default icon
         </Button>
       ) : null}
       {error ? <p className="text-sm text-destructive">{error}</p> : null}

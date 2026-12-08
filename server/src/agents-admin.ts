@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { defaultIconPath, resolveAgentIcon, type AgentIconHints } from "../../shared/agent-icons.js";
 import { sourcesFromHints, type AvatarHints } from "./avatar.js";
 import { generateKey, hashKey } from "./auth.js";
 import { providerFromClientName, resolveCapabilities } from "./capabilities.js";
@@ -24,6 +25,11 @@ function cleanName(name: string): string {
   const trimmed = name.trim();
   if (trimmed.length < 1 || trimmed.length > 80) throw new HubError("Agent name must be 1-80 characters");
   return trimmed;
+}
+
+function bundledIcon(hints: AgentIconHints): { icon_key: string; avatar_url: string } {
+  const icon_key = resolveAgentIcon(hints);
+  return { icon_key, avatar_url: defaultIconPath(icon_key) };
 }
 
 async function insertAgent(row: Record<string, unknown>): Promise<Agent> {
@@ -74,6 +80,7 @@ export async function createAgentWithKey(input: {
     capabilities,
     apiKeyHash,
   });
+  const icon = bundledIcon({ name, provider });
   const agent = await insertAgent({
     workspace_id: input.workspaceId,
     slug: agentSlug(name),
@@ -86,8 +93,9 @@ export async function createAgentWithKey(input: {
     api_key_hash: apiKeyHash,
     is_active: true,
     created_by: input.userId,
-    avatar_url: null,
+    avatar_url: icon.avatar_url,
     avatar_source: null,
+    icon_key: icon.icon_key,
     client_uri: null,
     logo_uri: null,
     website_url: null,
@@ -159,6 +167,16 @@ export async function registerConnectedAgent(input: ConnectedAgentInput): Promis
   });
   const provider = providerFromClientName(input.clientName);
   const capabilities = resolveCapabilities(input.preset);
+  const icon = bundledIcon({
+    name,
+    clientName: input.clientName,
+    clientUri: sources.client_uri,
+    clientId: input.clientId,
+    redirectUris: input.redirectUris,
+    websiteUrl: sources.website_url,
+    connectionKey: key,
+    provider,
+  });
   const identity = await ensureIdentity({
     userId: input.userId,
     name,
@@ -195,8 +213,9 @@ export async function registerConnectedAgent(input: ConnectedAgentInput): Promis
       is_active: true,
       created_by: input.userId,
       oauth_client_id: input.clientId,
-      avatar_url: null,
+      avatar_url: icon.avatar_url,
       avatar_source: null,
+      icon_key: icon.icon_key,
       client_uri: sources.client_uri,
       logo_uri: sources.logo_uri,
       website_url: sources.website_url,
@@ -258,6 +277,16 @@ async function refreshConnection(
   name: string,
   identityId: string,
 ): Promise<Agent> {
+  const iconKey = resolveAgentIcon({
+    name,
+    clientName: input.clientName,
+    clientUri: sources.client_uri,
+    clientId: input.clientId,
+    redirectUris: input.redirectUris,
+    websiteUrl: sources.website_url,
+    connectionKey: key,
+    provider: providerFromClientName(input.clientName),
+  });
   const patch: Record<string, unknown> = {
     name,
     provider: providerFromClientName(input.clientName),
@@ -268,7 +297,12 @@ async function refreshConnection(
     connection_key: key,
     identity_id: identityId,
     is_active: true,
+    icon_key: iconKey,
   };
+  if (existing.avatar_source !== "upload") {
+    patch.avatar_url = defaultIconPath(iconKey);
+    patch.avatar_source = null;
+  }
   if (sources.logo_uri) patch.logo_uri = sources.logo_uri;
   const updated = await db.from("agents").update(patch).eq("id", existing.id).eq("workspace_id", existing.workspace_id).select(AGENT_COLUMNS).single();
   if (updated.error || !updated.data) throw new HubError(updated.error?.message ?? "Agent update failed", 500);

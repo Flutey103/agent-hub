@@ -76,7 +76,7 @@ function CompactAgent({ agent, onOpen, plain = false }: { agent: Agent; onOpen: 
   return (
     <div className={plain ? "" : "rounded-md border p-3"}>
       <div className="flex items-center gap-2">
-        <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="md" />
+        <AgentAvatar agent={agent} seed={agent.id} size="md" />
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium">{agent.name}</p>
           <p className="text-xs text-muted-foreground">{agent.is_active ? "Connected" : "Deactivated"}</p>
