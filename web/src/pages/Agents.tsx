@@ -20,7 +20,8 @@ import { SERVER_URL, supabase } from "@/lib/supabase"
 import { usePreviewLock } from "@/lib/task-actions"
 import { loadMismatch } from "../../../shared/analytics"
 import { cadenceHours, serviceSuggestion, serviceWindow } from "../../../shared/service-flag"
-import { checkInLabel, checkInSummary, hasCheckInSchedule, lastSeenLabel } from "@/lib/check-in"
+import { LAST_ACTIVITY_HINT, LAST_CHECK_IN_HINT, checkInLabel, checkInSummary, hasCheckInSchedule, lastActivityLabel, lastCheckInLabel } from "@/lib/check-in"
+import { Tooltip } from "@/components/ui/menu"
 import { usualCheckIn } from "../../../shared/usual-check-in"
 import { timeAgo, type Agent, type ToolCall } from "@/lib/types"
 import { usePageTitle } from "@/lib/utils"
@@ -347,7 +348,16 @@ function AgentProfile({
         <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="lg" />
         <div className="min-w-0 flex-1 text-sm text-muted-foreground">
           <p>{usual.label}</p>
-          <p>{lastSeenLabel(agent.last_seen_at)}</p>
+          <p>
+            <Tooltip label={LAST_CHECK_IN_HINT}>
+              <span tabIndex={0} title={LAST_CHECK_IN_HINT} className="inline-flex min-h-11 items-center underline decoration-dotted underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{lastCheckInLabel(agent.last_check_in_at)}</span>
+            </Tooltip>
+          </p>
+          <p>
+            <Tooltip label={LAST_ACTIVITY_HINT}>
+              <span tabIndex={0} title={LAST_ACTIVITY_HINT} className="inline-flex min-h-11 items-center underline decoration-dotted underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{lastActivityLabel(agent.last_seen_at)}</span>
+            </Tooltip>
+          </p>
           {expected ? <p>{expected}</p> : null}
           <div className="mt-2 flex flex-wrap gap-1">
             <span className="rounded-full border px-2 py-0.5 text-xs">{agent.is_active ? "Connected" : "Deactivated"}</span>

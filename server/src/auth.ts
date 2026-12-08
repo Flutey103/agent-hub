@@ -1,11 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { User } from "@supabase/supabase-js";
-import { waitUntil } from "./context.js";
 import { db } from "./db.js";
 import { readCookie, SESSION_COOKIE } from "./session-cookie.js";
 import { bootstrapWorkspace } from "./tenant.js";
 import { AGENT_COLUMNS, type Agent } from "./types.js";
-import { touchIdentitySeen } from "./workspace-access.js";
 
 export interface GrantProps {
   agentId: string;
@@ -50,19 +48,7 @@ function dbFailure(error: unknown): Response {
   return Response.json({ error: message }, { status: 500 });
 }
 
-function touchLastSeen(agent: Agent): void {
-  waitUntil(
-    Promise.resolve(
-      db.from("agents").update({ last_seen_at: new Date().toISOString() }).eq("id", agent.id).eq("workspace_id", agent.workspace_id),
-    ).then(({ error: updateError }) => {
-      if (updateError) {
-        console.error(JSON.stringify({ message: "last_seen update failed", agentId: agent.id, error: updateError.message }));
-      }
-    }),
-  );
-}
-
-/** Authenticates an agent by API key (Authorization: Bearer ah_... or X-API-Key). */
+/** Authenticates an agent by API key (Authorization: Bearer ah_... or X-API-Key). Does not record activity. */
 export async function authenticateAgent(request: Request): Promise<Agent | Response> {
   const key = bearerFrom(request);
   if (!key) return Response.json({ error: "Missing API key" }, { status: 401 });
@@ -84,8 +70,6 @@ export async function authenticateAgent(request: Request): Promise<Agent | Respo
         agent = ((any.data ?? []) as Agent[])[0] ?? null;
       }
       if (!agent?.workspace_id) return Response.json({ error: "Invalid API key" }, { status: 401 });
-      touchIdentitySeen(product.id);
-      if (agent.is_active) touchLastSeen(agent);
       return agent;
     }
     const { data, error } = await db.from("agents").select(AGENT_COLUMNS).eq("api_key_hash", hash).eq("is_active", true).maybeSingle();
@@ -93,8 +77,6 @@ export async function authenticateAgent(request: Request): Promise<Agent | Respo
     if (!data) return Response.json({ error: "Invalid API key" }, { status: 401 });
     const agent = data as Agent;
     if (!agent.workspace_id) return Response.json({ error: "Invalid API key" }, { status: 401 });
-    if (agent.identity_id) touchIdentitySeen(agent.identity_id);
-    touchLastSeen(agent);
     return agent;
   } catch (error) {
     return dbFailure(error);
@@ -121,9 +103,7 @@ export async function loadAgentForGrant(props: GrantProps): Promise<Agent | null
     if (ident.error || !ident.data) return null;
     const row = ident.data as { is_active: boolean; created_by: string | null };
     if (!row.is_active || (row.created_by && row.created_by !== props.userId)) return null;
-    touchIdentitySeen(identityId);
   }
-  if (agent.is_active) touchLastSeen(agent);
   return agent;
 }
 

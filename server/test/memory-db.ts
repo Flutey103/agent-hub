@@ -62,6 +62,10 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
     this.filters.push((row) => row[column] != null && String(row[column]) <= String(value));
     return this;
   }
+  gte(column: string, value: unknown): this {
+    this.filters.push((row) => row[column] != null && String(row[column]) >= String(value));
+    return this;
+  }
   ilike(column: string, pattern: string): this {
     this.filters.push((row) => ilike(row[column], pattern));
     return this;

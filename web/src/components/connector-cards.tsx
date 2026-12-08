@@ -1,7 +1,8 @@
 import { CONNECTOR_CARDS, groupConnectors } from "../../../shared/connectors"
 import { AgentAvatar } from "@/components/agent-avatar"
 import { Button } from "@/components/ui/button"
-import { lastSeenLabel } from "@/lib/check-in"
+import { LAST_ACTIVITY_HINT, LAST_CHECK_IN_HINT, lastActivityLabel, lastCheckInLabel } from "@/lib/check-in"
+import { Tooltip } from "@/components/ui/menu"
 import type { Agent } from "@/lib/types"
 import { useCapabilitySnapshots } from "@/lib/queries"
 
@@ -78,10 +79,16 @@ function CompactAgent({ agent, onOpen, plain = false }: { agent: Agent; onOpen: 
         <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="md" />
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium">{agent.name}</p>
+          <p className="text-xs text-muted-foreground">{agent.is_active ? "Connected" : "Deactivated"}</p>
           <p className="text-xs text-muted-foreground">
-            {agent.is_active ? "Connected" : "Deactivated"}
-            {" · "}
-            {lastSeenLabel(agent.last_seen_at)}
+            <Tooltip label={LAST_CHECK_IN_HINT}>
+              <span tabIndex={0} title={LAST_CHECK_IN_HINT} className="underline decoration-dotted underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{lastCheckInLabel(agent.last_check_in_at)}</span>
+            </Tooltip>
+          </p>
+          <p className="text-xs text-muted-foreground">
+            <Tooltip label={LAST_ACTIVITY_HINT}>
+              <span tabIndex={0} title={LAST_ACTIVITY_HINT} className="underline decoration-dotted underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{lastActivityLabel(agent.last_seen_at)}</span>
+            </Tooltip>
           </p>
         </div>
       </div>

@@ -9,7 +9,7 @@ import { Field, Input } from "@/components/ui/input"
 import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverSend } from "@/lib/api"
 import { useAgents } from "@/lib/queries"
-import { checkInLabel, checkInSummary, hasCheckInSchedule, lastSeenLabel } from "@/lib/check-in"
+import { checkInLabel, checkInSummary, hasCheckInSchedule, lastActivityLabel, lastCheckInLabel } from "@/lib/check-in"
 import { usePreviewLock } from "@/lib/task-actions"
 import { cn, usePageTitle } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
@@ -138,7 +138,7 @@ export default function CheckInSetupPage() {
               ))}
             </select>
           </Field>
-          <p className="text-sm text-muted-foreground">{savedSchedule ? `Saved: ${checkInLabel(current)}. ${lastSeenLabel(current.last_seen_at)}.` : "No check-in schedule is saved yet. Loops that wait on this assistant will say so until you save a cadence."}</p>
+          <p className="text-sm text-muted-foreground">{savedSchedule ? `Saved: ${checkInLabel(current)}. ${lastCheckInLabel(current.last_check_in_at)}. ${lastActivityLabel(current.last_seen_at)}.` : "No check-in schedule is saved yet. Loops that wait on this assistant will say so until you save a cadence."}</p>
           <Button className="w-full sm:w-auto" disabled={busy} onClick={() => void save()}>
             {busy ? "Saving…" : "Save cadence"}
           </Button>

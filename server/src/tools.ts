@@ -10,8 +10,7 @@ import { storeCapabilityReport } from "./capability-sync.js";
 import { getDesignLogo, getDesignSystemForAgent, listDesignLogos, listDesignSystemsForAgent, saveDesignLogo, uploadDesignAsset, upsertDesignSystem } from "./design-systems.js";
 import { putDesignAsset, putDesignCard, putDesignComponent, putDesignGuide, putDesignScreen, putDesignTokens, submitDesignBuild } from "./design-build.js";
 import { createKnowledgeForAgent, readKnowledge, searchKnowledgeDocuments, updateKnowledgeForAgent, listKnowledge } from "./knowledge.js";
-import { recordCheckIn } from "./check-ins.js";
-import { recordListMyTasksVisit } from "./check-in-visits.js";
+import { noteToolCall } from "./check-ins.js";
 import { agentAddFileComment, replyToComment, setCommentResolved, listFileComments } from "./file-comments.js";
 import { putChecklistItemImage, removeChecklistItemImage } from "./checklist-images.js";
 import { attachHeldFile, putLoopChecklist, submitLoopForApproval } from "./loops.js";
@@ -683,7 +682,7 @@ export async function runTool(agent: Agent, name: string, rawInput: unknown): Pr
   const parsed = z.object(tool.shape).safeParse(source ?? {});
   if (!parsed.success) throw new Error(`Invalid input for ${name}: ${parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`);
   if (!acting.workspace_id) throw new Error("Agent is not bound to a workspace");
-  await recordCheckIn(acting);
+  if (name !== "list_my_tasks") await noteToolCall(acting, name);
   const started = Date.now();
   const rawTaskId = typeof (parsed.data as { task_id?: unknown }).task_id === "string" ? (parsed.data as { task_id: string }).task_id : null;
   const taskId = await queueTaskId(acting.workspace_id, rawTaskId);
@@ -692,11 +691,9 @@ export async function runTool(agent: Agent, name: string, rawInput: unknown): Pr
       ? await listAccessibleWorkspaces(acting, requested)
       : await tool.run(acting, parsed.data as Record<string, unknown>);
     ledger({ workspace_id: acting.workspace_id, agent_id: acting.id, task_id: taskId, tool: name, ok: true, duration_ms: Date.now() - started });
-    if (name === "list_my_tasks") await recordListMyTasksVisit(acting);
     return echoWorkspace(out, workspace);
   } catch (e) {
     ledger({ workspace_id: acting.workspace_id, agent_id: acting.id, task_id: taskId, tool: name, ok: false, duration_ms: Date.now() - started });
-    if (name === "list_my_tasks") await recordListMyTasksVisit(acting);
     throw e;
   }
 }

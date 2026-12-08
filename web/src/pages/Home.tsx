@@ -4,7 +4,7 @@ import { Onboarding } from "@/components/onboarding"
 import { EmptyState, ErrorText, LoadingBlock, PageHeader, StatusLabel } from "@/components/ui-bits"
 import { AgentAvatar, AgentIdentity, taskActor } from "@/components/agent-avatar"
 import { useAgents, useTasks } from "@/lib/queries"
-import { lastSeenLabel } from "@/lib/check-in"
+import { LAST_ACTIVITY_HINT, LAST_CHECK_IN_HINT, lastActivityLabel, lastCheckInLabel } from "@/lib/check-in"
 import { PRIORITY_LABEL, timeAgo, type Agent, type Task } from "@/lib/types"
 import { usePageTitle } from "@/lib/utils"
 import { usePaths } from "@/lib/workspace"
@@ -45,7 +45,7 @@ export default function HomePage() {
                 <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="sm" />
                 <span className={`size-2 rounded-full ${agent.last_seen_at ? "bg-emerald-500" : "bg-amber-500"}`} />
                 <span>{agent.name}</span>
-                <span className="text-xs text-muted-foreground">{lastSeenLabel(agent.last_seen_at)}</span>
+                <span className="text-xs text-muted-foreground" title={`${LAST_CHECK_IN_HINT} ${LAST_ACTIVITY_HINT}`}>{lastCheckInLabel(agent.last_check_in_at)} · {lastActivityLabel(agent.last_seen_at)}</span>
               </Link>
             ))}
           </div>

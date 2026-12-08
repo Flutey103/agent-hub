@@ -2,11 +2,13 @@ import { estimatedNextCheckIn, usualCheckIn, VISIT_DEBOUNCE_MS, type NextCheckIn
 import { db, HubError } from "./db.js";
 import type { Agent } from "./types.js";
 
-/** A list_my_tasks call is one visit, unless this assistant already visited in the last 15 minutes. */
-export async function recordListMyTasksVisit(agent: Agent): Promise<void> {
-  if (!agent.workspace_id) return;
+/**
+ * A list_my_tasks call is one visit, unless this assistant already visited in the last 15 minutes.
+ * Returns the timestamp stored for Analytics, including the previous visit when this call is inside the debounce.
+ */
+export async function recordListMyTasksVisit(agent: Agent, now = new Date()): Promise<string | null> {
+  if (!agent.workspace_id) return null;
   try {
-    const now = new Date();
     const latest = await db
       .from("agent_check_ins")
       .select("checked_in_at")
@@ -15,7 +17,7 @@ export async function recordListMyTasksVisit(agent: Agent): Promise<void> {
       .order("checked_in_at", { ascending: false })
       .limit(1);
     const previous = ((latest.data ?? []) as { checked_in_at?: string }[])[0]?.checked_in_at;
-    if (previous && now.getTime() - new Date(previous).getTime() <= VISIT_DEBOUNCE_MS) return;
+    if (previous && now.getTime() - new Date(previous).getTime() <= VISIT_DEBOUNCE_MS) return previous;
     const checkedInAt = now.toISOString();
     const inserted = await db.from("agent_check_ins").insert({
       workspace_id: agent.workspace_id,
@@ -24,11 +26,15 @@ export async function recordListMyTasksVisit(agent: Agent): Promise<void> {
     });
     if (inserted.error) {
       console.error(JSON.stringify({ message: "check-in visit failed", agentId: agent.id, error: inserted.error.message }));
-      return;
+      return null;
     }
-    await cacheUsualInterval(agent.workspace_id, agent.id, now);
+    await cacheUsualInterval(agent.workspace_id, agent.id, now).catch((error: unknown) => {
+      console.error(JSON.stringify({ message: "check-in visit failed", agentId: agent.id, error: error instanceof Error ? error.message : String(error) }));
+    });
+    return checkedInAt;
   } catch (error) {
     console.error(JSON.stringify({ message: "check-in visit failed", agentId: agent.id, error: error instanceof Error ? error.message : String(error) }));
+    return null;
   }
 }
 

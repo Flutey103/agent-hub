@@ -268,7 +268,6 @@ async function refreshConnection(
     connection_key: key,
     identity_id: identityId,
     is_active: true,
-    last_seen_at: new Date().toISOString(),
   };
   if (sources.logo_uri) patch.logo_uri = sources.logo_uri;
   const updated = await db.from("agents").update(patch).eq("id", existing.id).eq("workspace_id", existing.workspace_id).select(AGENT_COLUMNS).single();
