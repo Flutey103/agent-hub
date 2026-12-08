@@ -23,6 +23,7 @@ export interface Agent {
   created_by?: string | null;
   avatar_url?: string | null;
   avatar_source?: "fetch" | "upload" | null;
+  icon_key?: string | null;
   client_uri?: string | null;
   logo_uri?: string | null;
   website_url?: string | null;

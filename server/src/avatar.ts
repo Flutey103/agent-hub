@@ -5,6 +5,7 @@
  * Bytes are cached in OAUTH_KV under avatar:<agent id> and served from this Worker.
  * Fetch failures never throw out of attachAvatarBestEffort.
  */
+import { defaultIconPath, isAgentIconKey, resolveAgentIcon } from "../../shared/agent-icons.js";
 import { userIdFromRequest } from "./auth.js";
 import { currentEnv, waitUntil } from "./context.js";
 import { db, HubError } from "./db.js";
@@ -208,13 +209,19 @@ export function kvAvatarStore(kv: KVNamespace): AvatarStore {
   };
 }
 
+function usesBundledIcon(url: string | null | undefined): boolean {
+  return typeof url === "string" && url.startsWith("/agent-icons/");
+}
+
 export async function rememberAgentAvatar(
   agentId: string,
   workspaceId: string,
   hints: AvatarHints,
   options?: { fetch?: PublicFetch; store?: AvatarStore | null },
 ): Promise<"stored" | "skipped" | "kept"> {
-  if ((await avatarOrigin(agentId, workspaceId)) === "upload") return "kept";
+  const current = await db.from("agents").select("avatar_url, avatar_source").eq("id", agentId).eq("workspace_id", workspaceId).maybeSingle();
+  const row = current.data as { avatar_url?: string | null; avatar_source?: string | null } | null;
+  if (row?.avatar_source === "upload" || usesBundledIcon(row?.avatar_url)) return "kept";
   const deadline = AbortSignal.timeout(RESOLVE_BUDGET_MS);
   const image = await resolveAvatarImage(hints, options?.fetch ?? fetch, deadline).catch((error: unknown) => {
     console.error(JSON.stringify({ message: "avatar fetch failed", agentId, error: error instanceof Error ? error.name : "unknown" }));
@@ -518,9 +525,17 @@ export async function removeCustomAvatar(input: {
   const agent = await loadAgent(input.agentId, input.workspaceId);
   await requireAvatarEditor(input.userId, input.workspaceId, agent.created_by);
   if (agent.avatar_source !== "upload") throw new HubError("This assistant has no uploaded image");
+  const iconKey = isAgentIconKey(agent.icon_key) ? agent.icon_key : resolveAgentIcon({
+    name: agent.name,
+    clientUri: agent.client_uri,
+    clientId: agent.oauth_client_id,
+    websiteUrl: agent.website_url,
+    connectionKey: agent.connection_key,
+    provider: agent.provider,
+  });
   const cleared = await db
     .from("agents")
-    .update({ avatar_url: null, avatar_source: null })
+    .update({ avatar_url: defaultIconPath(iconKey), avatar_source: null, icon_key: iconKey })
     .eq("id", agent.id)
     .eq("workspace_id", input.workspaceId)
     .select(AGENT_COLUMNS)
@@ -528,8 +543,7 @@ export async function removeCustomAvatar(input: {
   if (cleared.error || !cleared.data) throw new HubError(cleared.error?.message ?? "Avatar update failed", 500);
   const store = resolveStore(input.store);
   if (store) await store.delete(avatarCacheKey(agent.id));
-  await rememberAgentAvatar(agent.id, input.workspaceId, hintsFromAgent(cleared.data as Agent), { fetch: input.fetch, store });
-  return loadAgent(input.agentId, input.workspaceId);
+  return cleared.data as Agent;
 }
 
 export async function backfillAgentAvatars(input: {

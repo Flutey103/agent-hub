@@ -1,17 +1,7 @@
+import { shownAvatarUrl } from "../../../shared/agent-icons"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { cn } from "@/lib/utils"
 import type { Agent } from "@/lib/types"
-
-const COLORS = [
-  "bg-rose-100 text-rose-950 dark:bg-rose-950 dark:text-rose-100",
-  "bg-orange-100 text-orange-950 dark:bg-orange-950 dark:text-orange-100",
-  "bg-amber-100 text-amber-950 dark:bg-amber-950 dark:text-amber-100",
-  "bg-emerald-100 text-emerald-950 dark:bg-emerald-950 dark:text-emerald-100",
-  "bg-sky-100 text-sky-950 dark:bg-sky-950 dark:text-sky-100",
-  "bg-violet-100 text-violet-950 dark:bg-violet-950 dark:text-violet-100",
-  "bg-fuchsia-100 text-fuchsia-950 dark:bg-fuchsia-950 dark:text-fuchsia-100",
-  "bg-slate-200 text-slate-900 dark:bg-slate-800 dark:text-slate-100",
-]
 
 const SIZES = {
   sm: "size-5 text-[9px]",
@@ -25,37 +15,51 @@ export function personName(email: string | null, fallback = "Me"): string {
   return local.replace(/\b\w/g, (letter) => letter.toUpperCase())
 }
 
-export function agentInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean)
-  if (parts.length === 0) return "?"
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
-  return `${parts[0][0] ?? ""}${parts[1][0] ?? ""}`.toUpperCase()
-}
-
-export function avatarColor(seed: string): string {
-  let hash = 0
-  for (let index = 0; index < seed.length; index += 1) hash = (hash * 33 + seed.charCodeAt(index)) >>> 0
-  return COLORS[hash % COLORS.length]
-}
-
 export function AgentAvatar({
   name,
   avatarUrl,
-  seed,
+  avatarSource,
+  iconKey,
+  provider,
+  clientUri,
+  oauthClientId,
+  connectionKey,
+  websiteUrl,
   size = "sm",
   className,
+  agent,
 }: {
-  name: string
+  name?: string
   avatarUrl?: string | null
+  avatarSource?: string | null
+  iconKey?: string | null
+  provider?: string | null
+  clientUri?: string | null
+  oauthClientId?: string | null
+  connectionKey?: string | null
+  websiteUrl?: string | null
   seed?: string
   size?: keyof typeof SIZES
   className?: string
+  agent?: Pick<Agent, "name" | "avatar_url"> & Partial<Agent>
 }) {
+  const label = agent?.name ?? name ?? ""
+  const src = shownAvatarUrl({
+    name: label,
+    avatar_url: agent?.avatar_url ?? avatarUrl,
+    avatar_source: agent?.avatar_source ?? avatarSource,
+    icon_key: agent?.icon_key ?? iconKey,
+    provider: agent?.provider ?? provider,
+    clientUri: agent?.client_uri ?? clientUri,
+    clientId: agent?.oauth_client_id ?? oauthClientId,
+    connectionKey: agent?.connection_key ?? connectionKey,
+    websiteUrl: agent?.website_url ?? websiteUrl,
+  })
   return (
-    <Avatar className={cn(SIZES[size], avatarColor(seed || name || "?"), className)}>
-      {avatarUrl ? <AvatarImage src={avatarUrl} alt="" referrerPolicy="no-referrer" /> : null}
-      <AvatarFallback className="bg-transparent font-medium text-current" delayMs={avatarUrl ? 600 : 0}>
-        {agentInitials(name)}
+    <Avatar className={cn(SIZES[size], "bg-muted", className)}>
+      <AvatarImage src={src} alt="" />
+      <AvatarFallback className="bg-muted" delayMs={600}>
+        <img src="/agent-icons/generic.svg" alt="" className="size-full" />
       </AvatarFallback>
     </Avatar>
   )
@@ -72,7 +76,7 @@ export function AgentIdentity({
 }) {
   return (
     <span className={cn("inline-flex min-w-0 max-w-full items-center gap-1.5", className)}>
-      <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size={size} />
+      <AgentAvatar agent={agent} seed={agent.id} size={size} />
       <span className="truncate">{agent.name}</span>
     </span>
   )

@@ -363,10 +363,9 @@ test("an upload replaces the icon and is not overwritten by refresh or backfill"
     store,
     fetch: async (url) => (url === "https://cdn.example.com/logo.png" ? png() : new Response("no", { status: 404 })),
   });
-  assert.equal(removed.avatar_source, "fetch");
-  versionedAvatar(removed.avatar_url, AGENT);
-  assert.notEqual(removed.avatar_url, uploadedUrl);
-  assert.equal(store.values.get(avatarCacheKey(AGENT))?.source, "fetch");
+  assert.equal(removed.avatar_source, null);
+  assert.equal(removed.avatar_url, "/agent-icons/generic.svg");
+  assert.equal(store.values.has(avatarCacheKey(AGENT)), false);
 });
 
 after(() => setDbForTests(null));
