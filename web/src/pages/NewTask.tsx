@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState, type FormEvent } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { productName } from "../../../shared/brand"
+import { TASK_RETURN_BLURB, TASK_RETURN_KINDS, TASK_RETURN_LABEL, type TaskReturnKind } from "../../../shared/task-return"
 import { Button } from "@/components/ui/button"
 import { Field, Input, Textarea } from "@/components/ui/input"
 import { Select } from "@/components/ui/menu"
@@ -29,6 +30,7 @@ export default function NewTaskPage() {
   const [route, setRoute] = useState("any")
   const [priority, setPriority] = useState("3")
   const [requiresReview, setRequiresReview] = useState(false)
+  const [returnFormat, setReturnFormat] = useState<TaskReturnKind>("brief")
   const [documents, setDocuments] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -60,6 +62,7 @@ export default function NewTaskPage() {
         agent_id: route.startsWith("agent:") ? route.slice(6) : null,
         for_human: route === "human",
         requires_review: requiresReview,
+        return_format: returnFormat,
         document_ids: documents,
       })
       await qc.invalidateQueries({ queryKey: ["tasks"] })
@@ -86,6 +89,13 @@ export default function NewTaskPage() {
       </Field>
       <Field label="Acceptance" hint="Optional. How you or a reviewer will know it is done.">
         <Textarea value={acceptance} onChange={(event) => setAcceptance(event.target.value)} />
+      </Field>
+      <Field label="Return format" hint={TASK_RETURN_BLURB[returnFormat]}>
+        <Select
+          value={returnFormat}
+          onValueChange={(value) => setReturnFormat(value === "contacts" ? "contacts" : "brief")}
+          options={TASK_RETURN_KINDS.map((kind) => ({ value: kind, label: TASK_RETURN_LABEL[kind] }))}
+        />
       </Field>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Route to">

@@ -90,7 +90,7 @@ export function ContactReview({
           <li key={contact.id} className="space-y-2 rounded-lg border p-3">
             <div className="min-w-0">
               <p className="text-sm font-medium">{contact.name}</p>
-              <p className="truncate text-sm text-muted-foreground">{contact.email}</p>
+              <p className="break-all text-sm text-muted-foreground">{contact.email}</p>
               {contact.company || contact.role ? <p className="mt-1 text-xs text-muted-foreground">{[contact.role, contact.company].filter(Boolean).join(" · ")}</p> : null}
               {contact.fit_reason ? <p className="mt-2 text-sm">{contact.fit_reason}</p> : null}
               {contact.about ? <p className="mt-1 text-sm text-muted-foreground">{contact.about}</p> : null}

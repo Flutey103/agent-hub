@@ -16,6 +16,7 @@ import { upsertDesignSystem } from "./design-systems.js";
 import { noteLoopPickup } from "./loop-service.js";
 import { advanceLoop, assertLoopOutput, assertLoopTaskClaimable, failLastLoopStep, loopClaimExtras, startDueLoops } from "./loops.js";
 import { OUTPUT_EXPECTATION, asKind } from "../../shared/loop-output.js";
+import { TASK_CONTACTS_EXPECTATION } from "../../shared/task-return.js";
 import type { Agent, Artifact, Task } from "./types.js";
 
 function workspaceOf(agent: Agent): string {
@@ -144,6 +145,7 @@ export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolea
   const filtered = opts.include_claimed === false ? tasks.filter((t) => t.status === "queued") : tasks;
   const queue = [];
   for (const t of filtered) {
+    const responseType = t.expected_output ?? "brief";
     const item = {
       id: t.id,
       title: t.title,
@@ -152,8 +154,10 @@ export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolea
       capability: t.assignee_capability,
       due_at: t.due_at,
       lease_expires_at: t.lease_expires_at,
-      brief_preview: briefPreview(t.brief, t.expected_output),
+      brief_preview: taskListPreview(t.brief, t.expected_output, Boolean(t.loop_run_id)),
+      instructions: t.brief,
       expected_output: t.expected_output ?? null,
+      response_type: responseType,
       output_spec: t.output_spec ?? null,
       kind: t.system_kind ? t.system_kind : t.loop_run_id ? ("loop_step" as const) : t.parent_task_id && t.request_id ? ("review" as const) : ("queue" as const),
       step_index: t.stage_index,
@@ -282,7 +286,14 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
       instructions: "Call upsert_design_system with this task_id and the design token JSON in the brief. That stores a version and marks the task done. complete_task accepts the same JSON as the summary if upsert_design_system is unavailable. If you have logo files, call upload_design_logo once per variant with a name, a short description, and use instructions. Do not put image bytes in the token JSON.",
     }, design);
   }
-  if (!task.loop_run_id) return attachDesign(built, design);
+  if (!task.loop_run_id) {
+    const contacts = asKind(task.expected_output) === "contacts";
+    return attachDesign({
+      ...built,
+      task: { ...built.task, response_type: task.expected_output ?? "brief", instructions: task.brief },
+      instructions: contacts ? `${TASK_CONTACTS_EXPECTATION}\n\nBrief:\n${task.brief}\n\n${built.instructions}` : built.instructions,
+    }, design);
+  }
   const loop = await loopClaimExtras(task);
   if (!loop) return attachDesign(built, design);
   return attachDesign({
@@ -311,6 +322,13 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
       : "This is a loop step. Read knowledge.required, the instructions, earlier steps, files, comments (open ones are flagged), and any rework note. Save files with put_loop_file. Finish with complete_task. The summary is given to the next step.",
     knowledge,
   }, design);
+}
+
+function taskListPreview(brief: string, expected: string | null | undefined, loop: boolean): string {
+  if (!loop && asKind(expected) === "contacts" && !brief.includes("Expected output:")) {
+    return `${TASK_CONTACTS_EXPECTATION}\n${brief}`.slice(0, 800);
+  }
+  return briefPreview(brief, expected);
 }
 
 function briefPreview(brief: string, expected?: string | null): string {

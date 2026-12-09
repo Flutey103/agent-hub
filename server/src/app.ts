@@ -15,7 +15,7 @@ import { db, HubError } from "./db.js";
 import { ConfigError } from "./env.js";
 import { addFileComment, listFileComments, setCommentResolved } from "./file-comments.js";
 import { checklistImagesView } from "./checklist-images.js";
-import { saveContactDecisions } from "./loop-contacts.js";
+import { listTaskContacts, saveContactDecisions } from "./loop-contacts.js";
 import { listInboxReads, markInboxRead } from "./inbox-reads.js";
 import { createIssue, listMyIssues } from "./issues.js";
 import { approveLoopApproval, archiveLoop, completeHumanTask, createNamedLoop, dismissLoopDelivery, listLoopDetail, listOpenApprovals, requestLoopDeliveryChanges, requestRework, respondToLoopApproval, saveLoopSchedule, saveLoopSteps, setLoopPaused, startLoop } from "./loops.js";
@@ -290,6 +290,7 @@ api.post("/workspaces/:workspaceId/tasks", async (c) => {
       requiresReview: body.requires_review === true,
       documentIds: Array.isArray(body.document_ids) ? body.document_ids.filter((id: unknown): id is string => typeof id === "string") : [],
       inputArtifactIds: Array.isArray(body.input_artifact_ids) ? body.input_artifact_ids.filter((id: unknown): id is string => typeof id === "string") : [],
+      returnFormat: typeof body.return_format === "string" ? body.return_format : "brief",
     }));
   } catch (error) {
     return toolError(c, error);
@@ -643,6 +644,17 @@ api.post("/workspaces/:workspaceId/loops/:loopId/steps", async (c) => {
       }),
     });
     return c.json(saved);
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/tasks/:taskId/contacts", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    return c.json({ contacts: await listTaskContacts(c.req.param("workspaceId"), c.req.param("taskId")) });
   } catch (error) {
     return toolError(c, error);
   }
