@@ -27,7 +27,8 @@ test("an upload overrides the default icon, and a reset path is the bundled mark
   );
   assert.equal(
     shownAvatarUrl({ name: "Claude", avatar_source: "fetch", avatar_url: "data:image/svg+xml,letter", provider: "anthropic" }),
-    "/agent-icons/claude.svg",
+    "/agent-icons/claude.svg?v=2",
   );
-  assert.equal(shownAvatarUrl({ name: "Notebook" }), "/agent-icons/generic.svg");
+  assert.equal(shownAvatarUrl({ name: "Notebook" }), "/agent-icons/generic.svg?v=2");
+  assert.equal(shownAvatarUrl({ avatar_url: "/agent-icons/grok.svg" }), "/agent-icons/grok.svg?v=2");
 });
