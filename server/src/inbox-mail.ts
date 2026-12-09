@@ -194,7 +194,10 @@ async function collectInbox(userId: string, workspaceId: string): Promise<Draft[
   if (approvals.error) throw new HubError(approvals.error.message, 500);
   const useApprovals = await db.from("agent_use_approvals").select("id, agent_id, owner_user_id, requester_user_id, status, title, created_at, kind, loop_id, decline_reason").eq("workspace_id", workspaceId);
   if (useApprovals.error) throw new HubError(useApprovals.error.message, 500);
-  const knowledge = await db.from("knowledge_versions").select("id, title, summary, status, created_at, created_by_agent").eq("workspace_id", workspaceId);
+  const documents = await db.from("knowledge_documents").select("id, title").eq("workspace_id", workspaceId);
+  if (documents.error) throw new HubError(documents.error.message, 500);
+  const documentTitle = new Map(((documents.data ?? []) as { id: string; title?: string }[]).map((document) => [document.id, document.title || "Knowledge"]));
+  const knowledge = await db.from("knowledge_versions").select("id, document_id, summary, status, created_at, created_by_agent").eq("workspace_id", workspaceId);
   if (knowledge.error) throw new HubError(knowledge.error.message, 500);
   const notices = await db.from("agent_service_notices").select("id, agent_id, headline, body, created_at").eq("workspace_id", workspaceId);
   if (notices.error) throw new HubError(notices.error.message, 500);
@@ -325,7 +328,7 @@ async function collectInbox(userId: string, workspaceId: string): Promise<Draft[
     push({
       item_key: `knowledge:${version.id}`,
       item_type: "knowledge",
-      subject: text(version.title, 200) || "Knowledge",
+      subject: text(documentTitle.get(String(version.document_id || "")) || version.summary, 200) || "Knowledge",
       snippet: text(version.summary, 240),
       body: text(version.summary, 8000),
       sender_name: sender(version.created_by_agent),

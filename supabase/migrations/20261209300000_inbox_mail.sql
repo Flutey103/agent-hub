@@ -5,6 +5,10 @@
 -- user_id already references auth.users ON DELETE CASCADE, so account
 -- deletion is not blocked. No new foreign key to auth.users is added.
 -- Items left in Trash for 30 days are removed the next time the inbox is listed.
+-- Live read_at is timestamptz NOT NULL. Unread mail is stored with read_at null.
+-- Dropping NOT NULL does not rewrite existing rows, so marks already saved stay read.
+
+alter table public.inbox_reads alter column read_at drop not null;
 
 alter table public.inbox_reads
   add column if not exists created_at timestamptz not null default now(),
