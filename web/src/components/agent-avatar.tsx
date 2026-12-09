@@ -1,4 +1,4 @@
-import { shownAvatarUrl } from "../../../shared/agent-icons"
+import { iconAssetUrl, shownAvatarUrl } from "../../../shared/agent-icons"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { cn } from "@/lib/utils"
 import type { Agent } from "@/lib/types"
@@ -57,9 +57,9 @@ export function AgentAvatar({
   })
   return (
     <Avatar className={cn(SIZES[size], "bg-muted", className)}>
-      <AvatarImage src={src} alt="" />
+      <AvatarImage src={src} alt="" className={src.includes("/agent-icons/") ? "object-contain" : undefined} />
       <AvatarFallback className="bg-muted" delayMs={600}>
-        <img src="/agent-icons/generic.svg" alt="" className="size-full" />
+        <img src={iconAssetUrl("/agent-icons/generic.svg")} alt="" className="size-full object-contain" />
       </AvatarFallback>
     </Avatar>
   )
