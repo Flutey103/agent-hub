@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { taskFromLoopOutput } from "../../shared/loop-result.js";
+import { completionMode, taskFromLoopOutput } from "../../shared/loop-result.js";
+import { readFileSync } from "node:fs";
 import { setDbForTests } from "../src/db.js";
 import { advanceLoop, approveLoopApproval, completeHumanTask, reviseLoopStepInstructions, saveLoopSteps } from "../src/loops.js";
 import { approveTaskRequest, createHumanTask } from "../src/task-requests.js";
@@ -62,12 +63,23 @@ function doneTask(): Task {
   };
 }
 
-test("a final step with no approval flag finishes and leaves a result to read", async () => {
+test("a missing completion mode is just read, and the migration default matches", () => {
+  assert.equal(completionMode(undefined), "read");
+  assert.equal(completionMode(null), "read");
+  assert.equal(completionMode(""), "read");
+  assert.equal(completionMode("read"), "read");
+  assert.equal(completionMode("approval"), "approval");
+  const sql = readFileSync(new URL("../../supabase/migrations/20261209280000_loop_read_results.sql", import.meta.url), "utf8");
+  assert.match(sql, /loop_steps[\s\S]*completion_mode text not null default 'read'/);
+  assert.match(sql, /set completion_mode = 'read'/);
+});
+
+test("an existing final step no longer asks for approval", async () => {
   const memory = new MemoryDb();
   setDbForTests(memory.client() as never);
   try {
     seed(memory);
-    memory.rows("loop_steps").push({ id: "step-0", workspace_id: WS, loop_id: LOOP, position: 0, kind: "agent", title: "Draft", instructions: "Write the note.", agent_id: AGENT, expected_output: "brief" });
+    memory.rows("loop_steps").push({ id: "step-0", workspace_id: WS, loop_id: LOOP, position: 0, kind: "agent", title: "Draft", instructions: "Write the note.", agent_id: AGENT, expected_output: "brief", completion_mode: null });
     memory.rows("tasks").push({ ...doneTask() });
     await advanceLoop(doneTask());
     const run = memory.rows("loop_runs").find((row) => row.id === RUN);
@@ -76,6 +88,7 @@ test("a final step with no approval flag finishes and leaves a result to read", 
     const notes = memory.rows("tasks").filter((row) => row.system_kind === "loop_delivery");
     assert.equal(notes.length, 1);
     assert.equal(notes[0]?.review_mode, "read");
+    assert.equal(notes[0]?.status, "awaiting_human");
     await completeHumanTask(String(notes[0]?.id), "Marked read", { id: JORDAN });
     assert.equal(memory.rows("loop_runs").find((row) => row.id === RUN)?.status, "done");
     assert.equal(memory.rows("tasks").find((row) => row.id === notes[0]?.id)?.status, "done");
@@ -97,6 +110,59 @@ test("a step marked as needing approval still pauses", async () => {
     assert.ok(approval);
     assert.equal(memory.rows("tasks").some((row) => row.system_kind === "loop_delivery"), false);
     await approveLoopApproval({ userId: JORDAN, workspaceId: WS, approvalId: String(approval?.id) });
+    assert.equal(memory.rows("loop_runs").find((row) => row.id === RUN)?.status, "done");
+  } finally {
+    setDbForTests(null);
+  }
+});
+
+test("a just-read step between two assistant steps shows its output and continues", async () => {
+  const memory = new MemoryDb();
+  setDbForTests(memory.client() as never);
+  try {
+    seed(memory);
+    memory.rows("loop_steps").push(
+      { id: "step-0", workspace_id: WS, loop_id: LOOP, position: 0, kind: "agent", title: "Draft", instructions: "Write the note.", agent_id: AGENT, expected_output: "brief" },
+      { id: "step-1", workspace_id: WS, loop_id: LOOP, position: 1, kind: "agent", title: "Publish", instructions: "Post it.", agent_id: AGENT, expected_output: "brief" },
+    );
+    memory.rows("tasks").push({ ...doneTask() });
+    await advanceLoop(doneTask());
+    assert.equal(memory.rows("loop_runs").find((row) => row.id === RUN)?.status, "running");
+    assert.equal(memory.rows("loop_approvals").length, 0);
+    const note = memory.rows("tasks").find((row) => row.system_kind === "loop_delivery");
+    assert.equal(note?.review_mode, "read");
+    assert.equal(note?.status, "awaiting_human");
+    assert.equal(note?.stage_index, 0);
+    const next = memory.rows("tasks").find((row) => row.stage_index === 1 && row.status === "queued");
+    assert.ok(next);
+  } finally {
+    setDbForTests(null);
+  }
+});
+
+test("a run already waiting on approval can still be approved", async () => {
+  const memory = new MemoryDb();
+  setDbForTests(memory.client() as never);
+  try {
+    seed(memory);
+    memory.rows("loop_steps").push(
+      { id: "step-0", workspace_id: WS, loop_id: LOOP, position: 0, kind: "agent", title: "Draft", instructions: "Write the note.", agent_id: AGENT, expected_output: "brief", completion_mode: "read" },
+    );
+    memory.rows("tasks").push({ ...doneTask() });
+    memory.rows("loop_approvals").push({
+      id: "appr-open",
+      workspace_id: WS,
+      loop_id: LOOP,
+      loop_run_id: RUN,
+      step_position: 0,
+      previous_task_id: TASK,
+      status: "open",
+      summary: "The vendor asked for the price list.",
+      review_mode: "approval",
+    });
+    assert.equal(memory.rows("loop_runs").find((row) => row.id === RUN)?.status, "running");
+    await approveLoopApproval({ userId: JORDAN, workspaceId: WS, approvalId: "appr-open" });
+    assert.equal(memory.rows("loop_approvals").find((row) => row.id === "appr-open")?.status, "approved");
     assert.equal(memory.rows("loop_runs").find((row) => row.id === RUN)?.status, "done");
   } finally {
     setDbForTests(null);
