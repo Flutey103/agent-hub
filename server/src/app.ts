@@ -18,7 +18,7 @@ import { checklistImagesView } from "./checklist-images.js";
 import { listInboxReads, markInboxRead } from "./inbox-reads.js";
 import { createIssue, listMyIssues } from "./issues.js";
 import { approveLoopApproval, archiveLoop, completeHumanTask, createNamedLoop, dismissLoopDelivery, listLoopDetail, listOpenApprovals, requestLoopDeliveryChanges, requestRework, respondToLoopApproval, saveLoopSchedule, saveLoopSteps, setLoopPaused, startLoop } from "./loops.js";
-import { acceptInvite, createInvite, listInvites, listPeople, promoteMember, removeMember, renameWorkspace, resendInvite, revokeInvite } from "./invites.js";
+import { acceptInvite, createInvite, listInvites, listPeople, previewInvite, promoteMember, removeMember, renameWorkspace, resendInvite, revokeInvite } from "./invites.js";
 import { approveTaskRequest, cancelHumanTask, createHumanTask, declineTaskRequest, dismissHumanTask, editHumanTask, finishHumanTask, listTaskRequestsForUser, markTaskRequestSeen, moveHumanTask, requestHumanChanges, sendHumanTaskBack, setTaskArchived, updateAgentFields, withdrawTaskRequest } from "./task-requests.js";
 import type { ScheduleKind } from "../../shared/loop-schedule.js";
 import { handleMcp } from "./mcp.js";
@@ -479,6 +479,14 @@ api.post("/workspaces/:workspaceId/invites/:inviteId/reissue", async (c) => {
       workspaceId: c.req.param("workspaceId"),
       inviteId: c.req.param("inviteId"),
     }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/invites/:inviteId", async (c) => {
+  try {
+    return c.json(await previewInvite(c.req.param("inviteId")));
   } catch (error) {
     return toolError(c, error);
   }

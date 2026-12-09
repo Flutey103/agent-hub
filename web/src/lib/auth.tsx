@@ -1,5 +1,6 @@
 import type { Session } from "@supabase/supabase-js"
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react"
+import { safeNext as allowInviteNext } from "../../../shared/invite-redirect"
 import { supabase } from "./supabase"
 import { clearHubSession, publishHubSession } from "./session-cookie"
 
@@ -59,5 +60,12 @@ export function useAuth() {
 
 export function safeNext(value: string | null): string {
   if (!value || !value.startsWith("/") || value.startsWith("//") || value.startsWith("/login")) return "/home"
+  if (value.startsWith("/invite/accept")) return allowInviteNext(value)
   return value
+}
+
+/** Invite links must come back to the accept page. Other mail keeps the site root. */
+export function authEmailRedirect(next: string): string {
+  if (next.startsWith("/invite/accept")) return `${window.location.origin}${next}`
+  return window.location.origin
 }

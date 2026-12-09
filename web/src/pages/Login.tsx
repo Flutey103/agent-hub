@@ -4,7 +4,7 @@ import { productName } from "../../../shared/brand"
 import { Button } from "@/components/ui/button"
 import { Field, Input } from "@/components/ui/input"
 import { checkEmailSignIn, magicLinkErrorMessage, signInErrorMessage } from "@/lib/auth-copy"
-import { safeNext, useAuth } from "@/lib/auth"
+import { authEmailRedirect, safeNext, useAuth } from "@/lib/auth"
 import { supabase, supabaseConfigured } from "@/lib/supabase"
 import { usePageTitle } from "@/lib/utils"
 import { AuthLayout, Notice } from "./AuthLayout"
@@ -17,9 +17,11 @@ export default function LoginPage() {
 
 function LoginGate() {
   const { ready, session, recovery } = useAuth()
+  const [params] = useSearchParams()
+  const next = safeNext(params.get("next"))
   if (!ready) return <LoadingScreen />
   if (recovery) return <Navigate to="/reset-password" replace />
-  if (session) return <Navigate to="/home" replace />
+  if (session) return <Navigate to={next} replace />
   return <LoginForm />
 }
 
@@ -62,7 +64,7 @@ function LoginForm() {
     setNotice(null)
     const { error: linkError } = await supabase.auth.signInWithOtp({
       email,
-      options: { emailRedirectTo: window.location.origin },
+      options: { emailRedirectTo: authEmailRedirect(next) },
     })
     setBusy(null)
     if (linkError) setError(magicLinkErrorMessage(linkError.message))
@@ -94,7 +96,7 @@ function LoginForm() {
       </form>
       <p className="mt-6 text-sm text-muted-foreground">
         New here?{" "}
-        <Link className="text-foreground underline-offset-4 hover:underline" to="/signup">
+        <Link className="text-foreground underline-offset-4 hover:underline" to={next.startsWith("/invite/accept") ? `/signup?next=${encodeURIComponent(next)}` : "/signup"}>
           Create an account
         </Link>
       </p>

@@ -158,10 +158,10 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
 
 export class MemoryDb {
   private readonly tables = new Map<string, Row[]>();
-  private sessionUser: { id: string; email: string | null } | null = null;
+  private sessionUser: { id: string; email: string | null; email_confirmed_at?: string | null } | null = null;
 
-  setUser(user: { id: string; email?: string | null } | null): void {
-    this.sessionUser = user ? { id: user.id, email: user.email ?? null } : null;
+  setUser(user: { id: string; email?: string | null; email_confirmed_at?: string | null } | null): void {
+    this.sessionUser = user ? { id: user.id, email: user.email ?? null, email_confirmed_at: user.email_confirmed_at ?? null } : null;
   }
 
   rows(table: string): Row[] {

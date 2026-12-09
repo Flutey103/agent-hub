@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from "react"
-import { Link, Navigate } from "react-router-dom"
+import { Link, Navigate, useSearchParams } from "react-router-dom"
 import { productName } from "../../../shared/brand"
 import { Button } from "@/components/ui/button"
 import { Field, Input } from "@/components/ui/input"
 import { checkEmailConfirm, signUpErrorMessage } from "@/lib/auth-copy"
-import { useAuth } from "@/lib/auth"
+import { authEmailRedirect, safeNext, useAuth } from "@/lib/auth"
 import { supabase, supabaseConfigured } from "@/lib/supabase"
 import { usePageTitle } from "@/lib/utils"
 import { AuthLayout, Notice } from "./AuthLayout"
@@ -17,14 +17,18 @@ export default function SignUpPage() {
 
 function SignUpGate() {
   const { ready, session, recovery } = useAuth()
+  const [params] = useSearchParams()
+  const next = safeNext(params.get("next"))
   if (!ready) return <LoadingScreen />
   if (recovery) return <Navigate to="/reset-password" replace />
-  if (session) return <Navigate to="/home" replace />
+  if (session) return <Navigate to={next} replace />
   return <SignUpForm />
 }
 
 function SignUpForm() {
   usePageTitle(`Create an account — ${productName}`)
+  const [params] = useSearchParams()
+  const next = safeNext(params.get("next"))
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [confirm, setConfirm] = useState("")
@@ -52,7 +56,7 @@ function SignUpForm() {
     const { data, error: signError } = await supabase.auth.signUp({
       email,
       password,
-      options: { emailRedirectTo: window.location.origin },
+      options: { emailRedirectTo: authEmailRedirect(next) },
     })
     setBusy(false)
     if (signError) {
@@ -64,7 +68,7 @@ function SignUpForm() {
       return
     }
     if (data.session) {
-      window.location.assign("/home")
+      window.location.assign(next)
       return
     }
     setNotice(checkEmailConfirm(email))
@@ -90,7 +94,7 @@ function SignUpForm() {
       </form>
       <p className="mt-6 text-sm text-muted-foreground">
         Already have an account?{" "}
-        <Link className="text-foreground underline-offset-4 hover:underline" to="/login">
+        <Link className="text-foreground underline-offset-4 hover:underline" to={next.startsWith("/invite/accept") ? `/login?next=${encodeURIComponent(next)}` : "/login"}>
           Sign in
         </Link>
       </p>
