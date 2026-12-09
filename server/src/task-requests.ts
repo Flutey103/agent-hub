@@ -1,3 +1,4 @@
+import { taskReturnKind } from "../../shared/task-return.js";
 import { db, HubError } from "./db.js";
 import { approvedKnowledge } from "./knowledge.js";
 import { approvalForTaskAssignment, assertAgentOwner, loadOwnedAgent } from "./agent-ownership.js";
@@ -17,6 +18,7 @@ export interface TaskRequestRow {
   title: string;
   brief: string;
   acceptance_criteria: string | null;
+  expected_output?: string | null;
   due_at: string | null;
   status: "pending" | "approved" | "declined" | "expired" | "withdrawn";
   note: string | null;
@@ -91,6 +93,7 @@ export async function requestAssistantWork(input: {
   brief: string;
   acceptanceCriteria?: string | null;
   dueAt?: string | null;
+  expectedOutput?: string | null;
 }): Promise<{ id: string; status: "pending"; pending_approval: true }> {
   const target = await loadTarget(input.workspaceId, input.targetAgentId);
   if (!target.created_by) throw new HubError("That assistant has no owner to approve the request", 409);
@@ -108,6 +111,7 @@ export async function requestAssistantWork(input: {
       title: clean(input.title, "Title", 200),
       brief: clean(input.brief, "Brief", 8000),
       acceptance_criteria: input.acceptanceCriteria?.trim() || null,
+      expected_output: taskReturnKind(input.expectedOutput),
       due_at: input.dueAt ?? null,
       status: "pending",
       expires_at: expires,
@@ -136,6 +140,7 @@ export async function approveTaskRequest(input: { userId: string; workspaceId: s
       title: request.title,
       brief: request.brief,
       acceptance_criteria: request.acceptance_criteria,
+      expected_output: taskReturnKind(request.expected_output),
       priority: 3,
       assignee_agent_id: request.target_agent_id,
       status: "queued",
@@ -334,8 +339,12 @@ export async function createHumanTask(input: {
   documentIds?: string[];
   inputArtifactIds?: string[];
   dueAt?: string | null;
+  returnFormat?: string | null;
 }) {
   await requireMembership(input.userId, input.workspaceId);
+  if (input.returnFormat && input.returnFormat !== "brief" && input.returnFormat !== "contacts") {
+    throw new HubError("Choose plain text or contacts", 400);
+  }
   const title = clean(input.title, "Title", 200);
   const brief = clean(input.brief, "Brief", 8000);
   if (input.agentId) {
@@ -349,6 +358,7 @@ export async function createHumanTask(input: {
         title,
         brief,
         acceptanceCriteria: input.acceptanceCriteria,
+        expectedOutput: input.returnFormat,
       });
     }
   }
@@ -368,14 +378,15 @@ export async function createHumanTask(input: {
     created_by: input.userId,
     review_by_capability: input.reviewBy ?? null,
     requires_review: input.requiresReview === true,
+    expected_output: taskReturnKind(input.returnFormat),
     due_at: parseDue(input.dueAt),
     input_document_ids: attached.map((document) => document.id),
     input_artifact_ids: input.inputArtifactIds ?? [],
     output_artifact_ids: [],
   };
-  const inserted = await db.from("tasks").insert(row).select("id, title, brief, status, due_at, requires_review, assignee_agent_id, is_human").single();
+  const inserted = await db.from("tasks").insert(row).select("id, title, brief, status, due_at, requires_review, assignee_agent_id, is_human, expected_output").single();
   if (inserted.error || !inserted.data) throw new HubError(inserted.error?.message ?? "Could not create the task", 500);
-  const saved = inserted.data as { id: string; title: string; brief: string; status: string; due_at: string | null; requires_review: boolean; assignee_agent_id: string | null; is_human: boolean };
+  const saved = inserted.data as { id: string; title: string; brief: string; status: string; due_at: string | null; requires_review: boolean; assignee_agent_id: string | null; is_human: boolean; expected_output: string | null };
   await db.from("activity").insert({ workspace_id: input.workspaceId, task_id: saved.id, event: "created", detail: { by: "human" } });
   return { ...saved, pending_approval: false as const };
 }

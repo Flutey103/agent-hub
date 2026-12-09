@@ -6,8 +6,8 @@ import type { Agent, Task } from "./types.js";
 export interface StoredContact {
   id: string;
   workspace_id: string;
-  loop_id: string;
-  loop_run_id: string;
+  loop_id: string | null;
+  loop_run_id: string | null;
   task_id: string;
   email: string;
   name: string;
@@ -28,8 +28,8 @@ function asContact(row: Record<string, unknown>): StoredContact {
   return {
     id: String(row.id),
     workspace_id: String(row.workspace_id),
-    loop_id: String(row.loop_id),
-    loop_run_id: String(row.loop_run_id),
+    loop_id: row.loop_id ? String(row.loop_id) : null,
+    loop_run_id: row.loop_run_id ? String(row.loop_run_id) : null,
     task_id: String(row.task_id),
     email: String(row.email),
     name: String(row.name),
@@ -68,28 +68,13 @@ async function contactsForRun(workspaceId: string, runId: string): Promise<Store
   return ((listed.data ?? []) as Record<string, unknown>[]).map(asContact);
 }
 
-export async function putLoopContacts(
-  agent: Agent,
-  input: { task_id: string; contacts: ContactDraft[] },
-) {
-  if (!agent.workspace_id) throw new HubError("Agent is not bound to a workspace", 403);
-  const found = await db.from("tasks").select("*").eq("id", input.task_id).eq("workspace_id", agent.workspace_id).maybeSingle();
-  if (found.error) throw new HubError(found.error.message, 500);
-  const task = found.data as Task | null;
-  if (!task || task.claimed_by !== agent.id || task.status !== "claimed" || task.expected_output !== "contacts" || !task.loop_run_id) {
-    throw new HubError("You can send contacts only for the contacts step you hold", 403);
-  }
-  if (!input.contacts.length) throw new HubError("An empty contact list is rejected.", 400);
-  if (input.contacts.length > 50) throw new HubError("A contact list can have at most 50 people.", 400);
-  const run = await db.from("loop_runs").select("loop_id").eq("id", task.loop_run_id).eq("workspace_id", agent.workspace_id).maybeSingle();
-  if (run.error) throw new HubError(run.error.message, 500);
-  const loopId = (run.data as { loop_id?: string } | null)?.loop_id;
-  if (!loopId) throw new HubError("You can send contacts only for the contacts step you hold", 403);
-
+function collectContacts(raws: ContactDraft[]) {
+  if (!raws.length) throw new HubError("An empty contact list is rejected.", 400);
+  if (raws.length > 50) throw new HubError("A contact list can have at most 50 people.", 400);
   const errors: ContactItemError[] = [];
   const accepted: { index: number; contact: NormalizedContact }[] = [];
   const seen = new Set<string>();
-  input.contacts.forEach((raw, index) => {
+  raws.forEach((raw, index) => {
     const parsed = normalizeContact(raw, index);
     if ("error" in parsed) {
       errors.push(parsed.error);
@@ -102,8 +87,78 @@ export async function putLoopContacts(
     seen.add(parsed.contact.email);
     accepted.push({ index, contact: parsed.contact });
   });
+  return { errors, accepted };
+}
 
-  const existing = await contactsForRun(agent.workspace_id, task.loop_run_id);
+async function heldContactsTask(agent: Agent, taskId: string): Promise<Task> {
+  if (!agent.workspace_id) throw new HubError("Agent is not bound to a workspace", 403);
+  const found = await db.from("tasks").select("*").eq("id", taskId).eq("workspace_id", agent.workspace_id).maybeSingle();
+  if (found.error) throw new HubError(found.error.message, 500);
+  const task = found.data as Task | null;
+  if (!task || task.claimed_by !== agent.id || task.status !== "claimed" || task.expected_output !== "contacts") {
+    throw new HubError("You can send contacts only for the contacts task you hold", 403);
+  }
+  return task;
+}
+
+export async function putTaskContacts(
+  agent: Agent,
+  input: { task_id: string; contacts: ContactDraft[] },
+) {
+  const task = await heldContactsTask(agent, input.task_id);
+  if (task.loop_run_id) throw new HubError("This is a loop step. Send the people with put_loop_contacts.", 400);
+  const { errors, accepted } = collectContacts(input.contacts);
+  const existing = await listTaskContacts(agent.workspace_id!, task.id);
+  const byEmail = new Map(existing.map((contact) => [contact.email, contact]));
+  const stored: StoredContact[] = [];
+  for (const item of accepted) {
+    if (byEmail.has(item.contact.email)) {
+      errors.push({ index: item.index, email: item.contact.email, message: "This email is already on this task." });
+      continue;
+    }
+    const inserted = await db
+      .from("loop_contacts")
+      .insert({
+        workspace_id: agent.workspace_id,
+        loop_id: null,
+        loop_run_id: null,
+        task_id: task.id,
+        email: item.contact.email,
+        name: item.contact.name,
+        company: item.contact.company,
+        role: item.contact.role,
+        url: item.contact.url,
+        about: item.contact.about,
+        fit_reason: item.contact.fit_reason,
+        sources: item.contact.sources,
+        decision: null,
+      })
+      .select("*")
+      .single();
+    if (inserted.error || !inserted.data) throw new HubError(inserted.error?.message ?? "Could not save the contacts", 500);
+    const row = asContact(inserted.data as Record<string, unknown>);
+    byEmail.set(row.email, row);
+    stored.push(row);
+  }
+  if (!stored.length) {
+    throw new HubError(errors.map((error) => `${error.index + 1}. ${error.email || "contact"}: ${error.message}`).join("\n") || "No contacts were saved.", 400);
+  }
+  return { task_id: task.id, stored: stored.length, contacts: stored.map(toHandoff), errors };
+}
+
+export async function putLoopContacts(
+  agent: Agent,
+  input: { task_id: string; contacts: ContactDraft[] },
+) {
+  const task = await heldContactsTask(agent, input.task_id);
+  if (!task.loop_run_id) throw new HubError("This task is not a loop step. Send the people with put_task_contacts.", 400);
+  const { errors, accepted } = collectContacts(input.contacts);
+  const run = await db.from("loop_runs").select("loop_id").eq("id", task.loop_run_id).eq("workspace_id", agent.workspace_id).maybeSingle();
+  if (run.error) throw new HubError(run.error.message, 500);
+  const loopId = (run.data as { loop_id?: string } | null)?.loop_id;
+  if (!loopId) throw new HubError("You can send contacts only for the contacts step you hold", 403);
+
+  const existing = await contactsForRun(agent.workspace_id!, task.loop_run_id);
   const byEmail = new Map(existing.map((contact) => [contact.email, contact]));
   const stored: StoredContact[] = [];
   for (const item of accepted) {
@@ -211,10 +266,12 @@ export async function recordContactOutcome(
   const held = await db.from("tasks").select("*").eq("id", input.task_id).eq("workspace_id", agent.workspace_id).maybeSingle();
   if (held.error) throw new HubError(held.error.message, 500);
   const task = held.data as Task | null;
-  if (!task || task.claimed_by !== agent.id || task.status !== "claimed" || !task.loop_run_id) {
-    throw new HubError("You can update a contact only on the step you hold", 403);
+  if (!task || task.claimed_by !== agent.id || task.status !== "claimed") {
+    throw new HubError("You can update a contact only on the task you hold", 403);
   }
-  const found = await db.from("loop_contacts").select("*").eq("id", input.contact_id).eq("workspace_id", agent.workspace_id).eq("loop_run_id", task.loop_run_id).maybeSingle();
+  const found = task.loop_run_id
+    ? await db.from("loop_contacts").select("*").eq("id", input.contact_id).eq("workspace_id", agent.workspace_id).eq("loop_run_id", task.loop_run_id).maybeSingle()
+    : await db.from("loop_contacts").select("*").eq("id", input.contact_id).eq("workspace_id", agent.workspace_id).eq("task_id", task.id).maybeSingle();
   if (found.error) throw new HubError(found.error.message, 500);
   const contact = found.data ? asContact(found.data as Record<string, unknown>) : null;
   if (!contact || contact.decision !== "accepted") throw new HubError("That contact was not accepted for this run", 404);

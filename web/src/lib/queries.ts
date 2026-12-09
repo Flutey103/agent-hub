@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect } from "react"
-import { demoActivity, demoAgents, demoApprovals, demoArtifacts, demoBoardEvents, demoBoardFiles, demoBoardTasks, demoCapabilitySnapshots, demoCheckIns, demoDesignSystems, demoFacts, demoFileComments, demoKnowledgeAssociations, demoKnowledgeBodies, demoKnowledgeDocuments, demoLoopSteps, demoLoops, demoMembers, demoNotes, demoReworks, demoRuns, demoServiceEvents, demoServiceNotices, demoSystemTasks, demoTasks, demoToolCalls, demoUseApprovals } from "./demo-data"
+import { demoActivity, demoAgents, demoApprovals, demoArtifacts, demoBoardEvents, demoBoardFiles, demoBoardTasks, demoCapabilitySnapshots, demoCheckIns, demoDesignSystems, demoFacts, demoFileComments, demoKnowledgeAssociations, demoKnowledgeBodies, demoKnowledgeDocuments, demoLoopSteps, demoLoops, demoMembers, demoNotes, demoReworks, demoRuns, demoServiceEvents, demoServiceNotices, demoSystemTasks, demoTaskContacts, demoTasks, demoToolCalls, demoUseApprovals } from "./demo-data"
 import type { ApprovalView } from "../../../shared/approval-display"
 import { serverSend } from "./api"
 import { supabase } from "./supabase"
@@ -207,6 +207,19 @@ export function useTask(id: string | undefined) {
       const { data, error } = await supabase.from("tasks").select("*").eq("workspace_id", workspaceId).eq("id", id!).single()
       if (error) throw new Error(error.message)
       return data as Task
+    },
+  })
+}
+
+export function useTaskContacts(taskId: string | undefined) {
+  const { workspaceId, demo } = useWorkspace()
+  return useQuery({
+    queryKey: ["task-contacts", workspaceId, taskId, demo],
+    enabled: !!taskId,
+    queryFn: async () => {
+      if (demo) return taskId === "task-contacts" && inDemoWorkspace(workspaceId) ? demoTaskContacts : []
+      const body = await serverSend<{ contacts: typeof demoTaskContacts }>("GET", `/workspaces/${workspaceId}/tasks/${taskId}/contacts`)
+      return body.contacts
     },
   })
 }
