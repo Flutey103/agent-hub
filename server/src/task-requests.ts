@@ -1,3 +1,4 @@
+import { isResponseType } from "../../shared/response-types.js";
 import { taskReturnKind } from "../../shared/task-return.js";
 import { db, HubError } from "./db.js";
 import { approvedKnowledge } from "./knowledge.js";
@@ -347,8 +348,8 @@ export async function createHumanTask(input: {
   sourceLoopRunId?: string | null;
 }) {
   await requireMembership(input.userId, input.workspaceId);
-  if (input.returnFormat && input.returnFormat !== "brief" && input.returnFormat !== "contacts") {
-    throw new HubError("Choose plain text or contacts", 400);
+  if (input.returnFormat && !isResponseType(input.returnFormat)) {
+    throw new HubError("Choose a return format from the list", 400);
   }
   const title = clean(input.title, "Title", 200);
   const brief = clean(input.brief, "Brief", 8000);

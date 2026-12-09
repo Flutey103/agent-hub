@@ -875,6 +875,7 @@ export async function putLoopChecklist(
   if (!task || task.claimed_by !== agent.id || task.status !== "claimed" || asKind(task.expected_output) !== "checklist") {
     throw new HubError("You can send a checklist only for the checklist step you hold", 403);
   }
+  if (!task.loop_run_id) throw new HubError("This task is not a loop step. Send the checklist with put_task_checklist.", 400);
   const spec = normalizeSpec("checklist", task.output_spec);
   const max = spec.max_items ?? 20;
   if (!input.items.length) throw new HubError("An empty checklist is rejected.", 400);
@@ -920,6 +921,100 @@ export async function putLoopChecklist(
     });
   }
   return { task_id: task.id, round, count: rows.length, images };
+}
+
+export async function putTaskChecklist(
+  agent: Agent,
+  input: { task_id: string; items: { id: string; title: string; body?: string }[] },
+) {
+  if (!agent.workspace_id) throw new HubError("Agent is not bound to a workspace", 403);
+  const found = await db.from("tasks").select("*").eq("id", input.task_id).eq("workspace_id", agent.workspace_id).maybeSingle();
+  if (found.error) throw new HubError(found.error.message, 500);
+  const task = found.data as Task | null;
+  if (!task || task.claimed_by !== agent.id || task.status !== "claimed" || asKind(task.expected_output) !== "checklist") {
+    throw new HubError("You can send a checklist only for the checklist task you hold", 403);
+  }
+  if (task.loop_run_id) throw new HubError("This is a loop step. Send the checklist with put_loop_checklist.", 400);
+  if (!input.items.length) throw new HubError("An empty checklist is rejected.", 400);
+  if (input.items.length > CHECKLIST_HARD_CAP) throw new HubError(`A checklist can have at most ${CHECKLIST_HARD_CAP} items.`, 400);
+  const removed = await db.from("loop_checklist_items").delete().eq("task_id", task.id).eq("round", 1).eq("workspace_id", task.workspace_id);
+  if (removed.error) throw new HubError(removed.error.message, 500);
+  const rows = input.items.map((item) => ({
+    workspace_id: task.workspace_id,
+    loop_run_id: null,
+    task_id: task.id,
+    round: 1,
+    agent_item_id: item.id.trim().slice(0, 80),
+    title: item.title.trim().slice(0, 200),
+    body: (item.body ?? "").trim().slice(0, 4000),
+    metadata: {},
+    selected: null,
+  }));
+  if (rows.some((row) => !row.agent_item_id || !row.title)) throw new HubError("Each item needs an id and a title.", 400);
+  const inserted = await db.from("loop_checklist_items").insert(rows).select("id");
+  if (inserted.error) throw new HubError(inserted.error.message, 500);
+  return { task_id: task.id, count: rows.length };
+}
+
+export async function listTaskChecklist(workspaceId: string, taskId: string) {
+  const items = await db.from("loop_checklist_items").select("id, agent_item_id, title, body, selected, note").eq("workspace_id", workspaceId).eq("task_id", taskId).order("created_at");
+  if (items.error) throw new HubError(items.error.message, 500);
+  return (items.data ?? []) as { id: string; agent_item_id: string; title: string; body: string; selected: boolean | null; note: string | null }[];
+}
+
+export async function saveTaskChecklistPicks(workspaceId: string, taskId: string, picks: { id: string; selected: boolean }[]) {
+  const items = await listTaskChecklist(workspaceId, taskId);
+  for (const pick of picks) {
+    const item = items.find((row) => row.id === pick.id || row.agent_item_id === pick.id);
+    if (!item) continue;
+    const saved = await db.from("loop_checklist_items").update({ selected: pick.selected }).eq("id", item.id).eq("workspace_id", workspaceId);
+    if (saved.error) throw new HubError(saved.error.message, 500);
+  }
+  return listTaskChecklist(workspaceId, taskId);
+}
+
+export async function attachTaskFile(agent: Agent, input: { task_id: string; filename: string; content_base64: string; media_type: string }) {
+  if (!agent.workspace_id) throw new HubError("Agent is not bound to a workspace", 403);
+  const found = await db.from("tasks").select("*").eq("id", input.task_id).eq("workspace_id", agent.workspace_id).maybeSingle();
+  if (found.error) throw new HubError(found.error.message, 500);
+  const task = found.data as Task | null;
+  const kind = asKind(task?.expected_output);
+  if (!task || task.claimed_by !== agent.id || task.status !== "claimed" || task.loop_run_id || (kind !== "pdf" && kind !== "docx" && kind !== "csv")) {
+    throw new HubError("You can attach this file only to the PDF, Word, or CSV task you hold", 403);
+  }
+  const count = await db.from("loop_files").select("id").eq("task_id", task.id).eq("workspace_id", agent.workspace_id);
+  if (count.error) throw new HubError(count.error.message, 500);
+  if ((count.data ?? []).length >= 10) throw new HubError("This task already has 10 files", 400);
+  const file = assertLoopFileInput(input.filename, input.media_type, input.content_base64);
+  const id = crypto.randomUUID();
+  const storagePath = `${agent.workspace_id}/tasks/${task.id}/${id}/${file.name}`;
+  await storeLoopObject(storagePath, file.bytes, input.media_type);
+  const inserted = await db.from("loop_files").insert({
+    id,
+    workspace_id: agent.workspace_id,
+    loop_id: null,
+    loop_run_id: null,
+    task_id: task.id,
+    step_position: null,
+    name: file.name,
+    content_type: input.media_type,
+    size_bytes: file.bytes.byteLength,
+    storage_path: storagePath,
+    text_preview: input.media_type === DOCX_TYPE ? await docxPreview(file.bytes) : textPreview(input.media_type, file.bytes),
+    created_by_agent: agent.id,
+  }).select("id, name, content_type, size_bytes").single();
+  if (inserted.error || !inserted.data) throw new HubError(inserted.error?.message ?? "Could not save the file", 500);
+  return inserted.data;
+}
+
+export async function listTaskFiles(workspaceId: string, taskId: string) {
+  const files = await db.from("loop_files").select("id, name, content_type, size_bytes, storage_path").eq("workspace_id", workspaceId).eq("task_id", taskId);
+  if (files.error) throw new HubError(files.error.message, 500);
+  const rows = [];
+  for (const file of (files.data ?? []) as { id: string; name: string; content_type: string; size_bytes: number; storage_path: string }[]) {
+    rows.push({ id: file.id, name: file.name, content_type: file.content_type, size_bytes: file.size_bytes, url: await signLoopObject(file.storage_path) });
+  }
+  return rows;
 }
 
 async function openAgentStep(

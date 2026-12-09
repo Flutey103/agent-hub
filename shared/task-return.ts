@@ -1,24 +1,23 @@
-/** Return formats a person can ask for on a standalone task. Add a kind here to offer another format. */
+import { RESPONSE_TYPES, isResponseType, responseType, type ResponseTypeId } from "./response-types.js"
 
-export const TASK_RETURN_KINDS = ["brief", "contacts"] as const
+/** Same types as a loop step. Plain text (brief) stays the default. */
 
-export type TaskReturnKind = (typeof TASK_RETURN_KINDS)[number]
+export const TASK_RETURN_KINDS = RESPONSE_TYPES.map((type) => type.id) as readonly ResponseTypeId[]
 
-export const TASK_RETURN_LABEL: Record<TaskReturnKind, string> = {
-  brief: "Plain text",
-  contacts: "Contacts",
-}
+export type TaskReturnKind = ResponseTypeId
 
-export const TASK_RETURN_BLURB: Record<TaskReturnKind, string> = {
-  brief: "A written answer. The assistant finishes with a summary.",
-  contacts: "A list of people. Each one needs a name and email. You accept or reject them, then copy or export the accepted ones. No postal address.",
-}
+export const TASK_RETURN_LABEL = Object.fromEntries(RESPONSE_TYPES.map((type) => [type.id, type.label])) as Record<TaskReturnKind, string>
 
-export const TASK_CONTACTS_EXPECTATION =
-  "Expected output: contacts. Send them with put_task_contacts. Each person needs a name and a valid email. Company, role, a LinkedIn or website URL, a short note, why they are a fit, and source URLs are optional. Do not include a postal address."
+export const TASK_RETURN_BLURB = Object.fromEntries(RESPONSE_TYPES.map((type) => [type.id, type.blurb])) as Record<TaskReturnKind, string>
+
+export const TASK_CONTACTS_EXPECTATION = responseType("contacts").taskExpectation
 
 export function taskReturnKind(value: unknown): TaskReturnKind {
-  return value === "contacts" ? "contacts" : "brief"
+  return isResponseType(value) ? value : "brief"
+}
+
+export function taskReturnExpectation(kind: TaskReturnKind): string {
+  return responseType(kind).taskExpectation
 }
 
 export function contactsCsv(rows: { name: string; email: string; company?: string | null; role?: string | null; url?: string | null; about?: string | null; fit_reason?: string | null; sources?: string[] }[]): string {

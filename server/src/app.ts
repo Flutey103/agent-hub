@@ -20,7 +20,7 @@ import { listInboxReads, markInboxRead } from "./inbox-reads.js";
 import { deleteInboxItems, emptyInboxTrash, inboxUnreadCount, listInbox, restoreInboxItems, setInboxRead, setInboxStar } from "./inbox-mail.js";
 import { isInboxType, type MailQuery } from "../../shared/inbox-mail.js";
 import { createIssue, listMyIssues } from "./issues.js";
-import { approveLoopApproval, archiveLoop, completeHumanTask, createNamedLoop, dismissLoopDelivery, listLoopDetail, listOpenApprovals, requestLoopDeliveryChanges, requestRework, respondToLoopApproval, reviseLoopStepInstructions, saveLoopSchedule, saveLoopSteps, setLoopPaused, startLoop } from "./loops.js";
+import { approveLoopApproval, archiveLoop, completeHumanTask, createNamedLoop, dismissLoopDelivery, listLoopDetail, listOpenApprovals, listTaskChecklist, listTaskFiles, requestLoopDeliveryChanges, requestRework, respondToLoopApproval, reviseLoopStepInstructions, saveLoopSchedule, saveLoopSteps, saveTaskChecklistPicks, setLoopPaused, startLoop } from "./loops.js";
 import { decideUseApproval, listAgentDirectory, listUseApprovals } from "./agent-ownership.js";
 import { acceptInvite, createInvite, listInvites, listPeople, previewInvite, promoteMember, removeMember, renameWorkspace, resendInvite, revokeInvite } from "./invites.js";
 import { approveTaskRequest, cancelHumanTask, createHumanTask, declineTaskRequest, dismissHumanTask, editHumanTask, finishHumanTask, listTaskRequestsForUser, markTaskRequestSeen, moveHumanTask, requestHumanChanges, sendHumanTaskBack, setTaskArchived, updateAgentFields, withdrawTaskRequest } from "./task-requests.js";
@@ -723,6 +723,49 @@ api.get("/workspaces/:workspaceId/tasks/:taskId/contacts", async (c) => {
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
     return c.json({ contacts: await listTaskContacts(c.req.param("workspaceId"), c.req.param("taskId")) });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/tasks/:taskId/checklist", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    return c.json({ items: await listTaskChecklist(c.req.param("workspaceId"), c.req.param("taskId")) });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/tasks/:taskId/checklist", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  const picks = Array.isArray(body.items)
+    ? body.items.flatMap((item) => {
+        if (!item || typeof item !== "object") return [];
+        const row = item as { id?: unknown; selected?: unknown };
+        if (typeof row.id !== "string") return [];
+        return [{ id: row.id, selected: row.selected === true }];
+      })
+    : [];
+  try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    return c.json({ items: await saveTaskChecklistPicks(c.req.param("workspaceId"), c.req.param("taskId"), picks) });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/tasks/:taskId/files", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    return c.json({ files: await listTaskFiles(c.req.param("workspaceId"), c.req.param("taskId")) });
   } catch (error) {
     return toolError(c, error);
   }
