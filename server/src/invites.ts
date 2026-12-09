@@ -209,11 +209,36 @@ export async function resendInvite(input: { userId: string; workspaceId: string;
   return SENT;
 }
 
+const INVITE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export type InvitePreview =
+  | { state: "missing" }
+  | { state: "revoked" | "expired" | "accepted" }
+  | { state: "pending"; workspace_id: string; workspace_name: string };
+
+/** Public status for the accept page. Does not include the invited email. */
+export async function previewInvite(inviteId: string): Promise<InvitePreview> {
+  if (!INVITE_ID.test(inviteId)) return { state: "missing" };
+  const found = await db.from("workspace_invites").select("id, status, expires_at, revoked_at, accepted_at, workspace_id").eq("id", inviteId).maybeSingle();
+  if (found.error) throw new HubError(found.error.message, 500);
+  const invite = found.data as Pick<InviteRow, "id" | "status" | "expires_at" | "revoked_at" | "accepted_at" | "workspace_id"> | null;
+  if (!invite) return { state: "missing" };
+  if (invite.status === "revoked" || invite.revoked_at) return { state: "revoked" };
+  if (invite.status === "accepted" || invite.accepted_at) return { state: "accepted" };
+  if (invite.status === "expired" || new Date(invite.expires_at).getTime() <= Date.now()) {
+    await db.from("workspace_invites").update({ status: "expired" }).eq("id", invite.id).eq("status", "pending");
+    return { state: "expired" };
+  }
+  const workspace = await db.from("workspaces").select("name").eq("id", invite.workspace_id).maybeSingle();
+  const name = (workspace.data as { name?: string } | null)?.name?.trim() || "the workspace";
+  return { state: "pending", workspace_id: invite.workspace_id, workspace_name: name };
+}
+
 async function loadInvite(id: string): Promise<InviteRow> {
   const found = await db.from("workspace_invites").select("*").eq("id", id).maybeSingle();
   if (found.error) throw new HubError(found.error.message, 500);
   const invite = found.data as InviteRow | null;
-  if (!invite) throw new HubError("This invite is no longer valid", 404);
+  if (!invite) throw new HubError("This invite link is not valid", 404);
   return invite;
 }
 
@@ -225,19 +250,25 @@ export async function acceptInvite(input: { inviteId: string; userId: string; em
     throw new HubError(message, status);
   };
   if (!input.emailConfirmed) return fail("Confirm the email address before joining", 403);
-  if (invite.status === "revoked" || invite.revoked_at) return fail("This invite was revoked", 403);
+  if (invite.status === "revoked" || invite.revoked_at) return fail("This invite has been revoked", 403);
   if (invite.status === "accepted" || invite.accepted_at) return fail("This invite has already been used", 409);
   if (invite.status === "expired" || new Date(invite.expires_at).getTime() <= Date.now()) {
     await db.from("workspace_invites").update({ status: "expired" }).eq("id", invite.id).eq("status", "pending");
     return fail("This invite has expired", 410);
   }
-  if (!email || email !== invite.email) return fail("This invite is for a different account", 403);
+  if (!email || email !== invite.email) return fail("This invite is for a different account. Sign out and open the email again.", 403);
+  const member = await db.from("workspace_members").select("user_id").eq("workspace_id", invite.workspace_id).eq("user_id", input.userId).maybeSingle();
+  if (member.error) throw new HubError(member.error.message, 500);
+  if (member.data) {
+    await db.from("workspace_invites").update({ status: "accepted", accepted_at: new Date().toISOString(), accepted_by: input.userId }).eq("id", invite.id).eq("status", "pending");
+    return fail("You are already a member of this workspace", 409);
+  }
   const rpc = await db.rpc("accept_workspace_invite", { p_invite: invite.id, p_user: input.userId, p_email: email });
   if (rpc.error && !String(rpc.error.message).includes("unknown rpc")) {
     const message = rpc.error.message;
-    if (message.includes("email mismatch")) return fail("This invite is for a different account", 403);
+    if (message.includes("email mismatch")) return fail("This invite is for a different account. Sign out and open the email again.", 403);
     if (message.includes("expired")) return fail("This invite has expired", 410);
-    if (message.includes("revoked")) return fail("This invite was revoked", 403);
+    if (message.includes("revoked")) return fail("This invite has been revoked", 403);
     return fail("This invite has already been used", 409);
   }
   if (rpc.error) {

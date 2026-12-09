@@ -26,7 +26,8 @@ interface WorkspaceContextValue {
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null)
-const STORAGE_KEY = "agent-hub.workspaceId"
+export const WORKSPACE_STORAGE_KEY = "agent-hub.workspaceId"
+const STORAGE_KEY = WORKSPACE_STORAGE_KEY
 
 export function InviteOnlyScreen({ message }: { message?: string }) {
   return (
