@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { Link } from "react-router-dom"
 import { toast } from "sonner"
+import { firstCheckInDone } from "../../../shared/check-in-guide"
 import { SETUP_GATES, setupChecklistOpen, visibleSetupSteps } from "../../../shared/setup-checklist"
 import { WORKFLOW_TEMPLATES } from "@/config/workflows"
 import { Button } from "@/components/ui/button"
@@ -37,11 +38,11 @@ export function Onboarding() {
     { gate: SETUP_GATES.connect, done: connected, title: "Connect your first assistant", detail: "Paste the MCP URL into Claude, ChatGPT, Grok, or Grok Bot.", action: "Connect", to: paths.agents },
     {
       gate: SETUP_GATES["check-in"],
-      done: mine.some((agent) => agent.check_in_kind),
+      done: firstCheckInDone(mine),
       title: "Schedule your agent's check-ins",
-      detail: "A loop only moves when that assistant calls in.",
+      detail: "A loop only moves when that assistant calls in. Open Agents, then set up the check-in under the profile.",
       action: "Set up",
-      to: mine[0] ? paths.checkIns(mine[0].id) : paths.agents,
+      to: paths.agents,
     },
     {
       gate: SETUP_GATES.capabilities,
