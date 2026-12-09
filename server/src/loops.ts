@@ -487,7 +487,7 @@ export async function completeHumanTask(taskId: string, summary: string, user: {
       .eq("id", task.id)
       .eq("workspace_id", task.workspace_id);
     await logActivity(task.workspace_id, task.completed_by_agent_id ?? null, task.id, task.review_mode === "read" ? "delivery_read" : "delivery_accepted", { by: user.id });
-    if (task.review_mode === "read" && task.loop_run_id) await finishReadRun(task);
+    if (task.review_mode === "read" && task.loop_run_id) await finishHeldRead(task);
     return { ok: true };
   }
   await db
@@ -508,27 +508,74 @@ async function stepsFor(loopId: string, workspaceId: string): Promise<LoopStepRo
 }
 
 async function advanceStructured(loop: Loop, run: LoopRun, task: Task, steps: LoopStepRow[]) {
+  const current = steps.find((step) => step.position === (task.stage_index ?? 0));
   const next = steps.find((step) => step.position === (task.stage_index ?? 0) + 1);
+  if (next?.kind === "approval") {
+    await openStep(loop, run, steps, next, task);
+    return;
+  }
+  if (current && pausesForApproval(current)) {
+    await openApproval(loop, run, current, task, "approval");
+    return;
+  }
+  if (current && asKind(current.expected_output) === "checklist") await acceptUnreadChecklist(task.workspace_id, task.id);
   if (!next) {
-    const current = steps.find((step) => step.position === (task.stage_index ?? 0));
-    if (current && readReceipt(current)) {
-      await db.from("loop_runs").update({ waiting_on: "read", status: "running", current_stage: current.position }).eq("id", run.id).eq("workspace_id", loop.workspace_id);
-      await deliverFinishedRun(loop, run, task.id, "done", "read");
-      return;
-    }
     await finishRun(loop, run, task.id);
     return;
   }
+  await leaveReadNote(loop, run, task, current ?? null);
   await openStep(loop, run, steps, next, task);
 }
 
-function readReceipt(step: LoopStepRow): boolean {
-  return step.kind === "agent" && completionMode(step.completion_mode) === "read" && asKind(step.expected_output) !== "contacts";
+function pausesForApproval(step: LoopStepRow): boolean {
+  if (step.kind !== "agent") return false;
+  if (asKind(step.expected_output) === "contacts") return true;
+  return completionMode(step.completion_mode) === "approval";
 }
 
-async function finishReadRun(task: Task) {
+async function acceptUnreadChecklist(workspaceId: string, taskId: string) {
+  const items = await db.from("loop_checklist_items").select("id, selected").eq("task_id", taskId).eq("workspace_id", workspaceId);
+  if (items.error) throw new HubError(items.error.message, 500);
+  for (const item of (items.data ?? []) as { id: string; selected?: boolean | null }[]) {
+    if (item.selected != null) continue;
+    const saved = await db.from("loop_checklist_items").update({ selected: true }).eq("id", item.id).eq("workspace_id", workspaceId);
+    if (saved.error) throw new HubError(saved.error.message, 500);
+  }
+}
+
+async function leaveReadNote(loop: Loop, run: LoopRun, task: Task, step: LoopStepRow | null) {
+  const stage = task.stage_index ?? step?.position ?? 0;
+  const existing = await db.from("tasks").select("id").eq("workspace_id", loop.workspace_id).eq("loop_run_id", run.id).eq("system_kind", "loop_delivery").eq("stage_index", stage);
+  if (existing.error) throw new HubError(existing.error.message, 500);
+  if ((existing.data ?? []).length) return;
+  const summary = task.result_summary?.trim() || "This step did not leave a written summary.";
+  const agentId = task.assignee_agent_id ?? task.claimed_by ?? step?.agent_id ?? null;
+  const now = new Date().toISOString();
+  const inserted = await db.from("tasks").insert({
+    workspace_id: loop.workspace_id,
+    title: `${loop.name}: ${step?.title?.trim() || "Step"}`,
+    brief: summary,
+    status: "awaiting_human",
+    priority: 2,
+    assignee_agent_id: agentId,
+    is_human: true,
+    system_kind: "loop_delivery",
+    review_mode: "read",
+    loop_run_id: run.id,
+    stage_index: stage,
+    result_summary: summary,
+    completed_by_agent_id: agentId,
+    input_artifact_ids: [],
+    output_artifact_ids: [],
+    created_at: now,
+    updated_at: now,
+  }).select("id");
+  if (inserted.error) throw new HubError(inserted.error.message, 500);
+}
+
+async function finishHeldRead(task: Task) {
   const run = (await db.from("loop_runs").select("*").eq("id", task.loop_run_id!).eq("workspace_id", task.workspace_id).maybeSingle()).data as LoopRun | null;
-  if (!run || run.status !== "running") return;
+  if (!run || run.status !== "running" || run.waiting_on !== "read") return;
   const loop = (await db.from("loops").select("*").eq("id", run.loop_id).eq("workspace_id", task.workspace_id).maybeSingle()).data as Loop | null;
   if (!loop) return;
   await finishRun(loop, run, task.id);
@@ -540,30 +587,25 @@ async function finishRun(loop: Loop, run: LoopRun, taskId: string | null, status
     await db.from("loops").update({ is_active: false }).eq("id", loop.id).eq("workspace_id", loop.workspace_id);
   }
   await logActivity(loop.workspace_id, null, taskId, "loop_completed", { loop: loop.slug, run_id: run.id, status });
-  if (status === "done" || status === "failed") await deliverFinishedRun(loop, { ...run, status }, taskId, status);
+  if (status === "done" || status === "failed") await deliverFinishedRun(loop, { ...run, status }, taskId, status, status === "failed" ? "approval" : undefined);
 }
 
 /** One inbox note per finished run. Step approvals stay separate. A cancelled run does not write one. */
-export async function deliverFinishedRun(loop: Loop, run: LoopRun, taskId: string | null, status: "done" | "failed", mode: CompletionMode = "approval") {
+export async function deliverFinishedRun(loop: Loop, run: LoopRun, taskId: string | null, status: "done" | "failed", requested?: CompletionMode) {
   const steps = await stepsFor(loop.id, loop.workspace_id);
   const last = steps.length ? steps[steps.length - 1] : null;
-  if (mode === "approval" && status === "done" && last?.kind === "approval") return { created: false as const };
-  const prior = await db.from("tasks").select("id, review_mode").eq("workspace_id", loop.workspace_id).eq("loop_run_id", run.id).eq("system_kind", "loop_delivery");
-  if (prior.error) throw new HubError(prior.error.message, 500);
-  if (mode === "approval" && ((prior.data ?? []) as { review_mode?: string | null }[]).some((row) => row.review_mode === "read")) return { created: false as const };
-  const open = await db
-    .from("tasks")
-    .select("id")
-    .eq("workspace_id", loop.workspace_id)
-    .eq("loop_run_id", run.id)
-    .eq("system_kind", "loop_delivery")
-    .eq("status", "awaiting_human")
-    .limit(1);
-  if (open.error) throw new HubError(open.error.message, 500);
-  if ((open.data ?? []).length) return { created: false as const };
   const finished = taskId
     ? ((await db.from("tasks").select("*").eq("id", taskId).eq("workspace_id", loop.workspace_id).maybeSingle()).data as Task | null)
     : null;
+  const producing = finished ? steps.find((step) => step.position === finished.stage_index) ?? null : last;
+  const explicitGate = status === "done" && last?.kind === "approval" && completionMode(last.completion_mode) === "approval";
+  const approvedAgent = status === "done" && producing != null && pausesForApproval(producing);
+  if ((explicitGate || approvedAgent) && requested !== "read") return { created: false as const };
+  const mode: CompletionMode = requested ?? (status === "failed" ? "approval" : "read");
+  const stage = finished?.stage_index ?? last?.position ?? run.current_stage;
+  const prior = await db.from("tasks").select("id, stage_index").eq("workspace_id", loop.workspace_id).eq("loop_run_id", run.id).eq("system_kind", "loop_delivery");
+  if (prior.error) throw new HubError(prior.error.message, 500);
+  if (((prior.data ?? []) as { stage_index?: number | null }[]).some((row) => row.stage_index === stage)) return { created: false as const };
   const agentId = finished?.assignee_agent_id ?? finished?.claimed_by ?? last?.agent_id ?? null;
   const agent = agentId
     ? ((await db.from("agents").select("name").eq("id", agentId).eq("workspace_id", loop.workspace_id).maybeSingle()).data as { name?: string } | null)
@@ -669,9 +711,20 @@ async function openStep(loop: Loop, run: LoopRun, steps: LoopStepRow[], step: Lo
   await db.from("loop_runs").update({ current_stage: step.position }).eq("id", run.id).eq("workspace_id", loop.workspace_id);
   if (step.kind === "approval") {
     const previous = steps.find((item) => item.position === step.position - 1);
-    const reviewMode: CompletionMode = previous && asKind(previous.expected_output) === "contacts" ? "approval" : completionMode(step.completion_mode);
-    const approvalId = await openApproval(loop, run, step, from, reviewMode);
-    return { task_id: null as string | null, approval_id: approvalId };
+    const contacts = Boolean(previous && asKind(previous.expected_output) === "contacts");
+    const pause = contacts || completionMode(step.completion_mode) === "approval" || (previous ? pausesForApproval(previous) : false);
+    if (pause) {
+      const approvalId = await openApproval(loop, run, step, from, "approval");
+      return { task_id: null as string | null, approval_id: approvalId };
+    }
+    if (from && asKind(from.expected_output) === "checklist") await acceptUnreadChecklist(from.workspace_id, from.id);
+    if (from) await leaveReadNote(loop, run, from, previous ?? null);
+    const after = steps.find((item) => item.position === step.position + 1);
+    if (!after) {
+      await finishRun(loop, run, from?.id ?? null);
+      return { task_id: null as string | null, approval_id: null as string | null };
+    }
+    return openStep(loop, run, steps, after, from, feedback);
   }
   if (stepIsBlocked(step)) {
     await db.from("loop_runs").update({ waiting_on: "approval", waiting_approval_id: step.use_approval_id ?? null, status: "running" }).eq("id", run.id).eq("workspace_id", loop.workspace_id);
@@ -1380,7 +1433,8 @@ export async function respondToLoopApproval(input: { userId: string; workspaceId
   if (response.length < 1 || response.length > 8000) throw new HubError("Write a response of 1-8000 characters", 400);
   const { approval, loop, run, steps } = await loadOpenApproval(input.userId, input.workspaceId, input.approvalId);
   if (approval.review_mode === "read") throw new HubError("This result is marked read. It is not sent back.", 409);
-  const previous = steps.find((step) => step.position === approval.step_position - 1);
+  const atGate = steps.find((step) => step.position === approval.step_position);
+  const previous = atGate?.kind === "agent" ? atGate : steps.find((step) => step.position === approval.step_position - 1);
   if (!previous || previous.kind !== "agent") throw new HubError("There is no earlier assistant step to send this back to", 409);
   const now = new Date().toISOString();
   const updated = await db

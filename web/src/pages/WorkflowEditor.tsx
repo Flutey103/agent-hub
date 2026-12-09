@@ -91,9 +91,9 @@ function SpawnedTasks({ runs, spawned }: { runs: { id: string }[]; spawned: { id
 function CompletionModeField({ step, previous, onChange }: { step: DraftStep; previous?: DraftStep; onChange: (mode: CompletionMode) => void }) {
   const contacts = (step.kind === "agent" && step.expected_output === "contacts") || (step.kind === "approval" && previous?.expected_output === "contacts")
   if (contacts) return <p className="text-sm text-muted-foreground">Contacts keep accept or reject. Each person is accepted or rejected before the loop continues.</p>
-  const mode = step.completion_mode === "read" ? "read" : "approval"
+  const mode = completionMode(step.completion_mode)
   return (
-    <Field label="When this finishes" hint={mode === "read" ? "The result waits in your inbox. Marking it read completes the run. You can still create a task from it." : "You approve the result, or send it back to be done again."}>
+    <Field label="When this finishes" hint={mode === "read" ? "Shown in your inbox to read. The loop does not wait. You can create a task from it." : "The loop waits until you approve it, or you send it back."}>
       <Select
         value={mode}
         onValueChange={(value) => onChange(value === "read" ? "read" : "approval")}
@@ -103,8 +103,8 @@ function CompletionModeField({ step, previous, onChange }: { step: DraftStep; pr
   )
 }
 
-const emptyAgent = (): DraftStep => ({ kind: "agent", title: "", instructions: "", agent_id: "", expected_output: "brief", output_spec: {}, completion_mode: "approval" })
-const emptyApproval = (): DraftStep => ({ kind: "approval", title: "Review the checklist", instructions: "", agent_id: "", expected_output: "brief", output_spec: {}, completion_mode: "approval" })
+const emptyAgent = (): DraftStep => ({ kind: "agent", title: "", instructions: "", agent_id: "", expected_output: "brief", output_spec: {}, completion_mode: "read" })
+const emptyApproval = (): DraftStep => ({ kind: "approval", title: "Review the checklist", instructions: "", agent_id: "", expected_output: "brief", output_spec: {}, completion_mode: "read" })
 
 export default function WorkflowEditorPage() {
   const { id } = useParams()
@@ -169,7 +169,7 @@ export default function WorkflowEditorPage() {
         setSteps([
           { kind: "agent", title: PROSPECT_LOOP.steps[0].title, instructions: PROSPECT_LOOP.steps[0].instructions, agent_id: agentId, expected_output: "contacts", output_spec: normalizeSpec("contacts", {}), completion_mode: "approval" },
           { kind: "approval", title: PROSPECT_LOOP.steps[1].title, instructions: PROSPECT_LOOP.steps[1].instructions, agent_id: "", expected_output: "brief", output_spec: {}, completion_mode: "approval" },
-          { kind: "agent", title: PROSPECT_LOOP.steps[2].title, instructions: PROSPECT_LOOP.steps[2].instructions, agent_id: agentId, expected_output: "brief", output_spec: {}, completion_mode: "approval" },
+          { kind: "agent", title: PROSPECT_LOOP.steps[2].title, instructions: PROSPECT_LOOP.steps[2].instructions, agent_id: agentId, expected_output: "brief", output_spec: {}, completion_mode: "read" },
         ])
       } else {
         setSteps(detail.data.steps.map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions ?? "", agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), use_approval_status: step.use_approval_status ?? null, use_approval_id: (step as { use_approval_id?: string | null }).use_approval_id ?? null, completion_mode: completionMode(step.completion_mode) })))
@@ -329,7 +329,7 @@ export default function WorkflowEditorPage() {
           agent_id: step.kind === "agent" ? step.agent_id : null,
           expected_output: step.kind === "agent" ? step.expected_output : "brief",
           output_spec: step.kind === "agent" ? step.output_spec : {},
-          completion_mode: step.completion_mode ?? "approval",
+          completion_mode: completionMode(step.completion_mode),
         })),
       })
       toast("Steps saved")
@@ -506,9 +506,9 @@ export default function WorkflowEditorPage() {
                     <span className="block truncate text-sm font-medium">{short}</span>
                     <span className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
                       <span>{step.kind === "approval" ? "You" : owner?.name ?? "No assistant"}</span>
-                      {step.kind === "agent" ? <span>{OUTPUT_PICKER[step.expected_output]}</span> : <span>{step.completion_mode === "read" ? "Just read" : "Approval gate"}</span>}
-                      {step.kind === "agent" && steps[index + 1]?.kind === "approval" ? <span>{steps[index + 1]?.completion_mode === "read" ? "Then you read it" : "Then you approve"}</span> : null}
-                      {step.kind === "agent" && index === steps.length - 1 && step.completion_mode === "read" ? <span>Just read</span> : null}
+                      {step.kind === "agent" ? <span>{OUTPUT_PICKER[step.expected_output]}</span> : <span>{completionMode(step.completion_mode) === "read" ? "Just read" : "Needs approval"}</span>}
+                      {step.kind === "agent" && steps[index + 1]?.kind === "approval" ? <span>{completionMode(steps[index + 1]?.completion_mode) === "read" ? "Then you read it" : "Then you approve"}</span> : null}
+                      {step.kind === "agent" && index === steps.length - 1 && completionMode(step.completion_mode) === "read" ? <span>Just read</span> : null}
                       {step.use_approval_status === "pending" ? <span className="basis-full font-medium text-amber-800 dark:text-amber-200">{loopApprovalLine(useApprovals.data ?? [], step, id) ?? "Waiting on the owner's approval"}</span> : null}
                       {step.use_approval_status === "approved" ? <span>{loopApprovalLine(useApprovals.data ?? [], step, id) ?? "Owner approved"}</span> : null}
                       {step.use_approval_status === "declined" || step.use_approval_status === "revoked" ? <span className="basis-full font-medium text-red-700 dark:text-red-300">{loopApprovalLine(useApprovals.data ?? [], step, id) ?? "Owner declined. This step will not run."}</span> : null}

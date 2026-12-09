@@ -171,4 +171,6 @@ export interface LoopRun {
   slot_at?: string | null;
   available_at?: string | null;
   picked_up_at?: string | null;
+  waiting_on?: string | null;
+  waiting_approval_id?: string | null;
 }

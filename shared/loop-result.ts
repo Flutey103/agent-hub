@@ -1,8 +1,8 @@
 export type CompletionMode = "approval" | "read"
 
-/** Missing and unknown values stay on the current approval behaviour. */
+/** Only an explicit "Needs approval" pauses. Everything else is just read. */
 export function completionMode(value: unknown): CompletionMode {
-  return value === "read" ? "read" : "approval"
+  return value === "approval" ? "approval" : "read"
 }
 
 /** Title and brief for a task created from a finished loop step. */
