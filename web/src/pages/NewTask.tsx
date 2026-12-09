@@ -3,7 +3,7 @@ import { useEffect, useState, type FormEvent } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { agentPickerLabel, sortAgentsForPicker } from "../../../shared/agent-label"
 import { productName } from "../../../shared/brand"
-import { TASK_RETURN_BLURB, TASK_RETURN_KINDS, TASK_RETURN_LABEL, type TaskReturnKind } from "../../../shared/task-return"
+import { RESPONSE_TYPES, isResponseType, type ResponseTypeId } from "../../../shared/response-types"
 import { Button } from "@/components/ui/button"
 import { Field, Input, Textarea } from "@/components/ui/input"
 import { Select } from "@/components/ui/menu"
@@ -31,7 +31,7 @@ export default function NewTaskPage() {
   const [route, setRoute] = useState("any")
   const [priority, setPriority] = useState("3")
   const [requiresReview, setRequiresReview] = useState(false)
-  const [returnFormat, setReturnFormat] = useState<TaskReturnKind>("brief")
+  const [returnFormat, setReturnFormat] = useState<ResponseTypeId>(() => (isResponseType(params.get("return")) ? params.get("return") as ResponseTypeId : "brief"))
   const [documents, setDocuments] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -102,11 +102,11 @@ export default function NewTaskPage() {
       <Field label="Acceptance" hint="Optional. How you or a reviewer will know it is done.">
         <Textarea value={acceptance} onChange={(event) => setAcceptance(event.target.value)} />
       </Field>
-      <Field label="Return format" hint={TASK_RETURN_BLURB[returnFormat]}>
+      <Field label="Return format" hint={RESPONSE_TYPES.find((type) => type.id === returnFormat)?.blurb}>
         <Select
           value={returnFormat}
-          onValueChange={(value) => setReturnFormat(value === "contacts" ? "contacts" : "brief")}
-          options={TASK_RETURN_KINDS.map((kind) => ({ value: kind, label: TASK_RETURN_LABEL[kind] }))}
+          onValueChange={(value) => setReturnFormat(isResponseType(value) ? value : "brief")}
+          options={RESPONSE_TYPES.map((type) => ({ value: type.id, label: type.label }))}
         />
       </Field>
       <div className="grid gap-3 sm:grid-cols-2">

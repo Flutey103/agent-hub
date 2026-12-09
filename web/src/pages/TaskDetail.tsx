@@ -9,6 +9,7 @@ import { AgentAvatar, AgentIdentity, findAgent } from "@/components/agent-avatar
 import { DeleteIconButton } from "@/components/delete-icon-button"
 import { KnowledgeLinks } from "@/components/knowledge-links"
 import { ChecklistResult, PickedItems } from "@/components/picked-items"
+import { TaskChecklist } from "@/components/task-checklist"
 import { TaskContacts } from "@/components/task-contacts"
 import { TaskDocuments } from "@/components/task-documents"
 import { StepOutput } from "@/components/step-output"
@@ -189,6 +190,8 @@ export default function TaskDetailPage() {
           </div>
         </div>
         {task.expected_output === "contacts" ? <TaskContacts taskId={task.id} /> : null}
+        {task.expected_output === "checklist" ? <TaskChecklist taskId={task.id} /> : null}
+        {task.expected_output === "pdf" || task.expected_output === "docx" || task.expected_output === "csv" ? <TaskFiles taskId={task.id} kind={task.expected_output} /> : null}
         <PickedItems task={task} />
         <ChecklistResult task={task} />
         <KnowledgeLinks entityType="task" entityId={task.id} inherit={["workspace", "board"]} title="Knowledge for this task" />
@@ -270,6 +273,32 @@ export default function TaskDetailPage() {
         </Button>
       </ResponsiveDialog>
     </div>
+  )
+}
+
+function TaskFiles({ taskId, kind }: { taskId: string; kind: string }) {
+  const { workspaceId, demo } = useWorkspace()
+  const query = useQuery({
+    queryKey: ["task-files", workspaceId, taskId, demo],
+    queryFn: async () => {
+      if (demo) return [] as { id: string; name: string; content_type: string; url?: string | null }[]
+      const body = await serverSend<{ files: { id: string; name: string; content_type: string; url?: string | null }[] }>("GET", `/workspaces/${workspaceId}/tasks/${taskId}/files`)
+      return body.files
+    },
+  })
+  const label = kind === "pdf" ? "PDF" : kind === "docx" ? "Word document" : "CSV"
+  const files = query.data ?? []
+  return (
+    <section className="rounded-lg border p-4">
+      <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{label}</h2>
+      {files.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">The assistant has not attached the {label.toLowerCase()} yet.</p> : (
+        <ul className="mt-2 space-y-2">
+          {files.map((file) => (
+            <li key={file.id}>{file.url ? <a className="text-sm underline" href={file.url}>{file.name}</a> : <span className="text-sm">{file.name}</span>}</li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }
 

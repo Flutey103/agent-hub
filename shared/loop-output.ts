@@ -1,43 +1,17 @@
-export const OUTPUT_KINDS = ["brief", "pdf", "docx", "csv", "checklist", "contacts"] as const
+import { RESPONSE_TYPES, type ResponseTypeId } from "./response-types.js"
 
-export type OutputKind = (typeof OUTPUT_KINDS)[number]
+export const OUTPUT_KINDS = RESPONSE_TYPES.map((type) => type.id) as readonly ResponseTypeId[]
 
-export const OUTPUT_LABEL: Record<OutputKind, string> = {
-  brief: "Brief",
-  pdf: "PDF",
-  docx: "Word document",
-  csv: "CSV",
-  checklist: "Checklist",
-  contacts: "Contacts",
-}
+export type OutputKind = ResponseTypeId
+
+export const OUTPUT_LABEL = Object.fromEntries(RESPONSE_TYPES.map((type) => [type.id, type.id === "pdf" ? "PDF" : type.id === "brief" ? "Brief" : type.label])) as Record<OutputKind, string>
 
 /** One line in the return-type menu. The longer explanation stays under the field. */
-export const OUTPUT_PICKER: Record<OutputKind, string> = {
-  brief: "Brief",
-  pdf: "PDF report",
-  docx: "Word document",
-  csv: "CSV",
-  checklist: "Checklist",
-  contacts: "Contacts",
-}
+export const OUTPUT_PICKER = Object.fromEntries(RESPONSE_TYPES.map((type) => [type.id, type.label])) as Record<OutputKind, string>
 
-export const OUTPUT_BLURB: Record<OutputKind, string> = {
-  brief: "A short written answer in markdown. Files are optional.",
-  pdf: "A PDF file plus a short summary.",
-  docx: "A Word document plus a short summary.",
-  csv: "A CSV file plus a short summary.",
-  checklist: "A list of items for a person to pick from. An approval follows.",
-  contacts: "People to reach out to. A person accepts or rejects each one, then the next step gets only the accepted contacts.",
-}
+export const OUTPUT_BLURB = Object.fromEntries(RESPONSE_TYPES.map((type) => [type.id, type.blurb])) as Record<OutputKind, string>
 
-export const OUTPUT_EXPECTATION: Record<OutputKind, string> = {
-  brief: "Expected output: a written brief in markdown.",
-  pdf: "Expected output: a PDF. Attach it with put_loop_file, and include a short summary.",
-  docx: "Expected output: a Word document. Attach it with put_loop_file, and include a short summary.",
-  csv: "Expected output: a CSV file. Attach it with put_loop_file, and include a short summary.",
-  checklist: "Expected output: a checklist. Send the items with put_loop_checklist. Each item can include up to 4 images (PNG, JPEG, WebP, or GIF, 5 MB each) so a person can pick from the picture as well as the text.",
-  contacts: "Expected output: a contact list. Send it with put_loop_contacts. Each contact needs a name and a valid email. Company, role, a LinkedIn or website URL, a short note, why they are a fit, and source URLs are optional. Do not include a postal address. A person accepts or rejects each contact. The next step receives only the accepted contacts.",
-}
+export const OUTPUT_EXPECTATION = Object.fromEntries(RESPONSE_TYPES.map((type) => [type.id, type.loopExpectation])) as Record<OutputKind, string>
 
 export interface OutputSpec {
   columns?: string[]

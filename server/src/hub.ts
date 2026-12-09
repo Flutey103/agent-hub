@@ -16,7 +16,7 @@ import { upsertDesignSystem } from "./design-systems.js";
 import { noteLoopPickup } from "./loop-service.js";
 import { advanceLoop, assertLoopOutput, assertLoopTaskClaimable, failLastLoopStep, loopClaimExtras, startDueLoops } from "./loops.js";
 import { OUTPUT_EXPECTATION, asKind } from "../../shared/loop-output.js";
-import { TASK_CONTACTS_EXPECTATION } from "../../shared/task-return.js";
+import { taskReturnExpectation } from "../../shared/task-return.js";
 import type { Agent, Artifact, Task } from "./types.js";
 
 function workspaceOf(agent: Agent): string {
@@ -287,11 +287,12 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
     }, design);
   }
   if (!task.loop_run_id) {
-    const contacts = asKind(task.expected_output) === "contacts";
+    const kind = asKind(task.expected_output);
+    const expectation = taskReturnExpectation(kind);
     return attachDesign({
       ...built,
-      task: { ...built.task, response_type: task.expected_output ?? "brief", instructions: task.brief },
-      instructions: contacts ? `${TASK_CONTACTS_EXPECTATION}\n\nBrief:\n${task.brief}\n\n${built.instructions}` : built.instructions,
+      task: { ...built.task, response_type: kind, instructions: task.brief },
+      instructions: kind === "brief" ? built.instructions : `${expectation}\n\nBrief:\n${task.brief}\n\n${built.instructions}`,
     }, design);
   }
   const loop = await loopClaimExtras(task);
@@ -325,8 +326,8 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
 }
 
 function taskListPreview(brief: string, expected: string | null | undefined, loop: boolean): string {
-  if (!loop && asKind(expected) === "contacts" && !brief.includes("Expected output:")) {
-    return `${TASK_CONTACTS_EXPECTATION}\n${brief}`.slice(0, 800);
+  if (!loop && asKind(expected) !== "brief" && !brief.includes("Expected output:")) {
+    return `${taskReturnExpectation(asKind(expected))}\n${brief}`.slice(0, 800);
   }
   return briefPreview(brief, expected);
 }
