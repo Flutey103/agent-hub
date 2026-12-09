@@ -996,7 +996,13 @@ export async function saveLoopSteps(
   if (!stamped.length) return { steps: [] as LoopStepRow[] };
   const inserted = await db.from("loop_steps").insert(stamped).select("*").order("position");
   if (inserted.error) throw new HubError(inserted.error.message, 500);
-  return { steps: (inserted.data ?? []) as LoopStepRow[] };
+  const steps = (inserted.data ?? []) as LoopStepRow[];
+  for (const step of steps) {
+    if (!step.use_approval_id) continue;
+    const linked = await db.from("agent_use_approvals").update({ loop_step_id: step.id }).eq("id", step.use_approval_id).eq("workspace_id", input.workspaceId);
+    if (linked.error) throw new HubError(linked.error.message, 500);
+  }
+  return { steps };
 }
 
 export async function listLoopDetail(input: { userId: string; workspaceId: string; loopId: string }) {

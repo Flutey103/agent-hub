@@ -2,6 +2,7 @@ import { BarChart3, Bot, ClipboardList, Home, Inbox, Library, LogOut, Menu, Moon
 import { useEffect, useState, type ReactNode } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { productName } from "../../../shared/brand"
+import { ApprovalNavMenu } from "@/components/approval-card"
 import { CommandPalette } from "@/components/command-palette"
 import { ReportIssue } from "@/components/report-issue"
 import { Button } from "@/components/ui/button"
@@ -81,7 +82,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
           <nav className="mt-3 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2">
             {NAV.map((item) => (
-              <NavButton key={item.id} item={item} active={isActive(pathname, basePath, item.id)} count={item.id === "inbox" ? needsYou : item.id === "approvals" ? ownerPending : 0} onClick={() => go(item.id)} />
+              <NavButton key={item.id} item={item} active={isActive(pathname, basePath, item.id)} count={item.id === "inbox" ? needsYou : item.id === "approvals" ? ownerPending : 0} approvals={item.id === "approvals"} onClick={() => go(item.id)} />
             ))}
           </nav>
           <div className="space-y-1 border-t p-3">
@@ -136,7 +137,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <p className="mb-3 truncate px-1 text-sm font-medium">{workspace.name}</p>
           <nav className="flex flex-col gap-0.5">
             {NAV.map((item) => (
-              <NavButton key={item.id} item={item} active={isActive(pathname, basePath, item.id)} count={item.id === "inbox" ? needsYou : item.id === "approvals" ? ownerPending : 0} onClick={() => go(item.id)} />
+              <NavButton key={item.id} item={item} active={isActive(pathname, basePath, item.id)} count={item.id === "inbox" ? needsYou : item.id === "approvals" ? ownerPending : 0} approvals={item.id === "approvals"} inline onClick={() => go(item.id)} />
             ))}
           </nav>
           <div className="mt-4 space-y-2">
@@ -159,24 +160,26 @@ function NavButton({
   item,
   active,
   count,
+  approvals = false,
+  inline = false,
   onClick,
 }: {
   item: (typeof NAV)[number]
   active: boolean
   count: number
+  approvals?: boolean
+  inline?: boolean
   onClick: () => void
 }) {
   const Icon = item.icon
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn("flex min-h-11 items-center gap-2 rounded-md px-3 text-left text-sm", active ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground")}
-    >
-      <Icon className="size-4 shrink-0" />
-      <span className="flex-1">{item.label}</span>
-      {count > 0 ? <span className="rounded-full bg-amber-500/15 px-1.5 text-xs text-amber-700 dark:text-amber-300">{count}</span> : null}
-    </button>
+    <div className={cn("flex min-h-11 items-center gap-2 rounded-md pr-2", active ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground")}>
+      <button type="button" onClick={onClick} className="flex min-h-11 min-w-0 flex-1 items-center gap-2 px-3 text-left text-sm">
+        <Icon className="size-4 shrink-0" />
+        <span className="flex-1">{item.label}</span>
+      </button>
+      {approvals ? <ApprovalNavMenu count={count} inline={inline} /> : count > 0 ? <span className="rounded-full bg-amber-500/15 px-1.5 text-xs text-amber-700 dark:text-amber-300">{count}</span> : null}
+    </div>
   )
 }
 

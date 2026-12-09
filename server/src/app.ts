@@ -398,6 +398,7 @@ api.post("/workspaces/:workspaceId/agent-use-approvals/:approvalId", async (c) =
       workspaceId: c.req.param("workspaceId"),
       approvalId: c.req.param("approvalId"),
       decision,
+      reason: typeof body.reason === "string" ? body.reason : null,
     }));
   } catch (error) {
     return toolError(c, error);

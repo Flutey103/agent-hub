@@ -1,3 +1,4 @@
+import { textSnippet, type ApprovalPerson, type ApprovalView } from "../../shared/approval-display.js";
 import { db, HubError } from "./db.js";
 import { requireMembership } from "./tenant.js";
 
@@ -107,30 +108,162 @@ export interface UseApproval {
   instructions: string;
   status: UseStatus;
   created_at: string;
+  decided_at?: string | null;
+  decided_by?: string | null;
+  decline_reason?: string | null;
+  reapproval?: boolean | null;
 }
 
-export async function listUseApprovals(userId: string, workspaceId: string) {
+type ListedUser = { id: string; email?: string | null; user_metadata?: Record<string, unknown> | null };
+
+function personName(email: string | null, meta: Record<string, unknown>): string {
+  const full = typeof meta.full_name === "string" ? meta.full_name.trim() : "";
+  if (full) return full;
+  const local = email?.split("@")[0]?.replace(/[._-]+/g, " ").trim();
+  if (!local) return "Member";
+  return local.replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+async function loadPeople(ids: string[]): Promise<Map<string, ApprovalPerson>> {
+  const wanted = [...new Set(ids.filter(Boolean))];
+  const map = new Map<string, ApprovalPerson>();
+  let users: ListedUser[] = [];
+  try {
+    const listed = await db.auth.admin.listUsers({ page: 1, perPage: 1000 });
+    users = (listed.data?.users ?? []) as ListedUser[];
+  } catch {
+    users = [];
+  }
+  for (const id of wanted) {
+    const user = users.find((row) => row.id === id);
+    const meta = user?.user_metadata ?? {};
+    const avatar = typeof meta.avatar_url === "string" ? meta.avatar_url : typeof meta.picture === "string" ? meta.picture : null;
+    map.set(id, { id, name: personName(user?.email ?? null, meta), email: user?.email ?? null, avatar_url: avatar });
+  }
+  return map;
+}
+
+async function rowsByIds(table: string, ids: string[], columns: string): Promise<Record<string, unknown>[]> {
+  const unique = [...new Set(ids.filter(Boolean))];
+  if (!unique.length) return [];
+  const listed = await db.from(table).select(columns).in("id", unique);
+  if (listed.error) throw new HubError(listed.error.message, 500);
+  return (listed.data ?? []) as unknown as Record<string, unknown>[];
+}
+
+export async function listUseApprovals(userId: string, workspaceId: string): Promise<{ approvals: ApprovalView[] }> {
   await requireMembership(userId, workspaceId);
   const listed = await db
     .from("agent_use_approvals")
-    .select("id, workspace_id, agent_id, owner_user_id, requester_user_id, kind, task_id, board_task_id, loop_id, loop_step_id, step_fingerprint, title, instructions, status, created_at")
+    .select("id, workspace_id, agent_id, owner_user_id, requester_user_id, kind, task_id, board_task_id, loop_id, loop_step_id, step_fingerprint, title, instructions, status, created_at, decided_at, decided_by, decline_reason, reapproval")
     .eq("workspace_id", workspaceId)
     .order("created_at", { ascending: false });
   if (listed.error) throw new HubError(listed.error.message, 500);
   const rows = ((listed.data ?? []) as UseApproval[]).filter((row) => row.owner_user_id === userId || row.requester_user_id === userId);
-  const agents = await db.from("agents").select("id, name").eq("workspace_id", workspaceId);
-  const names = new Map(((agents.data ?? []) as { id: string; name: string }[]).map((agent) => [agent.id, agent.name]));
+  const [agents, tasks, boards, loops, steps, workspace, memberships, people] = await Promise.all([
+    db.from("agents").select("id, name, avatar_url, avatar_source, icon_key").eq("workspace_id", workspaceId),
+    rowsByIds("tasks", rows.map((row) => row.task_id ?? ""), "id, title, brief"),
+    rowsByIds("board_tasks", rows.map((row) => row.board_task_id ?? ""), "id, title, brief"),
+    rowsByIds("loops", rows.map((row) => row.loop_id ?? ""), "id, name"),
+    (async () => {
+      const loopIds = [...new Set(rows.map((row) => row.loop_id).filter((id): id is string => Boolean(id)))];
+      if (!loopIds.length) return [] as Record<string, unknown>[];
+      const listedSteps = await db.from("loop_steps").select("id, loop_id, position, title, instructions, use_approval_id").in("loop_id", loopIds);
+      if (listedSteps.error) throw new HubError(listedSteps.error.message, 500);
+      return (listedSteps.data ?? []) as unknown as Record<string, unknown>[];
+    })(),
+    db.from("workspaces").select("id, name").eq("id", workspaceId).maybeSingle(),
+    db.from("workspace_members").select("workspace_id").eq("user_id", userId),
+    loadPeople(rows.flatMap((row) => [row.requester_user_id, row.owner_user_id, row.decided_by ?? ""])),
+  ]);
+  if (agents.error) throw new HubError(agents.error.message, 500);
+  if (workspace.error) throw new HubError(workspace.error.message, 500);
+  if (memberships.error) throw new HubError(memberships.error.message, 500);
+  const agentById = new Map(((agents.data ?? []) as { id: string; name: string; avatar_url?: string | null; icon_key?: string | null; avatar_source?: string | null }[]).map((agent) => [agent.id, agent]));
+  const taskById = new Map([...tasks, ...boards].map((row) => [String(row.id), row]));
+  const loopById = new Map(loops.map((row) => [String(row.id), row]));
+  const stepByApproval = new Map<string, Record<string, unknown>>();
+  for (const step of steps) {
+    if (typeof step.use_approval_id === "string") stepByApproval.set(step.use_approval_id, step);
+    stepByApproval.set(`step:${String(step.id)}`, step);
+  }
+  const workspaceName = (workspace.data as { name?: string } | null)?.name ?? null;
+  const showWorkspace = new Set(((memberships.data ?? []) as { workspace_id: string }[]).map((row) => row.workspace_id)).size > 1;
+  const person = (id: string) => people.get(id) ?? { id, name: "Member", email: null, avatar_url: null };
+  const approvals = rows
+    .map((row) => presentApproval(row, { userId, agentById, taskById, loopById, stepByApproval, workspaceName, showWorkspace, person }))
+    .sort((left, right) => new Date(right.requested_at).getTime() - new Date(left.requested_at).getTime());
+  return { approvals };
+}
+
+function presentApproval(
+  row: UseApproval,
+  context: {
+    userId: string;
+    agentById: Map<string, { id: string; name: string; avatar_url?: string | null; icon_key?: string | null; avatar_source?: string | null }>;
+    taskById: Map<string, Record<string, unknown>>;
+    loopById: Map<string, Record<string, unknown>>;
+    stepByApproval: Map<string, Record<string, unknown>>;
+    workspaceName: string | null;
+    showWorkspace: boolean;
+    person: (id: string) => ApprovalPerson;
+  },
+): ApprovalView {
+  const agent = context.agentById.get(row.agent_id);
+  const taskRow = context.taskById.get(row.task_id ?? "") ?? context.taskById.get(row.board_task_id ?? "");
+  const loopRow = row.loop_id ? context.loopById.get(row.loop_id) : undefined;
+  const step = context.stepByApproval.get(row.id) ?? (row.loop_step_id ? context.stepByApproval.get(`step:${row.loop_step_id}`) : undefined);
+  const brief = typeof taskRow?.brief === "string" ? taskRow.brief : row.instructions;
+  const stepInstructions = typeof step?.instructions === "string" ? step.instructions : row.instructions;
+  const position = typeof step?.position === "number" ? step.position : null;
   return {
-    approvals: rows.map((row) => ({
-      ...row,
-      agent_name: names.get(row.agent_id) ?? "Assistant",
-      mine: row.owner_user_id === userId,
-    })),
+    id: row.id,
+    kind: row.kind,
+    status: row.status,
+    title: row.title,
+    instructions: row.instructions,
+    mine: row.owner_user_id === context.userId,
+    requested_at: row.created_at,
+    decided_at: row.decided_at ?? null,
+    decline_reason: row.decline_reason ?? null,
+    reapproval: row.reapproval === true,
+    workspace_name: context.workspaceName,
+    show_workspace: context.showWorkspace,
+    requester: context.person(row.requester_user_id),
+    owner: context.person(row.owner_user_id),
+    decider: row.decided_by ? context.person(row.decided_by) : null,
+    agent: {
+      id: row.agent_id,
+      name: agent?.name ?? "Assistant",
+      avatar_url: agent?.avatar_url ?? null,
+      icon_key: agent?.icon_key ?? null,
+      avatar_source: agent?.avatar_source ?? null,
+    },
+    agent_name: agent?.name ?? "Assistant",
+    task: row.kind === "task"
+      ? {
+          id: row.task_id ?? row.board_task_id ?? row.id,
+          title: typeof taskRow?.title === "string" ? taskRow.title : row.title,
+          brief: textSnippet(brief),
+        }
+      : null,
+    loop: row.kind === "loop_step"
+      ? {
+          id: row.loop_id ?? "",
+          name: typeof loopRow?.name === "string" ? loopRow.name : row.title,
+          step_number: position == null ? null : position + 1,
+          step_title: typeof step?.title === "string" ? step.title : row.title,
+          instructions: textSnippet(stepInstructions),
+        }
+      : null,
+    requester_user_id: row.requester_user_id,
+    owner_user_id: row.owner_user_id,
   };
 }
 
 async function insertApproval(row: Record<string, unknown>): Promise<UseApproval> {
-  const saved = await db.from("agent_use_approvals").insert(row).select("*").single();
+  const now = new Date().toISOString();
+  const saved = await db.from("agent_use_approvals").insert({ created_at: now, updated_at: now, reapproval: false, ...row }).select("*").single();
   if (saved.error || !saved.data) throw new HubError(saved.error?.message ?? "Could not ask the owner", 500);
   return saved.data as UseApproval;
 }
@@ -222,6 +355,7 @@ export async function prepareLoopStepApprovals(input: {
       title: step.title.slice(0, 200),
       instructions: step.instructions.slice(0, 8000),
       status: "pending",
+      reapproval: prior.some((row) => row.agent_id === step.agent_id),
     });
     kept.add(approval.id);
     attached.push({ use_approval_status: "pending", use_approval_id: approval.id, approval_fingerprint: fingerprint });
@@ -237,7 +371,7 @@ export function stepIsBlocked(step: { use_approval_status?: string | null }): bo
   return step.use_approval_status === "pending" || step.use_approval_status === "declined" || step.use_approval_status === "revoked";
 }
 
-export async function decideUseApproval(input: { userId: string; workspaceId: string; approvalId: string; decision: "approved" | "declined" }) {
+export async function decideUseApproval(input: { userId: string; workspaceId: string; approvalId: string; decision: "approved" | "declined"; reason?: string | null }) {
   await requireMembership(input.userId, input.workspaceId);
   const found = await db.from("agent_use_approvals").select("*").eq("id", input.approvalId).eq("workspace_id", input.workspaceId).maybeSingle();
   if (found.error) throw new HubError(found.error.message, 500);
@@ -245,10 +379,18 @@ export async function decideUseApproval(input: { userId: string; workspaceId: st
   if (!approval) throw new HubError("Not found", 404);
   if (approval.owner_user_id !== input.userId) throw new HubError("Only the assistant's owner can decide this", 403);
   if (approval.status !== "pending") throw new HubError("This request is already decided", 409);
+  const reason = input.reason?.trim() ?? "";
+  if (reason.length > 500) throw new HubError("Keep the decline reason to 500 characters", 400);
   const now = new Date().toISOString();
   const saved = await db
     .from("agent_use_approvals")
-    .update({ status: input.decision, decided_at: now, updated_at: now })
+    .update({
+      status: input.decision,
+      decided_at: now,
+      decided_by: input.userId,
+      decline_reason: input.decision === "declined" && reason ? reason : null,
+      updated_at: now,
+    })
     .eq("id", approval.id)
     .eq("workspace_id", input.workspaceId)
     .select("*")

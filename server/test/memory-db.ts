@@ -159,9 +159,14 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
 export class MemoryDb {
   private readonly tables = new Map<string, Row[]>();
   private sessionUser: { id: string; email: string | null; email_confirmed_at?: string | null } | null = null;
+  private directory: { id: string; email?: string | null; user_metadata?: Record<string, unknown> }[] = [];
 
   setUser(user: { id: string; email?: string | null; email_confirmed_at?: string | null } | null): void {
     this.sessionUser = user ? { id: user.id, email: user.email ?? null, email_confirmed_at: user.email_confirmed_at ?? null } : null;
+  }
+
+  setDirectoryUser(user: { id: string; email?: string | null; user_metadata?: Record<string, unknown> }): void {
+    this.directory = this.directory.filter((row) => row.id !== user.id).concat(user);
   }
 
   rows(table: string): Row[] {
@@ -225,6 +230,9 @@ export class MemoryDb {
           this.sessionUser
             ? { data: { user: this.sessionUser }, error: null }
             : { data: { user: null }, error: { message: "no session" } },
+        admin: {
+          listUsers: async () => ({ data: { users: this.directory }, error: null }),
+        },
       },
     };
   }
