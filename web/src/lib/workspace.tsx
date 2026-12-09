@@ -235,6 +235,7 @@ export function usePaths() {
     facts: `${basePath}/knowledge/general`,
     general: `${basePath}/knowledge/general`,
     agents: `${basePath}/agents`,
+    approvals: `${basePath}/approvals`,
     analytics: `${basePath}/analytics`,
     agentAnalytics: (id: string) => `${basePath}/analytics/${id}`,
     checkIns: (id: string) => `${basePath}/agents/${id}/check-ins`,

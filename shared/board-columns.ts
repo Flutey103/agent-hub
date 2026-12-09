@@ -38,6 +38,7 @@ export interface WorkCard {
   abandonedCount: number
   abandonedAt: string | null
   abandonedBy: string | null
+  approvalStatus?: "pending" | "approved" | "declined" | null
   archived: boolean
   /** Checklist, PDF, and the other return types. Empty when the task has none. */
   outputLabel: string | null
@@ -91,8 +92,13 @@ export function columnForHub(task: {
   status: string
   is_human?: boolean
   assignee_agent_id?: string | null
+  pending_agent_id?: string | null
+  use_approval_status?: string | null
   claimed_by?: string | null
 }): { column: BoardColumnId; assignee: string } {
+  if (task.use_approval_status === "pending" || task.use_approval_status === "declined") {
+    return { column: "todo", assignee: task.pending_agent_id || "unassigned" }
+  }
   if (task.status === "done" || task.status === "failed") return { column: "done", assignee: task.claimed_by || task.assignee_agent_id || "unassigned" }
   if (task.status === "cancelled") return { column: "dismissed", assignee: task.assignee_agent_id || "unassigned" }
   if (task.status === "in_review") return { column: "review", assignee: task.claimed_by || task.assignee_agent_id || "unassigned" }
@@ -237,6 +243,8 @@ export interface HubBoardTask {
   status: string
   priority?: number | null
   assignee_agent_id?: string | null
+  pending_agent_id?: string | null
+  use_approval_status?: "pending" | "approved" | "declined" | null
   is_human?: boolean
   claimed_by?: string | null
   system_kind?: string | null
@@ -310,7 +318,8 @@ export function hubWorkCards(input: {
       dueAt: task.due_at ?? null,
       loopId: loop?.id ?? null,
       sourceLabel: systemLabel(task.system_kind) ?? loopLabel ?? "Task",
-      statusLabel: task.status === "failed" ? "Failed" : BOARD_COLUMNS.find((column) => column.id === place.column)?.label ?? "",
+      statusLabel: task.use_approval_status === "pending" ? "Waiting on approval" : task.use_approval_status === "declined" ? "Declined" : task.status === "failed" ? "Failed" : BOARD_COLUMNS.find((column) => column.id === place.column)?.label ?? "",
+      approvalStatus: task.use_approval_status ?? null,
       updatedAt: task.updated_at ?? "",
       movable: kind === "task" && ["queued", "claimed", "awaiting_human", "in_review"].includes(task.status),
       rawStatus: task.status,

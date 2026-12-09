@@ -180,7 +180,10 @@ test("scanning agents file one person's board and assigned agents finish it", as
     headers: { authorization: "Bearer session", "content-type": "application/json" },
     body: JSON.stringify({ agent_id: AGENT_B }),
   });
-  assert.equal(wrongAgent.status, 403);
+  assert.equal(wrongAgent.status, 200);
+  const waiting = (await wrongAgent.json()) as { task: { use_approval_status?: string; assignee_agent_id?: string | null } };
+  assert.equal(waiting.task.use_approval_status, "pending");
+  assert.equal(waiting.task.assignee_agent_id, null);
 
   const assigned = await app.request(`http://localhost/api/workspaces/${WS_A}/board/${createdBody.task.id}/assign`, {
     method: "POST",

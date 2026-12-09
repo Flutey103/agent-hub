@@ -25,10 +25,8 @@ export async function requireAvatarEditor(userId: string, workspaceId: string, c
   const { data, error } = await db.from("workspace_members").select("role").eq("workspace_id", workspaceId).eq("user_id", userId).maybeSingle();
   if (error) throw new HubError(error.message, 500);
   if (!data) throw new HubError("Not found", 404);
-  const role = (data as { role?: string }).role;
-  if (role === "owner" || role === "admin") return;
   if (createdBy && createdBy === userId) return;
-  throw new HubError("Only an owner, admin, or the person who added this assistant can change its image", 403);
+  throw new HubError("You can only change the image of an assistant you connected", 403);
 }
 
 /** Creates the single workspace only when none is active. Does not add later sign-ups. */

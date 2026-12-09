@@ -11,6 +11,7 @@ import { assertChecklistImageRoom, discardChecklistImages, prepareChecklistImage
 import { DOCX_TYPE, assertLoopFileInput, docxPreview, signLoopObject, storeLoopObject, textPreview } from "./loop-files.js";
 import { BRIEF_MIN, CHECKLIST_HARD_CAP, OUTPUT_EXPECTATION, asKind, formatPrevious, missingOutputMessage, normalizeSpec, type OutputKind, type OutputSpec, type PreviousOutput } from "../../shared/loop-output.js";
 import { latestArtifactByKey, logActivity } from "./hub.js";
+import { prepareLoopStepApprovals, stepIsBlocked } from "./agent-ownership.js";
 import { requireMembership, requireWorkspaceAdmin } from "./tenant.js";
 import type { Agent, Loop, LoopRun, LoopStage, Task } from "./types.js";
 
@@ -25,6 +26,9 @@ export interface LoopStepRow {
   agent_id: string | null;
   expected_output?: string | null;
   output_spec?: OutputSpec | null;
+  use_approval_status?: string | null;
+  use_approval_id?: string | null;
+  approval_fingerprint?: string | null;
 }
 
 export interface LoopApprovalRow {
@@ -634,8 +638,28 @@ async function openStep(loop: Loop, run: LoopRun, steps: LoopStepRow[], step: Lo
     const approvalId = await openApproval(loop, run, step, from);
     return { task_id: null as string | null, approval_id: approvalId };
   }
+  if (stepIsBlocked(step)) {
+    await db.from("loop_runs").update({ waiting_on: "approval", waiting_approval_id: step.use_approval_id ?? null, status: "running" }).eq("id", run.id).eq("workspace_id", loop.workspace_id);
+    await logActivity(loop.workspace_id, null, null, "waiting_approval", { loop: loop.slug, step: step.position, approval_id: step.use_approval_id ?? null });
+    return { task_id: null as string | null, approval_id: null as string | null };
+  }
+  await db.from("loop_runs").update({ waiting_on: null, waiting_approval_id: null }).eq("id", run.id).eq("workspace_id", loop.workspace_id);
   const task = await openAgentStep(loop, run, step, feedback ? { label: "Sent back", text: feedback } : undefined, undefined, from);
   return { task_id: task.id, approval_id: null as string | null };
+}
+
+/** After the owner approves a loop step, open it on any run that was waiting. */
+export async function resumeApprovedLoopStep(approvalId: string): Promise<void> {
+  const waiting = await db.from("loop_runs").select("*").eq("waiting_approval_id", approvalId).eq("status", "running");
+  if (waiting.error) throw new HubError(waiting.error.message, 500);
+  for (const run of (waiting.data ?? []) as LoopRun[]) {
+    const loop = (await db.from("loops").select("*").eq("id", run.loop_id).eq("workspace_id", run.workspace_id).maybeSingle()).data as Loop | null;
+    if (!loop || loop.archived_at) continue;
+    const steps = await stepsFor(loop.id, loop.workspace_id);
+    const step = steps.find((item) => item.use_approval_id === approvalId && item.kind === "agent");
+    if (!step || stepIsBlocked(step)) continue;
+    await openStep(loop, run, steps, step, null);
+  }
 }
 
 async function earlierNotes(workspaceId: string, runId: string): Promise<{ title: string; summary: string }[]> {
@@ -919,10 +943,24 @@ export async function saveLoopSteps(
     if (!row.is_active) throw new HubError("That assistant is inactive", 400);
     rows.push({ workspace_id: input.workspaceId, loop_id: input.loopId, position, kind: "agent", title, instructions, agent_id: row.id, expected_output: kind, output_spec: spec });
   }
+  const gates = await prepareLoopStepApprovals({
+    userId: input.userId,
+    workspaceId: input.workspaceId,
+    loopId: input.loopId,
+    steps: rows.map((row) => ({
+      kind: String(row.kind),
+      title: String(row.title),
+      instructions: String(row.instructions ?? ""),
+      agent_id: (row.agent_id as string | null) ?? null,
+      expected_output: (row.expected_output as string | null) ?? null,
+      output_spec: row.output_spec,
+    })),
+  });
+  const stamped = rows.map((row, index) => ({ ...row, ...gates[index] }));
   const removed = await db.from("loop_steps").delete().eq("loop_id", input.loopId).eq("workspace_id", input.workspaceId);
   if (removed.error) throw new HubError(removed.error.message, 500);
-  if (!rows.length) return { steps: [] as LoopStepRow[] };
-  const inserted = await db.from("loop_steps").insert(rows).select("*").order("position");
+  if (!stamped.length) return { steps: [] as LoopStepRow[] };
+  const inserted = await db.from("loop_steps").insert(stamped).select("*").order("position");
   if (inserted.error) throw new HubError(inserted.error.message, 500);
   return { steps: (inserted.data ?? []) as LoopStepRow[] };
 }

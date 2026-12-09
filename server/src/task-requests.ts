@@ -1,5 +1,6 @@
 import { db, HubError } from "./db.js";
 import { approvedKnowledge } from "./knowledge.js";
+import { approvalForTaskAssignment, assertAgentOwner, loadOwnedAgent } from "./agent-ownership.js";
 import { requireMembership, requireWorkspaceAdmin } from "./tenant.js";
 import type { Agent, Task } from "./types.js";
 
@@ -414,26 +415,49 @@ export async function moveHumanTask(input: {
       updated_at: now,
     };
   } else if (input.agentId) {
-    const target = await loadTarget(input.workspaceId, input.agentId);
-    if (target.created_by && target.created_by !== input.userId) {
-      throw new HubError("That assistant belongs to someone else. Send a task request so their owner can approve it.", 403);
-    }
-    patch = {
-      status: "queued",
-      is_human: false,
-      assignee_agent_id: target.id,
-      assignee_capability: null,
-      claimed_by: null,
-      lease_expires_at: null,
-      updated_at: now,
-    };
+    const target = await loadOwnedAgent(input.workspaceId, input.agentId);
+    if (!target.is_active) throw new HubError("That assistant is inactive", 400);
+    const gate = await approvalForTaskAssignment({
+      userId: input.userId,
+      workspaceId: input.workspaceId,
+      taskId: task.id,
+      boardTaskId: null,
+      agent: target,
+      title: task.title,
+      instructions: task.brief,
+    });
+    patch = gate.needed
+      ? {
+          status: "queued",
+          is_human: false,
+          assignee_agent_id: null,
+          pending_agent_id: target.id,
+          use_approval_status: "pending",
+          use_approval_id: gate.approval?.id ?? null,
+          assignee_capability: null,
+          claimed_by: null,
+          lease_expires_at: null,
+          updated_at: now,
+        }
+      : {
+          status: "queued",
+          is_human: false,
+          assignee_agent_id: target.id,
+          pending_agent_id: null,
+          use_approval_status: null,
+          use_approval_id: null,
+          assignee_capability: null,
+          claimed_by: null,
+          lease_expires_at: null,
+          updated_at: now,
+        };
   } else {
     throw new HubError("Choose yourself, an assistant, or unassigned", 400);
   }
   const previousAssignee = task.assignee_agent_id;
   const saved = await db.from("tasks").update(patch).eq("id", task.id).eq("workspace_id", input.workspaceId).select("*").single();
   if (saved.error || !saved.data) throw new HubError(saved.error?.message ?? "Could not update the task", 500);
-  if (input.agentId && previousAssignee !== input.agentId) {
+  if (patch.assignee_agent_id && patch.assignee_agent_id !== previousAssignee) {
     await db.from("activity").insert({
       workspace_id: input.workspaceId,
       task_id: task.id,
@@ -552,14 +576,10 @@ export async function updateAgentFields(input: {
   name?: string;
   checkIn?: { kind: string | null; time: string | null; timezone: string; cron: string; setAt: string };
 }): Promise<void> {
-  await requireMembership(input.userId, input.workspaceId);
-  const found = await db.from("agents").select("id, created_by, identity_id").eq("id", input.agentId).eq("workspace_id", input.workspaceId).maybeSingle();
+  const agent = await assertAgentOwner(input.userId, input.workspaceId, input.agentId);
+  const found = await db.from("agents").select("id, identity_id").eq("id", agent.id).eq("workspace_id", input.workspaceId).maybeSingle();
   if (found.error) throw new HubError(found.error.message, 500);
-  const agent = found.data as { id: string; created_by: string | null; identity_id?: string | null } | null;
-  if (!agent) throw new HubError("Not found", 404);
-  if (agent.created_by !== input.userId) {
-    await requireWorkspaceAdmin(input.userId, input.workspaceId);
-  }
+  const identityId = (found.data as { identity_id?: string | null } | null)?.identity_id ?? null;
   const patch: Record<string, unknown> = {};
   if (typeof input.isActive === "boolean") patch.is_active = input.isActive;
   if (typeof input.name === "string") patch.name = clean(input.name, "Name", 80);
@@ -573,7 +593,7 @@ export async function updateAgentFields(input: {
   if (!Object.keys(patch).length) return;
   const saved = await db.from("agents").update(patch).eq("id", agent.id).eq("workspace_id", input.workspaceId);
   if (saved.error) throw new HubError(saved.error.message, 500);
-  if (agent.identity_id && typeof patch.name === "string") {
-    await db.from("agent_identities").update({ name: patch.name }).eq("id", agent.identity_id);
+  if (identityId && typeof patch.name === "string") {
+    await db.from("agent_identities").update({ name: patch.name }).eq("id", identityId);
   }
 }

@@ -314,15 +314,19 @@ test("an upload replaces the icon and is not overwritten by refresh or backfill"
   assert.equal(store.values.get(avatarCacheKey(AGENT))?.source, "upload");
   assert.equal(store.values.get(avatarCacheKey(AGENT))?.contentType, "image/gif");
 
-  const byOwner = await uploadAgentAvatar({ userId: USER, workspaceId: WS, agentId: AGENT, bytes: PNG, store });
-  assert.equal(byOwner.avatar_source, "upload");
+  await assert.rejects(
+    () => uploadAgentAvatar({ userId: USER, workspaceId: WS, agentId: AGENT, bytes: PNG, store }),
+    (error: unknown) => error instanceof HubError && error.status === 403,
+  );
+  const byCreatorPng = await uploadAgentAvatar({ userId: creator, workspaceId: WS, agentId: AGENT, bytes: PNG, store });
+  assert.equal(byCreatorPng.avatar_source, "upload");
   assert.equal(store.values.get(avatarCacheKey(AGENT))?.contentType, "image/png");
-  const uploadedUrl = byOwner.avatar_url;
+  const uploadedUrl = byCreatorPng.avatar_url;
 
   await assert.rejects(
     () =>
       updateAgentAvatar({
-        userId: USER,
+        userId: creator,
         workspaceId: WS,
         agentId: AGENT,
         refresh: true,
@@ -344,15 +348,15 @@ test("an upload replaces the icon and is not overwritten by refresh or backfill"
   assert.equal(store.values.get(avatarCacheKey(AGENT))?.source, "upload");
 
   await assert.rejects(
-    () => uploadAgentAvatar({ userId: USER, workspaceId: WS, agentId: AGENT, bytes: Uint8Array.from(Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>")), store }),
+    () => uploadAgentAvatar({ userId: creator, workspaceId: WS, agentId: AGENT, bytes: Uint8Array.from(Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>")), store }),
     (error: unknown) => error instanceof HubError && /SVG/.test(error.message),
   );
   await assert.rejects(
-    () => uploadAgentAvatar({ userId: USER, workspaceId: WS, agentId: AGENT, bytes: new Uint8Array(UPLOAD_MAX_BYTES + 1), store }),
+    () => uploadAgentAvatar({ userId: creator, workspaceId: WS, agentId: AGENT, bytes: new Uint8Array(UPLOAD_MAX_BYTES + 1), store }),
     (error: unknown) => error instanceof HubError && error.status === 413,
   );
   await assert.rejects(
-    () => uploadAgentAvatar({ userId: USER, workspaceId: WS, agentId: AGENT, bytes: Uint8Array.from([0, 0, 1, 0, 1, 0, 0, 0]), store }),
+    () => uploadAgentAvatar({ userId: creator, workspaceId: WS, agentId: AGENT, bytes: Uint8Array.from([0, 0, 1, 0, 1, 0, 0, 0]), store }),
     (error: unknown) => error instanceof HubError && /PNG, JPEG/.test(error.message),
   );
 

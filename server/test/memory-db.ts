@@ -191,7 +191,12 @@ export class MemoryDb {
   private tasksForAgent(agentId: string) {
     const agent = this.rows("agents").find((row) => row.id === agentId);
     if (!agent) return { data: [], error: null };
-    const data = this.rows("tasks").filter((task) => task.workspace_id === agent.workspace_id && task.is_human !== true);
+    const data = this.rows("tasks").filter((task) => {
+      if (task.workspace_id !== agent.workspace_id || task.is_human === true) return false;
+      if (task.use_approval_status === "pending" || task.use_approval_status === "declined") return false;
+      if (task.pending_agent_id && task.use_approval_status !== "approved") return false;
+      return true;
+    });
     return { data, error: null };
   }
 
@@ -201,6 +206,8 @@ export class MemoryDb {
     if (!agent || !task || task.workspace_id !== agent.workspace_id || task.status !== "queued" || task.is_human === true) {
       return { data: null, error: null };
     }
+    if (task.use_approval_status === "pending" || task.use_approval_status === "declined") return { data: null, error: null };
+    if (task.pending_agent_id && task.use_approval_status !== "approved") return { data: null, error: null };
     if (task.assignee_agent_id && task.assignee_agent_id !== agent.id) return { data: null, error: null };
     const capabilities = Array.isArray(agent.capabilities) ? agent.capabilities : [];
     if (typeof task.assignee_capability === "string" && !capabilities.includes(task.assignee_capability)) return { data: null, error: null };

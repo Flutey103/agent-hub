@@ -283,8 +283,8 @@ export async function updateAgentAvatar(input: {
   fetch?: PublicFetch;
   store?: AvatarStore | null;
 }): Promise<Agent> {
-  await requireMembership(input.userId, input.workspaceId);
   const existing = await loadAgent(input.agentId, input.workspaceId);
+  await requireAvatarEditor(input.userId, input.workspaceId, existing.owner_user_id ?? existing.created_by);
   const patch: Record<string, string | null> = {};
   if (input.websiteUrl !== undefined) {
     patch.website_url = input.websiteUrl ? normalizeWebsite(input.websiteUrl) : null;
@@ -354,7 +354,7 @@ export async function uploadAgentAvatar(input: {
   store?: AvatarStore | null;
 }): Promise<Agent> {
   const agent = await loadAgent(input.agentId, input.workspaceId);
-  await requireAvatarEditor(input.userId, input.workspaceId, agent.created_by);
+  await requireAvatarEditor(input.userId, input.workspaceId, agent.owner_user_id ?? agent.created_by);
   return persistUploadedAvatar(agent, input.bytes, input.store);
 }
 
@@ -523,7 +523,7 @@ export async function removeCustomAvatar(input: {
   store?: AvatarStore | null;
 }): Promise<Agent> {
   const agent = await loadAgent(input.agentId, input.workspaceId);
-  await requireAvatarEditor(input.userId, input.workspaceId, agent.created_by);
+  await requireAvatarEditor(input.userId, input.workspaceId, agent.owner_user_id ?? agent.created_by);
   if (agent.avatar_source !== "upload") throw new HubError("This assistant has no uploaded image");
   const iconKey = isAgentIconKey(agent.icon_key) ? agent.icon_key : resolveAgentIcon({
     name: agent.name,
