@@ -122,6 +122,7 @@ export const demoUseApprovals: ApprovalView[] = [
 export const demoWorkspaces = [
   { id: "ws-north", name: "Northwind Studio", slug: "northwind", role: "owner" as const },
   { id: "ws-field", name: "Field Notes", slug: "field-notes", role: "owner" as const },
+  { id: "ws-new", name: "Jordan's workspace", slug: "personal-jordan", role: "owner" as const },
 ]
 
 function hoursAgo(count: number, stepHours: number) {

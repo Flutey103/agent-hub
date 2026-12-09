@@ -236,8 +236,10 @@ function MembersPanel() {
       return serverSend<{ people: { user_id: string; email: string | null; name: string | null; role: string }[] }>("GET", `/workspaces/${workspaceId}/people`)
     },
   })
+  const canAdmin = workspace.role === "owner" || workspace.role === "admin"
   const invites = useQuery({
     queryKey: ["invites", workspaceId, demo],
+    enabled: canAdmin,
     queryFn: async () => {
       if (demo) return { invites: [{ id: "invite-ada", email: "ada@example.com", role: "member", status: "pending", expires_at: new Date(Date.now() + 6 * 86400000).toISOString() }] }
       return serverSend<{ invites: { id: string; email: string; role: string; status: string; expires_at: string }[] }>("GET", `/workspaces/${workspaceId}/invites`)
@@ -247,7 +249,6 @@ function MembersPanel() {
   const [role, setRole] = useState("member")
   const [sent, setSent] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const canAdmin = workspace.role === "owner" || workspace.role === "admin"
   const rows = people.data?.people ?? (fallback.data ?? []).map((member) => ({ ...member, email: null as string | null, name: null as string | null }))
 
   async function invite(event: FormEvent) {
@@ -300,7 +301,7 @@ function MembersPanel() {
       ) : null}
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
       {sent ? <p className="text-sm text-muted-foreground">If this email can join, a message is on its way.</p> : null}
-      {(invites.data?.invites ?? []).filter((invite) => invite.status === "pending").length ? (
+      {canAdmin && (invites.data?.invites ?? []).filter((invite) => invite.status === "pending").length ? (
         <ul className="space-y-2">
           {(invites.data?.invites ?? []).filter((invite) => invite.status === "pending").map((invite) => (
             <li key={invite.id} className="flex flex-col gap-2 rounded-md border px-3 py-2 text-sm sm:flex-row sm:items-center sm:justify-between">
