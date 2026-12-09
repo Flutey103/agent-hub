@@ -25,8 +25,8 @@ export default function NewTaskPage() {
   const locked = usePreviewLock()
   const { data: directory = [] } = useAgentDirectory()
   const [params] = useSearchParams()
-  const [title, setTitle] = useState("")
-  const [brief, setBrief] = useState("")
+  const [title, setTitle] = useState(() => params.get("title") ?? "")
+  const [brief, setBrief] = useState(() => params.get("brief") ?? "")
   const [acceptance, setAcceptance] = useState("")
   const [route, setRoute] = useState("any")
   const [priority, setPriority] = useState("3")
@@ -37,6 +37,7 @@ export default function NewTaskPage() {
   const [busy, setBusy] = useState(false)
 
   const preset = params.get("assignee")
+  const sourceRun = params.get("source_run")
   useEffect(() => {
     if (preset === "me") setRoute("human")
     else if (preset && directory.some((agent) => agent.id === preset)) setRoute(`agent:${preset}`)
@@ -74,6 +75,7 @@ export default function NewTaskPage() {
         requires_review: requiresReview,
         return_format: returnFormat,
         document_ids: documents,
+        source_loop_run_id: sourceRun,
       })
       await qc.invalidateQueries({ queryKey: ["tasks"] })
       await qc.invalidateQueries({ queryKey: ["task-requests"] })
@@ -90,7 +92,7 @@ export default function NewTaskPage() {
 
   return (
     <form onSubmit={submit} className="mx-auto max-w-2xl space-y-3">
-      <PageHeader title="New task" description="Write it so an assistant that has never seen this business can do the work." />
+      <PageHeader title="New task" description={sourceRun ? "Filled from a loop result. Pick who does it, and the return format. You can edit the text." : "Write it so an assistant that has never seen this business can do the work."} />
       <Field label="Title">
         <Input value={title} onChange={(event) => setTitle(event.target.value)} required />
       </Field>

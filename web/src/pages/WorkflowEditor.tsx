@@ -9,7 +9,7 @@ import { scheduleOf, type LoopSchedule } from "../../../shared/loop-schedule"
 import { OUTPUT_BLURB, OUTPUT_KINDS, OUTPUT_PICKER, asKind, invalidLoopStepIndexes, normalizeSpec, type OutputKind, type OutputSpec } from "../../../shared/loop-output"
 import { KnowledgeLinks } from "@/components/knowledge-links"
 import { LoopScheduleForm } from "@/components/loop-schedule-form"
-import { demoLoops } from "@/lib/demo-data"
+import { demoApprovals, demoLoopSteps, demoLoops, demoRuns, demoTasks } from "@/lib/demo-data"
 import { AgentAvatar } from "@/components/agent-avatar"
 import { loopApprovalLine } from "@/components/approval-card"
 import { ActivateSwitch } from "@/components/activate-switch"
@@ -20,13 +20,13 @@ import { Select } from "@/components/ui/menu"
 import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverPost, serverSend } from "@/lib/api"
 import { RunHistory } from "@/components/run-history"
-import { demoApprovals, demoLoopSteps, demoRuns } from "@/lib/demo-data"
 import { useAgentDirectory, useAgentUseApprovals, useLoopSteps, useLoops } from "@/lib/queries"
 import { usePreviewLock } from "@/lib/task-actions"
 import { cn, usePageTitle } from "@/lib/utils"
 import { loadMismatch } from "../../../shared/analytics"
 import { checkInSummary, hasCheckInSchedule } from "@/lib/check-in"
 import { useCanAdmin, usePaths, useWorkspace } from "@/lib/workspace"
+import { completionMode, type CompletionMode } from "../../../shared/loop-result"
 import { PROSPECT_LOOP } from "@/config/workflows"
 
 interface DraftStep {
@@ -38,6 +38,7 @@ interface DraftStep {
   output_spec: OutputSpec
   use_approval_status?: "pending" | "approved" | "declined" | "revoked" | null
   use_approval_id?: string | null
+  completion_mode?: CompletionMode
 }
 
 interface DetailFile {
@@ -68,8 +69,42 @@ interface DetailApproval {
   agent_id: string | null
 }
 
-const emptyAgent = (): DraftStep => ({ kind: "agent", title: "", instructions: "", agent_id: "", expected_output: "brief", output_spec: {} })
-const emptyApproval = (): DraftStep => ({ kind: "approval", title: "Review the checklist", instructions: "", agent_id: "", expected_output: "brief", output_spec: {} })
+function SpawnedTasks({ runs, spawned }: { runs: { id: string }[]; spawned: { id: string; title: string; source_loop_run_id: string | null }[] }) {
+  const paths = usePaths()
+  const runIds = new Set(runs.map((run) => run.id))
+  const rows = spawned.filter((task) => task.source_loop_run_id && runIds.has(task.source_loop_run_id))
+  if (!rows.length) return null
+  return (
+    <div className="mt-4">
+      <h3 className="text-sm font-medium">Tasks created from these runs</h3>
+      <ul className="mt-2 space-y-1">
+        {rows.map((task) => (
+          <li key={task.id}>
+            <Link className="inline-flex min-h-11 items-center text-sm underline" to={paths.task(task.id)}>{task.title}</Link>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function CompletionModeField({ step, previous, onChange }: { step: DraftStep; previous?: DraftStep; onChange: (mode: CompletionMode) => void }) {
+  const contacts = (step.kind === "agent" && step.expected_output === "contacts") || (step.kind === "approval" && previous?.expected_output === "contacts")
+  if (contacts) return <p className="text-sm text-muted-foreground">Contacts keep accept or reject. Each person is accepted or rejected before the loop continues.</p>
+  const mode = step.completion_mode === "read" ? "read" : "approval"
+  return (
+    <Field label="When this finishes" hint={mode === "read" ? "The result waits in your inbox. Marking it read completes the run. You can still create a task from it." : "You approve the result, or send it back to be done again."}>
+      <Select
+        value={mode}
+        onValueChange={(value) => onChange(value === "read" ? "read" : "approval")}
+        options={[{ value: "approval", label: "Needs approval" }, { value: "read", label: "Just read" }]}
+      />
+    </Field>
+  )
+}
+
+const emptyAgent = (): DraftStep => ({ kind: "agent", title: "", instructions: "", agent_id: "", expected_output: "brief", output_spec: {}, completion_mode: "approval" })
+const emptyApproval = (): DraftStep => ({ kind: "approval", title: "Review the checklist", instructions: "", agent_id: "", expected_output: "brief", output_spec: {}, completion_mode: "approval" })
 
 export default function WorkflowEditorPage() {
   const { id } = useParams()
@@ -113,6 +148,7 @@ export default function WorkflowEditorPage() {
         files: DetailFile[]
         tasks: DetailTask[]
         reworks: { id: string; loop_run_id: string; step_position: number; note: string }[]
+        spawned?: { id: string; title: string; status: string; source_loop_run_id: string | null }[]
       }>("GET", `/workspaces/${workspaceId}/loops/${id}`),
   })
 
@@ -121,7 +157,7 @@ export default function WorkflowEditorPage() {
   useEffect(() => {
     if (loaded || creating) return
     if (sample) {
-      setSteps(demoLoopSteps.filter((step) => step.loop_id === id).map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions, agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec) })))
+      setSteps(demoLoopSteps.filter((step) => step.loop_id === id).map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions, agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), completion_mode: completionMode((step as { completion_mode?: string }).completion_mode) })))
       setName(sampleLoop?.name ?? "")
       setLoaded(true)
       return
@@ -131,12 +167,12 @@ export default function WorkflowEditorPage() {
       if (searchParams.get("template") === "prospect" && detail.data.steps.length === 0) {
         const agentId = agentsQuery.data?.[0]?.id ?? ""
         setSteps([
-          { kind: "agent", title: PROSPECT_LOOP.steps[0].title, instructions: PROSPECT_LOOP.steps[0].instructions, agent_id: agentId, expected_output: "contacts", output_spec: normalizeSpec("contacts", {}) },
-          { kind: "approval", title: PROSPECT_LOOP.steps[1].title, instructions: PROSPECT_LOOP.steps[1].instructions, agent_id: "", expected_output: "brief", output_spec: {} },
-          { kind: "agent", title: PROSPECT_LOOP.steps[2].title, instructions: PROSPECT_LOOP.steps[2].instructions, agent_id: agentId, expected_output: "brief", output_spec: {} },
+          { kind: "agent", title: PROSPECT_LOOP.steps[0].title, instructions: PROSPECT_LOOP.steps[0].instructions, agent_id: agentId, expected_output: "contacts", output_spec: normalizeSpec("contacts", {}), completion_mode: "approval" },
+          { kind: "approval", title: PROSPECT_LOOP.steps[1].title, instructions: PROSPECT_LOOP.steps[1].instructions, agent_id: "", expected_output: "brief", output_spec: {}, completion_mode: "approval" },
+          { kind: "agent", title: PROSPECT_LOOP.steps[2].title, instructions: PROSPECT_LOOP.steps[2].instructions, agent_id: agentId, expected_output: "brief", output_spec: {}, completion_mode: "approval" },
         ])
       } else {
-        setSteps(detail.data.steps.map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions ?? "", agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), use_approval_status: step.use_approval_status ?? null, use_approval_id: (step as { use_approval_id?: string | null }).use_approval_id ?? null })))
+        setSteps(detail.data.steps.map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions ?? "", agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), use_approval_status: step.use_approval_status ?? null, use_approval_id: (step as { use_approval_id?: string | null }).use_approval_id ?? null, completion_mode: completionMode(step.completion_mode) })))
       }
       setLoaded(true)
     }
@@ -293,6 +329,7 @@ export default function WorkflowEditorPage() {
           agent_id: step.kind === "agent" ? step.agent_id : null,
           expected_output: step.kind === "agent" ? step.expected_output : "brief",
           output_spec: step.kind === "agent" ? step.output_spec : {},
+          completion_mode: step.completion_mode ?? "approval",
         })),
       })
       toast("Steps saved")
@@ -309,7 +346,7 @@ export default function WorkflowEditorPage() {
   function setReturn(index: number, kind: OutputKind) {
     const insertApproval = (kind === "checklist" || kind === "contacts") && steps[index + 1]?.kind !== "approval"
     setSteps((current) => {
-      const next = current.map((step, item) => (item === index ? { ...step, expected_output: kind, output_spec: normalizeSpec(kind, step.output_spec) } : step))
+      const next = current.map((step, item) => (item === index ? { ...step, expected_output: kind, output_spec: normalizeSpec(kind, step.output_spec), completion_mode: kind === "contacts" ? "approval" : step.completion_mode } : step))
       if ((kind === "checklist" || kind === "contacts") && next[index + 1]?.kind !== "approval") {
         next.splice(index + 1, 0, { ...emptyApproval(), title: kind === "contacts" ? "Review the contacts" : "Review the checklist" })
       }
@@ -469,8 +506,9 @@ export default function WorkflowEditorPage() {
                     <span className="block truncate text-sm font-medium">{short}</span>
                     <span className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
                       <span>{step.kind === "approval" ? "You" : owner?.name ?? "No assistant"}</span>
-                      {step.kind === "agent" ? <span>{OUTPUT_PICKER[step.expected_output]}</span> : <span>Approval gate</span>}
-                      {step.kind === "agent" && steps[index + 1]?.kind === "approval" ? <span>Then you approve</span> : null}
+                      {step.kind === "agent" ? <span>{OUTPUT_PICKER[step.expected_output]}</span> : <span>{step.completion_mode === "read" ? "Just read" : "Approval gate"}</span>}
+                      {step.kind === "agent" && steps[index + 1]?.kind === "approval" ? <span>{steps[index + 1]?.completion_mode === "read" ? "Then you read it" : "Then you approve"}</span> : null}
+                      {step.kind === "agent" && index === steps.length - 1 && step.completion_mode === "read" ? <span>Just read</span> : null}
                       {step.use_approval_status === "pending" ? <span className="basis-full font-medium text-amber-800 dark:text-amber-200">{loopApprovalLine(useApprovals.data ?? [], step, id) ?? "Waiting on the owner's approval"}</span> : null}
                       {step.use_approval_status === "approved" ? <span>{loopApprovalLine(useApprovals.data ?? [], step, id) ?? "Owner approved"}</span> : null}
                       {step.use_approval_status === "declined" || step.use_approval_status === "revoked" ? <span className="basis-full font-medium text-red-700 dark:text-red-300">{loopApprovalLine(useApprovals.data ?? [], step, id) ?? "Owner declined. This step will not run."}</span> : null}
@@ -495,6 +533,7 @@ export default function WorkflowEditorPage() {
                 <Field label="Instructions">
                   <Textarea value={step.instructions} onChange={(event) => update(index, { instructions: event.target.value })} maxLength={8000} />
                 </Field>
+                <CompletionModeField step={step} previous={steps[index - 1]} onChange={(mode) => update(index, { completion_mode: mode })} />
                 {step.kind === "agent" ? (
                   <div>
                     <div className="mb-1.5 text-sm font-medium">Assistant</div>
@@ -643,6 +682,7 @@ export default function WorkflowEditorPage() {
             void serverPost(`/workspaces/${workspaceId}/loop-reworks`, { loop_run_id: runId, step_position: stepPosition, note: note.trim() }).then(() => toast("Sent back to the assistant"))
           }}
         />
+        <SpawnedTasks runs={historyRuns} spawned={sample ? demoTasks.flatMap((task) => task.source_loop_run_id ? [{ id: task.id, title: task.title, status: task.status, source_loop_run_id: task.source_loop_run_id }] : []) : (detail.data?.spawned ?? [])} />
       </section>
       <ResponsiveDialog open={confirmDelete} onOpenChange={setConfirmDelete} title="Delete this loop?" description="The loop leaves the list. Assistants will not see it, and no new run will be scheduled. Runs, files, and tasks that already exist stay.">
         <div className="grid gap-2">

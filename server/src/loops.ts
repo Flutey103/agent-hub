@@ -11,6 +11,7 @@ import { assertChecklistImageRoom, discardChecklistImages, prepareChecklistImage
 import { DOCX_TYPE, assertLoopFileInput, docxPreview, signLoopObject, storeLoopObject, textPreview } from "./loop-files.js";
 import { acceptedContactsForRun, assertContactsDecided, listTaskContacts } from "./loop-contacts.js";
 import { BRIEF_MIN, CHECKLIST_HARD_CAP, OUTPUT_EXPECTATION, asKind, formatPrevious, missingOutputMessage, normalizeSpec, type OutputKind, type OutputSpec, type PreviousOutput } from "../../shared/loop-output.js";
+import { completionMode, type CompletionMode } from "../../shared/loop-result.js";
 import { latestArtifactByKey, logActivity } from "./hub.js";
 import { prepareLoopStepApprovals, stepIsBlocked } from "./agent-ownership.js";
 import { requireMembership, requireWorkspaceAdmin } from "./tenant.js";
@@ -30,6 +31,7 @@ export interface LoopStepRow {
   use_approval_status?: string | null;
   use_approval_id?: string | null;
   approval_fingerprint?: string | null;
+  completion_mode?: CompletionMode | null;
 }
 
 export interface LoopApprovalRow {
@@ -45,6 +47,7 @@ export interface LoopApprovalRow {
   response: string | null;
   created_at: string;
   resolved_at: string | null;
+  review_mode?: CompletionMode | null;
 }
 
 export interface LoopFileRow {
@@ -483,7 +486,8 @@ export async function completeHumanTask(taskId: string, summary: string, user: {
       .update({ status: "done", completed_at: now, claimed_by: null, lease_expires_at: null, result_summary: task.result_summary || summary, completed_by_agent_id: task.completed_by_agent_id })
       .eq("id", task.id)
       .eq("workspace_id", task.workspace_id);
-    await logActivity(task.workspace_id, task.completed_by_agent_id ?? null, task.id, "delivery_accepted", { by: user.id });
+    await logActivity(task.workspace_id, task.completed_by_agent_id ?? null, task.id, task.review_mode === "read" ? "delivery_read" : "delivery_accepted", { by: user.id });
+    if (task.review_mode === "read" && task.loop_run_id) await finishReadRun(task);
     return { ok: true };
   }
   await db
@@ -506,14 +510,32 @@ async function stepsFor(loopId: string, workspaceId: string): Promise<LoopStepRo
 async function advanceStructured(loop: Loop, run: LoopRun, task: Task, steps: LoopStepRow[]) {
   const next = steps.find((step) => step.position === (task.stage_index ?? 0) + 1);
   if (!next) {
+    const current = steps.find((step) => step.position === (task.stage_index ?? 0));
+    if (current && readReceipt(current)) {
+      await db.from("loop_runs").update({ waiting_on: "read", status: "running", current_stage: current.position }).eq("id", run.id).eq("workspace_id", loop.workspace_id);
+      await deliverFinishedRun(loop, run, task.id, "done", "read");
+      return;
+    }
     await finishRun(loop, run, task.id);
     return;
   }
   await openStep(loop, run, steps, next, task);
 }
 
+function readReceipt(step: LoopStepRow): boolean {
+  return step.kind === "agent" && completionMode(step.completion_mode) === "read" && asKind(step.expected_output) !== "contacts";
+}
+
+async function finishReadRun(task: Task) {
+  const run = (await db.from("loop_runs").select("*").eq("id", task.loop_run_id!).eq("workspace_id", task.workspace_id).maybeSingle()).data as LoopRun | null;
+  if (!run || run.status !== "running") return;
+  const loop = (await db.from("loops").select("*").eq("id", run.loop_id).eq("workspace_id", task.workspace_id).maybeSingle()).data as Loop | null;
+  if (!loop) return;
+  await finishRun(loop, run, task.id);
+}
+
 async function finishRun(loop: Loop, run: LoopRun, taskId: string | null, status: "done" | "failed" | "cancelled" = "done") {
-  await db.from("loop_runs").update({ status, completed_at: new Date().toISOString() }).eq("id", run.id).eq("workspace_id", loop.workspace_id);
+  await db.from("loop_runs").update({ status, completed_at: new Date().toISOString(), waiting_on: null, waiting_approval_id: null }).eq("id", run.id).eq("workspace_id", loop.workspace_id);
   if (isManualLoop(loop)) {
     await db.from("loops").update({ is_active: false }).eq("id", loop.id).eq("workspace_id", loop.workspace_id);
   }
@@ -522,10 +544,13 @@ async function finishRun(loop: Loop, run: LoopRun, taskId: string | null, status
 }
 
 /** One inbox note per finished run. Step approvals stay separate. A cancelled run does not write one. */
-export async function deliverFinishedRun(loop: Loop, run: LoopRun, taskId: string | null, status: "done" | "failed") {
+export async function deliverFinishedRun(loop: Loop, run: LoopRun, taskId: string | null, status: "done" | "failed", mode: CompletionMode = "approval") {
   const steps = await stepsFor(loop.id, loop.workspace_id);
   const last = steps.length ? steps[steps.length - 1] : null;
-  if (status === "done" && last?.kind === "approval") return { created: false as const };
+  if (mode === "approval" && status === "done" && last?.kind === "approval") return { created: false as const };
+  const prior = await db.from("tasks").select("id, review_mode").eq("workspace_id", loop.workspace_id).eq("loop_run_id", run.id).eq("system_kind", "loop_delivery");
+  if (prior.error) throw new HubError(prior.error.message, 500);
+  if (mode === "approval" && ((prior.data ?? []) as { review_mode?: string | null }[]).some((row) => row.review_mode === "read")) return { created: false as const };
   const open = await db
     .from("tasks")
     .select("id")
@@ -563,6 +588,7 @@ export async function deliverFinishedRun(loop: Loop, run: LoopRun, taskId: strin
       assignee_agent_id: agentId,
       is_human: true,
       system_kind: "loop_delivery",
+      review_mode: mode === "read" ? "read" : null,
       loop_run_id: run.id,
       stage_index: finished?.stage_index ?? last?.position ?? run.current_stage,
       result_summary: summary,
@@ -601,6 +627,7 @@ export async function failLastLoopStep(task: Task, summary: string): Promise<boo
 
 export async function dismissLoopDelivery(input: { userId: string; workspaceId: string; taskId: string }) {
   const task = await loadDelivery(input.userId, input.workspaceId, input.taskId);
+  refuseReadReceipt(task);
   const updated = await db.from("tasks").update({ status: "cancelled", updated_at: new Date().toISOString() }).eq("id", task.id).eq("workspace_id", input.workspaceId).eq("status", "awaiting_human");
   if (updated.error) throw new HubError(updated.error.message, 500);
   await logActivity(input.workspaceId, null, task.id, "delivery_dismissed", { by: input.userId });
@@ -609,6 +636,7 @@ export async function dismissLoopDelivery(input: { userId: string; workspaceId: 
 
 export async function requestLoopDeliveryChanges(input: { userId: string; workspaceId: string; taskId: string; note: string }) {
   const task = await loadDelivery(input.userId, input.workspaceId, input.taskId);
+  refuseReadReceipt(task);
   if (!task.loop_run_id) throw new HubError("This note is not attached to a run", 409);
   const run = (await db.from("loop_runs").select("*").eq("id", task.loop_run_id).eq("workspace_id", input.workspaceId).maybeSingle()).data as LoopRun | null;
   const loop = run ? ((await db.from("loops").select("*").eq("id", run.loop_id).eq("workspace_id", input.workspaceId).maybeSingle()).data as Loop | null) : null;
@@ -633,10 +661,16 @@ async function loadDelivery(userId: string, workspaceId: string, taskId: string)
   return task;
 }
 
+function refuseReadReceipt(task: Task) {
+  if (task.review_mode === "read") throw new HubError("This result is marked read. It is not sent back.", 409);
+}
+
 async function openStep(loop: Loop, run: LoopRun, steps: LoopStepRow[], step: LoopStepRow, from: Task | null, feedback?: string) {
   await db.from("loop_runs").update({ current_stage: step.position }).eq("id", run.id).eq("workspace_id", loop.workspace_id);
   if (step.kind === "approval") {
-    const approvalId = await openApproval(loop, run, step, from);
+    const previous = steps.find((item) => item.position === step.position - 1);
+    const reviewMode: CompletionMode = previous && asKind(previous.expected_output) === "contacts" ? "approval" : completionMode(step.completion_mode);
+    const approvalId = await openApproval(loop, run, step, from, reviewMode);
     return { task_id: null as string | null, approval_id: approvalId };
   }
   if (stepIsBlocked(step)) {
@@ -884,7 +918,7 @@ async function openAgentStep(
   return task;
 }
 
-async function openApproval(loop: Loop, run: LoopRun, step: LoopStepRow, from: Task | null): Promise<string> {
+async function openApproval(loop: Loop, run: LoopRun, step: LoopStepRow, from: Task | null, reviewMode: CompletionMode = "approval"): Promise<string> {
   const summary = from?.result_summary?.trim() || step.instructions.trim() || "Please review this step.";
   const row = must(
     await db
@@ -898,6 +932,7 @@ async function openApproval(loop: Loop, run: LoopRun, step: LoopStepRow, from: T
         agent_id: from?.claimed_by ?? null,
         summary,
         status: "open",
+        review_mode: reviewMode,
       })
       .select("id")
       .single(),
@@ -946,7 +981,7 @@ export async function saveLoopSteps(
     userId: string;
     workspaceId: string;
     loopId: string;
-    steps: { kind: "agent" | "approval"; title: string; instructions?: string; agent_id?: string | null; expected_output?: string; output_spec?: unknown }[];
+    steps: { kind: "agent" | "approval"; title: string; instructions?: string; agent_id?: string | null; expected_output?: string; output_spec?: unknown; completion_mode?: unknown }[];
   },
 ) {
   await requireMembership(input.userId, input.workspaceId);
@@ -969,8 +1004,11 @@ export async function saveLoopSteps(
       throw new HubError("A contacts step must be followed by a review.", 400);
     }
     const spec = normalizeSpec(kind, step.output_spec);
+    const previous = position > 0 ? input.steps[position - 1] : undefined;
+    const contactsGate = asKind(step.expected_output) === "contacts" || (step.kind === "approval" && asKind(previous?.expected_output) === "contacts");
+    const mode = contactsGate ? "approval" : completionMode(step.completion_mode);
     if (step.kind === "approval") {
-      rows.push({ workspace_id: input.workspaceId, loop_id: input.loopId, position, kind: "approval", title, instructions, agent_id: null, expected_output: "brief", output_spec: {} });
+      rows.push({ workspace_id: input.workspaceId, loop_id: input.loopId, position, kind: "approval", title, instructions, agent_id: null, expected_output: "brief", output_spec: {}, completion_mode: mode });
       continue;
     }
     if (step.kind !== "agent" || !step.agent_id) throw new HubError("Each assistant step needs an assistant", 400);
@@ -979,7 +1017,7 @@ export async function saveLoopSteps(
     const row = agent.data as { id: string; is_active: boolean } | null;
     if (!row) throw new HubError("Not found", 404);
     if (!row.is_active) throw new HubError("That assistant is inactive", 400);
-    rows.push({ workspace_id: input.workspaceId, loop_id: input.loopId, position, kind: "agent", title, instructions, agent_id: row.id, expected_output: kind, output_spec: spec });
+    rows.push({ workspace_id: input.workspaceId, loop_id: input.loopId, position, kind: "agent", title, instructions, agent_id: row.id, expected_output: kind, output_spec: spec, completion_mode: mode });
   }
   const gates = await prepareLoopStepApprovals({
     userId: input.userId,
@@ -1054,6 +1092,10 @@ export async function listLoopDetail(input: { userId: string; workspaceId: strin
     ? await db.from("loop_reworks").select("*").eq("workspace_id", input.workspaceId).in("loop_run_id", runIds).order("created_at")
     : { data: [], error: null };
   if (reworks.error) throw new HubError(reworks.error.message, 500);
+  const spawned = runIds.length
+    ? await db.from("tasks").select("id, title, status, source_loop_run_id").eq("workspace_id", input.workspaceId).in("source_loop_run_id", runIds)
+    : { data: [], error: null };
+  if (spawned.error) throw new HubError(spawned.error.message, 500);
   return {
     loop: loop.data,
     steps,
@@ -1062,6 +1104,7 @@ export async function listLoopDetail(input: { userId: string; workspaceId: strin
     files: signed,
     tasks: taskRows.map((task) => ({ ...task, images: imagesByTask.get(task.id) ?? [] })),
     reworks: reworks.data ?? [],
+    spawned: spawned.data ?? [],
   };
 }
 
@@ -1336,6 +1379,7 @@ export async function respondToLoopApproval(input: { userId: string; workspaceId
   const response = input.response.trim();
   if (response.length < 1 || response.length > 8000) throw new HubError("Write a response of 1-8000 characters", 400);
   const { approval, loop, run, steps } = await loadOpenApproval(input.userId, input.workspaceId, input.approvalId);
+  if (approval.review_mode === "read") throw new HubError("This result is marked read. It is not sent back.", 409);
   const previous = steps.find((step) => step.position === approval.step_position - 1);
   if (!previous || previous.kind !== "agent") throw new HubError("There is no earlier assistant step to send this back to", 409);
   const now = new Date().toISOString();

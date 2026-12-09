@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Archive, ArchiveRestore, ArrowLeft } from "lucide-react"
 import { useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
@@ -17,7 +17,9 @@ import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/input"
 import { ErrorText, LoadingBlock, StatusLabel } from "@/components/ui-bits"
+import { demoLoops, demoRuns } from "@/lib/demo-data"
 import { useAgents, useArtifactsByIds, useHandoffNotes, useTask, useToolCalls } from "@/lib/queries"
+import { supabase } from "@/lib/supabase"
 import { serverSend } from "@/lib/api"
 import { approveTask, cancelTask, refreshWork, requestTaskChanges, usePreviewLock } from "@/lib/task-actions"
 import { PRIORITY_LABEL, timeAgo, type Artifact } from "@/lib/types"
@@ -167,6 +169,7 @@ export default function TaskDetailPage() {
             <StatusLabel status={task.status} />
             {task.status === "done" ? <span>Done by {named(task.completed_by_agent_id ?? null)?.name ?? "you"}</span> : null}
             <span>{PRIORITY_LABEL[task.priority]}</span>
+            {task.source_loop_run_id ? <SourceRunLink runId={task.source_loop_run_id} /> : null}
             <span className="inline-flex items-center gap-1.5">
               Assignee {assignee ? <AgentIdentity agent={assignee} /> : task.is_human ? "You" : (task.assignee_capability ?? "Anyone")}
             </span>
@@ -268,6 +271,28 @@ export default function TaskDetailPage() {
       </ResponsiveDialog>
     </div>
   )
+}
+
+function SourceRunLink({ runId }: { runId: string }) {
+  const { demo, workspaceId } = useWorkspace()
+  const paths = usePaths()
+  const found = useQuery({
+    queryKey: ["source-run", workspaceId, runId, demo],
+    queryFn: async () => {
+      if (demo) {
+        const run = demoRuns.find((item) => item.id === runId)
+        const loop = demoLoops.find((item) => item.id === run?.loop_id)
+        return loop ? { id: loop.id, name: loop.name } : null
+      }
+      const run = await supabase.from("loop_runs").select("loop_id").eq("workspace_id", workspaceId).eq("id", runId).maybeSingle()
+      if (run.error || !run.data) return null
+      const loop = await supabase.from("loops").select("id, name").eq("workspace_id", workspaceId).eq("id", run.data.loop_id).maybeSingle()
+      if (loop.error || !loop.data) return null
+      return loop.data as { id: string; name: string }
+    },
+  })
+  if (!found.data) return null
+  return <Link className="underline" to={`${paths.loop(found.data.id)}?run=${runId}`}>Created from {found.data.name}</Link>
 }
 
 function ArtifactBody({ artifact, label }: { artifact: Artifact; label: string }) {

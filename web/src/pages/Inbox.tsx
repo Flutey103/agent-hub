@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
+import { taskFromLoopOutput } from "../../../shared/loop-result"
 import { filterInbox, inboxCounts, inboxSnippet, nextInboxId, sortInbox, type InboxEntry, type InboxFilter } from "../../../shared/inbox"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { Button } from "@/components/ui/button"
@@ -263,16 +264,18 @@ export default function InboxPage() {
   }
 
   async function approve(task: Task) {
-    if (locked("Approving")) {
-      settle(task.system_kind === "loop_delivery" ? `delivery:${task.id}` : `task:${task.id}`, "Approved")
+    const read = task.review_mode === "read"
+    const label = read ? "Marked read" : "Approved"
+    if (locked(read ? "Marking read" : "Approving")) {
+      settle(task.system_kind === "loop_delivery" ? `delivery:${task.id}` : `task:${task.id}`, label)
       return
     }
     setBusy(true)
     try {
-      await approveTask(task.id, "Approved")
+      await approveTask(task.id, label)
       await refreshWork(qc)
-      toast("Approved")
-      settle(task.system_kind === "loop_delivery" ? `delivery:${task.id}` : `task:${task.id}`, "Approved")
+      toast(label)
+      settle(task.system_kind === "loop_delivery" ? `delivery:${task.id}` : `task:${task.id}`, label)
     } catch (error) {
       toast.error((error as Error).message)
     } finally {
@@ -677,11 +680,21 @@ function LoopMail({
         )}
       </section>
       {history ? <Link className="mt-3 inline-flex min-h-11 items-center text-sm underline" to={history}>Open this run in History</Link> : null}
-      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-        <Button disabled={busy} onClick={onAccept}>{stopped ? "Accept" : "Approve"}</Button>
-        <Button variant="outline" disabled={busy} onClick={onChanges}>Request changes</Button>
-        <Button variant="ghost" className="col-span-2 sm:col-span-1" disabled={busy} onClick={onDismiss}>Dismiss</Button>
-      </div>
+      {task.review_mode === "read" ? (
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          <Button disabled={busy} onClick={onAccept}>Mark as read</Button>
+          <CreateTaskLink href={resultTaskHref(paths.newTask, { loopName: task.title.replace(/: (finished|stopped)$/, ""), output: task.result_summary?.trim() || task.brief, runHref: history ?? "", runId: task.loop_run_id })} />
+        </div>
+      ) : (
+        <>
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+            <Button disabled={busy} onClick={onAccept}>{stopped ? "Accept" : "Approve"}</Button>
+            <Button variant="outline" disabled={busy} onClick={onChanges}>Request changes</Button>
+            <Button variant="ghost" className="col-span-2 sm:col-span-1" disabled={busy} onClick={onDismiss}>Dismiss</Button>
+          </div>
+          <CreateTaskLink href={resultTaskHref(paths.newTask, { loopName: task.title.replace(/: (finished|stopped)$/, ""), output: task.result_summary?.trim() || task.brief, runHref: history ?? "", runId: task.loop_run_id })} />
+        </>
+      )}
     </article>
   )
 }
@@ -731,6 +744,8 @@ function ApprovalCard({
     edited_step_position?: number | null
     step_agent_name?: string | null
     step_owner_user_id?: string | null
+    step_title?: string | null
+    review_mode?: "approval" | "read" | null
   }
   agentName: string | null
   avatarUrl?: string | null
@@ -748,6 +763,14 @@ function ApprovalCard({
   const [people, setPeople] = useState<ReviewContact[]>(approval.contacts ?? [])
   const checklist = approval.expected_output === "checklist" || ((approval.checklist?.length ?? 0) > 0 && approval.expected_output !== "contacts")
   const contactsReview = approval.expected_output === "contacts" || (approval.contacts?.length ?? 0) > 0
+  const readOnly = approval.review_mode === "read" && !contactsReview
+  const createHref = resultTaskHref(paths.newTask, {
+    loopName: approval.loop_name ?? "Loop",
+    stepTitle: approval.step_title,
+    output: approval.summary,
+    runHref: approval.loop_id && approval.loop_run_id ? `${paths.loop(approval.loop_id)}?run=${approval.loop_run_id}` : "",
+    runId: approval.loop_run_id,
+  })
   const chosen = picks.filter((item) => item.selected).length
 
   async function act(kind: "approve" | "respond") {
@@ -882,12 +905,19 @@ function ApprovalCard({
           ))}
         </div>
       ) : null}
-      <div className="mt-3">
+      {readOnly ? null : <div className="mt-3">
         <label className="text-sm font-medium" htmlFor={`step-instructions-${approval.id}`}>Edit step instructions</label>
         <p className="mt-1 text-xs text-muted-foreground">This updates the loop for every future run. Rework only sends this run back to be done again. Approve and Request rework save these instructions when you have changed them.</p>
         <Textarea id={`step-instructions-${approval.id}`} className="mt-2" value={instructions} onChange={(event) => setInstructions(event.target.value)} maxLength={8000} />
         {otherOwner ? <p className="mt-2 text-xs font-medium">This step uses {approval.step_agent_name ?? "another member's assistant"}. Saving new instructions asks their owner to approve the step again.</p> : null}
-      </div>
+      </div>}
+      {readOnly ? (
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          <Button disabled={busy} onClick={() => void act("approve")}>Mark as read</Button>
+          <CreateTaskLink href={createHref} />
+        </div>
+      ) : (
+        <>
       <Textarea className="mt-3" value={response} onChange={(event) => setResponse(event.target.value)} placeholder="Response, if you want the assistant to try again" />
       {contactsReview ? (
         <Button variant="outline" className="mt-3 w-full" disabled={busy} onClick={() => void act("respond")}>Request rework</Button>
@@ -901,6 +931,20 @@ function ApprovalCard({
           </Button>
         </div>
       )}
+      <CreateTaskLink href={createHref} />
+        </>
+      )}
     </article>
   )
+}
+
+function resultTaskHref(newTaskPath: string, input: { loopName: string; stepTitle?: string | null; output: string; runHref: string; runId?: string | null }) {
+  const draft = taskFromLoopOutput(input)
+  const params = new URLSearchParams({ title: draft.title, brief: draft.brief })
+  if (input.runId) params.set("source_run", input.runId)
+  return `${newTaskPath}?${params.toString()}`
+}
+
+function CreateTaskLink({ href }: { href: string }) {
+  return <Link to={href} className="inline-flex min-h-11 items-center justify-center rounded-md border px-3 text-sm">Create task from this</Link>
 }

@@ -19,6 +19,7 @@ export interface TaskRequestRow {
   brief: string;
   acceptance_criteria: string | null;
   expected_output?: string | null;
+  source_loop_run_id?: string | null;
   due_at: string | null;
   status: "pending" | "approved" | "declined" | "expired" | "withdrawn";
   note: string | null;
@@ -94,6 +95,7 @@ export async function requestAssistantWork(input: {
   acceptanceCriteria?: string | null;
   dueAt?: string | null;
   expectedOutput?: string | null;
+  sourceLoopRunId?: string | null;
 }): Promise<{ id: string; status: "pending"; pending_approval: true }> {
   const target = await loadTarget(input.workspaceId, input.targetAgentId);
   if (!target.created_by) throw new HubError("That assistant has no owner to approve the request", 409);
@@ -112,6 +114,7 @@ export async function requestAssistantWork(input: {
       brief: clean(input.brief, "Brief", 8000),
       acceptance_criteria: input.acceptanceCriteria?.trim() || null,
       expected_output: taskReturnKind(input.expectedOutput),
+      source_loop_run_id: input.sourceLoopRunId ?? null,
       due_at: input.dueAt ?? null,
       status: "pending",
       expires_at: expires,
@@ -141,6 +144,7 @@ export async function approveTaskRequest(input: { userId: string; workspaceId: s
       brief: request.brief,
       acceptance_criteria: request.acceptance_criteria,
       expected_output: taskReturnKind(request.expected_output),
+      source_loop_run_id: request.source_loop_run_id ?? null,
       priority: 3,
       assignee_agent_id: request.target_agent_id,
       status: "queued",
@@ -340,6 +344,7 @@ export async function createHumanTask(input: {
   inputArtifactIds?: string[];
   dueAt?: string | null;
   returnFormat?: string | null;
+  sourceLoopRunId?: string | null;
 }) {
   await requireMembership(input.userId, input.workspaceId);
   if (input.returnFormat && input.returnFormat !== "brief" && input.returnFormat !== "contacts") {
@@ -347,6 +352,13 @@ export async function createHumanTask(input: {
   }
   const title = clean(input.title, "Title", 200);
   const brief = clean(input.brief, "Brief", 8000);
+  let sourceLoopRunId: string | null = null;
+  if (input.sourceLoopRunId) {
+    const run = await db.from("loop_runs").select("id").eq("id", input.sourceLoopRunId).eq("workspace_id", input.workspaceId).maybeSingle();
+    if (run.error) throw new HubError(run.error.message, 500);
+    if (!run.data) throw new HubError("That loop run was not found", 404);
+    sourceLoopRunId = input.sourceLoopRunId;
+  }
   if (input.agentId) {
     const target = await loadTarget(input.workspaceId, input.agentId);
     if (target.created_by && target.created_by !== input.userId) {
@@ -359,6 +371,7 @@ export async function createHumanTask(input: {
         brief,
         acceptanceCriteria: input.acceptanceCriteria,
         expectedOutput: input.returnFormat,
+        sourceLoopRunId,
       });
     }
   }
@@ -379,6 +392,7 @@ export async function createHumanTask(input: {
     review_by_capability: input.reviewBy ?? null,
     requires_review: input.requiresReview === true,
     expected_output: taskReturnKind(input.returnFormat),
+    source_loop_run_id: sourceLoopRunId,
     due_at: parseDue(input.dueAt),
     input_document_ids: attached.map((document) => document.id),
     input_artifact_ids: input.inputArtifactIds ?? [],
