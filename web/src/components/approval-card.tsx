@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { toast } from "sonner"
-import { formatAskedAt, textSnippet, type ApprovalPerson, type ApprovalView } from "../../../shared/approval-display"
+import { approvalAskLine, formatAskedAt, textSnippet, type ApprovalPerson, type ApprovalView } from "../../../shared/approval-display"
 import { AgentAvatar } from "@/components/agent-avatar"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/input"
@@ -47,8 +47,7 @@ const STATUS_STYLE = {
 export function approvalContextLine(approval: ApprovalView): string {
   const when = formatAskedAt(approval.requested_at)
   const kind = approval.kind === "loop_step" ? "Loop step" : "Task"
-  const who = approval.mine ? `${approval.requester.name} asked` : `Waiting on ${approval.owner.name}`
-  return `${kind} · ${approval.agent.name} · ${who} · ${when.absolute} · ${when.relative}`
+  return `${approvalAskLine(approval)} · ${kind} · ${when.absolute} · ${when.relative}`
 }
 
 export function loopApprovalLine(rows: ApprovalView[], step: { title: string; use_approval_id?: string | null }, loopId?: string): string | null {
@@ -84,7 +83,8 @@ export function ApprovalCard({
 
   return (
     <article className="flex min-w-0 flex-col rounded-lg border bg-card p-3 shadow-sm" data-kind={approval.kind} data-status={approval.status}>
-      <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:gap-3">
+      <p className="text-sm font-medium">{approvalAskLine(approval)}</p>
+      <div className="mt-3 flex flex-col gap-1 sm:flex-row sm:items-start sm:gap-3">
         <div className="flex min-w-0 flex-1 items-start gap-3">
           <PersonFace person={approval.requester} />
           <div className="min-w-0">

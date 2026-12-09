@@ -35,7 +35,15 @@ export function useAgentDirectory() {
   return useQuery({
     queryKey: ["agent-directory", workspaceId, demo],
     queryFn: async () => {
-      if (demo) return inDemoWorkspace(workspaceId) ? demoAgents : []
+      if (demo) {
+        return inDemoWorkspace(workspaceId)
+          ? demoAgents.map((agent) => ({
+              ...agent,
+              owner_user_id: agent.owner_user_id ?? agent.created_by ?? null,
+              owner_name: (agent.owner_user_id ?? agent.created_by) === "user-sam" ? "Sam Rivera" : "Jordan Lee",
+            }))
+          : []
+      }
       const body = await serverSend<{ agents: Agent[] }>("GET", `/workspaces/${workspaceId}/agent-directory`)
       return body.agents
     },
