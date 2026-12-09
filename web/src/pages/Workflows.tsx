@@ -98,9 +98,10 @@ export default function WorkflowsPage() {
         title="Loops"
         description="A loop runs only when it is Active and an assistant checks in."
         actions={
-          <Button className="w-full sm:w-auto" onClick={() => setOpen(true)}>
-            New loop
-          </Button>
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+            <Button variant="outline" className="w-full sm:w-auto" onClick={() => navigate(`${paths.newLoop}?template=prospect`)}>Prospect research</Button>
+            <Button className="w-full sm:w-auto" onClick={() => setOpen(true)}>New loop</Button>
+          </div>
         }
       />
       {(loops.data ?? []).length === 0 ? (

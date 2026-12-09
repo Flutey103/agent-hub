@@ -10,6 +10,7 @@ import { InviteOnlyScreen, usePaths, WorkspaceProvider } from "@/lib/workspace"
 import AnalyticsPage from "@/pages/Analytics"
 import AuthConfirmPage from "@/pages/AuthConfirm"
 import BoardPage from "@/pages/Board"
+import ContactSamplePage from "@/pages/ContactSample"
 import AgentsPage from "@/pages/Agents"
 import ApprovalsPage from "@/pages/Approvals"
 import CheckInSetupPage from "@/pages/CheckInSetup"
@@ -63,6 +64,7 @@ function appRoutes() {
       <Route path="tasks/:id" element={<TaskDetailPage />} />
       <Route path="tasks" element={<TasksRedirect />} />
       <Route path="board" element={<BoardPage />} />
+      <Route path="contacts-sample" element={<ContactSamplePage />} />
       <Route path="files/:fileId" element={<FileViewPage />} />
       <Route path="loops/:id/files/:fileId" element={<FileViewPage />} />
       <Route path="loops/new" element={<WorkflowEditorPage />} />

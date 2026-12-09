@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/input"
 import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { AgentAvatar, approvalAgent } from "@/components/agent-avatar"
 import { ChecklistThumbs, type ChecklistImage } from "@/components/checklist-images"
+import { ContactReview, type ReviewContact } from "@/components/contact-review"
 import { MarkdownView } from "@/components/markdown-view"
 import { lineDiff } from "../../../shared/knowledge"
 import { useAgents, useOpenApprovals, usePendingKnowledge, useServiceNotices, useTasks } from "@/lib/queries"
@@ -724,6 +725,8 @@ function ApprovalCard({
     expected_output?: string | null
     output_spec?: { allow_edits?: boolean; pick?: "single" | "multi" } | null
     checklist?: ChecklistPick[]
+    contacts?: ReviewContact[]
+    previous_task_id?: string | null
   }
   agentName: string | null
   avatarUrl?: string | null
@@ -735,7 +738,9 @@ function ApprovalCard({
   const [response, setResponse] = useState("")
   const [busy, setBusy] = useState(false)
   const [picks, setPicks] = useState<ChecklistPick[]>(approval.checklist ?? [])
-  const checklist = approval.expected_output === "checklist" || (approval.checklist?.length ?? 0) > 0
+  const [people, setPeople] = useState<ReviewContact[]>(approval.contacts ?? [])
+  const checklist = approval.expected_output === "checklist" || ((approval.checklist?.length ?? 0) > 0 && approval.expected_output !== "contacts")
+  const contactsReview = approval.expected_output === "contacts" || (approval.contacts?.length ?? 0) > 0
   const chosen = picks.filter((item) => item.selected).length
 
   async function act(kind: "approve" | "respond") {
@@ -772,6 +777,34 @@ function ApprovalCard({
     <article className="rounded-lg border p-3">
       <div className="text-sm font-medium">{approval.loop_name ?? "Loop approval"}</div>
       <p className="mt-2 text-sm whitespace-pre-wrap">{approval.summary}</p>
+      {contactsReview ? (
+        <div className="mt-3">
+          <ContactReview
+            contacts={people}
+            busy={busy}
+            onDecide={(id, decision, note) => {
+              setPeople((current) => current.map((contact) => contact.id === id ? { ...contact, decision, decision_note: decision === "rejected" ? note ?? null : null } : contact))
+              if (locked("Saving a contact") || !approval.previous_task_id) return
+              void serverPost(`/workspaces/${workspaceId}/tasks/${approval.previous_task_id}/contacts`, { decisions: [{ id, decision, note }] }).catch((error: Error) => toast.error(error.message))
+            }}
+            onContinue={() => {
+              if (locked("Finishing the review") || !approval.previous_task_id) {
+                onDone?.("Approved")
+                return
+              }
+              setBusy(true)
+              void serverPost(`/workspaces/${workspaceId}/tasks/${approval.previous_task_id}/contacts`, { decisions: [], continue: true })
+                .then(() => serverPost(`/workspaces/${workspaceId}/loop-approvals/${approval.id}/approve`, {}))
+                .then(() => {
+                  toast("Approved")
+                  onDone?.("Approved")
+                })
+                .catch((error: Error) => toast.error(error.message))
+                .finally(() => setBusy(false))
+            }}
+          />
+        </div>
+      ) : null}
       {checklist ? (
         <ul className="mt-3 space-y-2">
           {picks.map((item, index) => (
@@ -821,14 +854,18 @@ function ApprovalCard({
         </div>
       ) : null}
       <Textarea className="mt-3" value={response} onChange={(event) => setResponse(event.target.value)} placeholder="Response, if you want the assistant to try again" />
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        <Button disabled={busy || (checklist && chosen === 0)} onClick={() => void act("approve")}>
-          Approve
-        </Button>
-        <Button variant="outline" disabled={busy} onClick={() => void act("respond")}>
-          {checklist && chosen === 0 ? "Send back with a note" : "Request rework"}
-        </Button>
-      </div>
+      {contactsReview ? (
+        <Button variant="outline" className="mt-3 w-full" disabled={busy} onClick={() => void act("respond")}>Request rework</Button>
+      ) : (
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <Button disabled={busy || (checklist && chosen === 0)} onClick={() => void act("approve")}>
+            Approve
+          </Button>
+          <Button variant="outline" disabled={busy} onClick={() => void act("respond")}>
+            {checklist && chosen === 0 ? "Send back with a note" : "Request rework"}
+          </Button>
+        </div>
+      )}
     </article>
   )
 }
