@@ -85,6 +85,8 @@ export interface Task {
   due_at: string | null;
   parent_task_id: string | null;
   loop_run_id: string | null;
+  source_loop_run_id?: string | null;
+  review_mode?: "approval" | "read" | null;
   stage_index: number | null;
   review_by_capability: string | null;
   requires_review?: boolean;
@@ -169,4 +171,6 @@ export interface LoopRun {
   slot_at?: string | null;
   available_at?: string | null;
   picked_up_at?: string | null;
+  waiting_on?: string | null;
+  waiting_approval_id?: string | null;
 }

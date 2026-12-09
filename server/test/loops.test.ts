@@ -66,7 +66,7 @@ test("a loop step is claimed in order, approved in the inbox, and can be sent ba
     loopId: created.id,
     steps: [
       { kind: "agent", title: "Research", instructions: "Collect the week.", agent_id: CLAUDE },
-      { kind: "approval", title: "Approve", instructions: "Read it." },
+      { kind: "approval", title: "Approve", instructions: "Read it.", completion_mode: "approval" },
       { kind: "agent", title: "Publish", instructions: "Post it.", agent_id: GROK },
     ],
   });

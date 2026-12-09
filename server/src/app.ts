@@ -291,6 +291,7 @@ api.post("/workspaces/:workspaceId/tasks", async (c) => {
       documentIds: Array.isArray(body.document_ids) ? body.document_ids.filter((id: unknown): id is string => typeof id === "string") : [],
       inputArtifactIds: Array.isArray(body.input_artifact_ids) ? body.input_artifact_ids.filter((id: unknown): id is string => typeof id === "string") : [],
       returnFormat: typeof body.return_format === "string" ? body.return_format : "brief",
+      sourceLoopRunId: typeof body.source_loop_run_id === "string" ? body.source_loop_run_id : null,
     }));
   } catch (error) {
     return toolError(c, error);
@@ -631,7 +632,7 @@ api.post("/workspaces/:workspaceId/loops/:loopId/steps", async (c) => {
       loopId: c.req.param("loopId"),
       steps: steps.flatMap((step) => {
         if (!step || typeof step !== "object") return [];
-        const row = step as { kind?: unknown; title?: unknown; instructions?: unknown; agent_id?: unknown; expected_output?: unknown; output_spec?: unknown };
+        const row = step as { kind?: unknown; title?: unknown; instructions?: unknown; agent_id?: unknown; expected_output?: unknown; output_spec?: unknown; completion_mode?: unknown };
         if ((row.kind !== "agent" && row.kind !== "approval") || typeof row.title !== "string") return [];
         return [{
           kind: row.kind,
@@ -640,6 +641,7 @@ api.post("/workspaces/:workspaceId/loops/:loopId/steps", async (c) => {
           agent_id: typeof row.agent_id === "string" ? row.agent_id : null,
           expected_output: typeof row.expected_output === "string" ? row.expected_output : undefined,
           output_spec: row.output_spec,
+          completion_mode: row.completion_mode,
         }];
       }),
     });

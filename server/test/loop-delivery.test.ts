@@ -58,7 +58,7 @@ test("a final approval does not add a second inbox note, and an empty failure st
   setDbForTests(memory.client() as never);
   memory.rows("loop_steps").push(
     { id: "step-a", workspace_id: WS, loop_id: "loop-1", position: 0, kind: "agent", title: "Research", instructions: "", agent_id: CLAUDE },
-    { id: "step-b", workspace_id: WS, loop_id: "loop-1", position: 1, kind: "approval", title: "Approve", instructions: "", agent_id: null },
+    { id: "step-b", workspace_id: WS, loop_id: "loop-1", position: 1, kind: "approval", title: "Approve", instructions: "", agent_id: null, completion_mode: "approval" },
   );
   const skipped = await deliverFinishedRun(loop(), run("run-2", "done"), "task-x", "done");
   assert.equal(skipped.created, false);
