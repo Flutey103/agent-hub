@@ -1,4 +1,4 @@
-export const OUTPUT_KINDS = ["brief", "pdf", "docx", "csv", "checklist"] as const
+export const OUTPUT_KINDS = ["brief", "pdf", "docx", "csv", "checklist", "contacts"] as const
 
 export type OutputKind = (typeof OUTPUT_KINDS)[number]
 
@@ -8,6 +8,7 @@ export const OUTPUT_LABEL: Record<OutputKind, string> = {
   docx: "Word document",
   csv: "CSV",
   checklist: "Checklist",
+  contacts: "Contacts",
 }
 
 /** One line in the return-type menu. The longer explanation stays under the field. */
@@ -17,6 +18,7 @@ export const OUTPUT_PICKER: Record<OutputKind, string> = {
   docx: "Word document",
   csv: "CSV",
   checklist: "Checklist",
+  contacts: "Contacts",
 }
 
 export const OUTPUT_BLURB: Record<OutputKind, string> = {
@@ -25,6 +27,7 @@ export const OUTPUT_BLURB: Record<OutputKind, string> = {
   docx: "A Word document plus a short summary.",
   csv: "A CSV file plus a short summary.",
   checklist: "A list of items for a person to pick from. An approval follows.",
+  contacts: "People to reach out to. A person accepts or rejects each one, then the next step gets only the accepted contacts.",
 }
 
 export const OUTPUT_EXPECTATION: Record<OutputKind, string> = {
@@ -33,6 +36,7 @@ export const OUTPUT_EXPECTATION: Record<OutputKind, string> = {
   docx: "Expected output: a Word document. Attach it with put_loop_file, and include a short summary.",
   csv: "Expected output: a CSV file. Attach it with put_loop_file, and include a short summary.",
   checklist: "Expected output: a checklist. Send the items with put_loop_checklist. Each item can include up to 4 images (PNG, JPEG, WebP, or GIF, 5 MB each) so a person can pick from the picture as well as the text.",
+  contacts: "Expected output: a contact list. Send it with put_loop_contacts. Each contact needs a name and a valid email. Company, role, a LinkedIn or website URL, a short note, why they are a fit, and source URLs are optional. Do not include a postal address. A person accepts or rejects each contact. The next step receives only the accepted contacts.",
 }
 
 export interface OutputSpec {
@@ -48,6 +52,7 @@ export interface PreviousOutput {
   text: string | null
   files: { id: string; name: string; content_type: string }[]
   items: { title: string; body: string; note: string | null; edited_title?: string | null; edited_body?: string | null; images?: PickedImage[] }[]
+  contacts: ContactHandoff[]
 }
 
 export const BRIEF_MIN = 8
@@ -77,6 +82,12 @@ export function normalizeSpec(kind: OutputKind, raw: unknown): OutputSpec {
     const columns = Array.isArray(source.columns) ? source.columns.map((column) => String(column).trim()).filter(Boolean).slice(0, 40) : []
     return columns.length ? { columns } : {}
   }
+  if (kind === "contacts") {
+    const min = clamp(Number(source.min_items ?? 1), 1, CHECKLIST_HARD_CAP)
+    let max = clamp(Number(source.max_items ?? 25), 1, CHECKLIST_HARD_CAP)
+    if (max < min) max = min
+    return { min_items: min, max_items: max }
+  }
   if (kind === "checklist") {
     const min = clamp(Number(source.min_items ?? 1), 1, CHECKLIST_HARD_CAP)
     let max = clamp(Number(source.max_items ?? 20), 1, CHECKLIST_HARD_CAP)
@@ -96,6 +107,7 @@ export function missingOutputMessage(kind: OutputKind): string {
   if (kind === "docx") return "This step needs a Word document. Attach one with put_loop_file, or call release_task with a reason."
   if (kind === "csv") return "This step needs a CSV file. Attach one with put_loop_file, or call release_task with a reason."
   if (kind === "checklist") return "This step needs a checklist. Send items with put_loop_checklist, or call release_task with a reason."
+  if (kind === "contacts") return "This step needs contacts. Send them with put_loop_contacts, or call release_task with a reason."
   return `This step needs a written brief of at least ${BRIEF_MIN} characters.`
 }
 
@@ -170,7 +182,101 @@ export function dedupeBrief(brief: string): string {
   return kept.length ? `${head}\n${kept.join("\n\n")}` : head
 }
 
+export interface ContactHandoff {
+  id: string
+  name: string
+  email: string
+  company: string | null
+  role: string | null
+  url: string | null
+  about: string | null
+  fit_reason: string | null
+  sources: string[]
+  outcome: "done" | "failed" | null
+  outcome_note: string | null
+}
+
+export interface ContactDraft {
+  name?: unknown
+  email?: unknown
+  company?: unknown
+  role?: unknown
+  url?: unknown
+  about?: unknown
+  fit_reason?: unknown
+  sources?: unknown
+}
+
+export interface NormalizedContact {
+  name: string
+  email: string
+  company: string | null
+  role: string | null
+  url: string | null
+  about: string | null
+  fit_reason: string | null
+  sources: string[]
+}
+
+export interface ContactItemError {
+  index: number
+  email: string
+  message: string
+}
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const HTTP = /^https?:\/\/\S+$/i
+
+function clip(value: unknown, max: number): string {
+  return typeof value === "string" ? value.trim().slice(0, max) : ""
+}
+
+/** One contact from an agent. Invalid rows come back as an error and are not stored. */
+export function normalizeContact(raw: ContactDraft, index: number): { contact: NormalizedContact } | { error: ContactItemError } {
+  const email = clip(raw.email, 200).toLowerCase()
+  const name = clip(raw.name, 200)
+  if (!name) return { error: { index, email, message: "Name is required." } }
+  if (!EMAIL.test(email) || email.length > 200) return { error: { index, email, message: "Enter a valid email address." } }
+  const url = clip(raw.url, 500)
+  if (url && !HTTP.test(url)) return { error: { index, email, message: "The profile link must start with http:// or https://." } }
+  const sources: string[] = []
+  if (raw.sources != null) {
+    if (!Array.isArray(raw.sources)) return { error: { index, email, message: "Source URLs must be a list." } }
+    if (raw.sources.length > 8) return { error: { index, email, message: "A contact can have at most 8 source URLs." } }
+    for (const source of raw.sources) {
+      const link = clip(source, 500)
+      if (!link) continue
+      if (!HTTP.test(link)) return { error: { index, email, message: `Source URL is not a link: ${link}` } }
+      sources.push(link)
+    }
+  }
+  return {
+    contact: {
+      name,
+      email,
+      company: clip(raw.company, 200) || null,
+      role: clip(raw.role, 200) || null,
+      url: url || null,
+      about: clip(raw.about, 2000) || null,
+      fit_reason: clip(raw.fit_reason, 2000) || null,
+      sources,
+    },
+  }
+}
+
 export function formatPrevious(output: PreviousOutput): string {
+  if (output.kind === "contacts") {
+    if (!output.contacts.length) return "Previous output: no contacts were accepted."
+    return `Previous output: the accepted contacts.\n${output.contacts.map((contact) => {
+      const who = [contact.company, contact.role].filter(Boolean).join(" · ")
+      const lines = [`- ${contact.name} <${contact.email}>${who ? ` · ${who}` : ""}`]
+      if (contact.fit_reason) lines.push(`  Fit: ${contact.fit_reason}`)
+      if (contact.about) lines.push(`  About: ${contact.about}`)
+      if (contact.url) lines.push(`  ${contact.url}`)
+      for (const source of contact.sources) lines.push(`  Source: ${source}`)
+      return lines.join("\n")
+    }).join("\n")}`
+  }
   if (output.kind === "checklist") {
     if (!output.items.length) return "Previous output: no items were picked."
     return `Previous output: the picked checklist items.\n${output.items.map((item) => {

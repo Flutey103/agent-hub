@@ -15,6 +15,7 @@ import { db, HubError } from "./db.js";
 import { ConfigError } from "./env.js";
 import { addFileComment, listFileComments, setCommentResolved } from "./file-comments.js";
 import { checklistImagesView } from "./checklist-images.js";
+import { saveContactDecisions } from "./loop-contacts.js";
 import { listInboxReads, markInboxRead } from "./inbox-reads.js";
 import { createIssue, listMyIssues } from "./issues.js";
 import { approveLoopApproval, archiveLoop, completeHumanTask, createNamedLoop, dismissLoopDelivery, listLoopDetail, listOpenApprovals, requestLoopDeliveryChanges, requestRework, respondToLoopApproval, saveLoopSchedule, saveLoopSteps, setLoopPaused, startLoop } from "./loops.js";
@@ -641,6 +642,33 @@ api.post("/workspaces/:workspaceId/loops/:loopId/steps", async (c) => {
       }),
     });
     return c.json(saved);
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/tasks/:taskId/contacts", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  const decisions = Array.isArray(body.decisions)
+    ? body.decisions.flatMap((item) => {
+        if (!item || typeof item !== "object") return [];
+        const row = item as { id?: unknown; decision?: unknown; note?: unknown };
+        if (typeof row.id !== "string" || (row.decision !== "accepted" && row.decision !== "rejected")) return [];
+        const decision = row.decision === "accepted" ? "accepted" as const : "rejected" as const;
+        return [{ id: row.id, decision, note: typeof row.note === "string" ? row.note : undefined }];
+      })
+    : [];
+  try {
+    return c.json(await saveContactDecisions({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      taskId: c.req.param("taskId"),
+      decisions,
+      continue: body.continue === true,
+    }));
   } catch (error) {
     return toolError(c, error);
   }

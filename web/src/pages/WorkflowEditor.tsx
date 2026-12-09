@@ -25,6 +25,7 @@ import { cn, usePageTitle } from "@/lib/utils"
 import { loadMismatch } from "../../../shared/analytics"
 import { checkInSummary, hasCheckInSchedule } from "@/lib/check-in"
 import { useCanAdmin, usePaths, useWorkspace } from "@/lib/workspace"
+import { PROSPECT_LOOP } from "@/config/workflows"
 
 interface DraftStep {
   kind: "agent" | "approval"
@@ -80,7 +81,7 @@ export default function WorkflowEditorPage() {
   const agentsQuery = useAgentDirectory()
   const loopList = useLoops()
   const stepList = useLoopSteps()
-  const [name, setName] = useState("")
+  const [name, setName] = useState(() => (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("template") === "prospect" ? PROSPECT_LOOP.name : ""))
   const [steps, setSteps] = useState<DraftStep[]>([])
   const [searchParams] = useSearchParams()
   const [tab, setTab] = useState<"steps" | "knowledge">("steps")
@@ -123,7 +124,16 @@ export default function WorkflowEditorPage() {
     }
     if (detail.data) {
       setName(detail.data.loop.name)
-      setSteps(detail.data.steps.map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions ?? "", agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), use_approval_status: step.use_approval_status ?? null })))
+      if (searchParams.get("template") === "prospect" && detail.data.steps.length === 0) {
+        const agentId = agentsQuery.data?.[0]?.id ?? ""
+        setSteps([
+          { kind: "agent", title: PROSPECT_LOOP.steps[0].title, instructions: PROSPECT_LOOP.steps[0].instructions, agent_id: agentId, expected_output: "contacts", output_spec: normalizeSpec("contacts", {}) },
+          { kind: "approval", title: PROSPECT_LOOP.steps[1].title, instructions: PROSPECT_LOOP.steps[1].instructions, agent_id: "", expected_output: "brief", output_spec: {} },
+          { kind: "agent", title: PROSPECT_LOOP.steps[2].title, instructions: PROSPECT_LOOP.steps[2].instructions, agent_id: agentId, expected_output: "brief", output_spec: {} },
+        ])
+      } else {
+        setSteps(detail.data.steps.map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions ?? "", agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), use_approval_status: step.use_approval_status ?? null })))
+      }
       setLoaded(true)
     }
   }, [creating, detail.data, id, loaded, sample, sampleLoop])
@@ -172,7 +182,7 @@ export default function WorkflowEditorPage() {
               }
               setBusy(true)
               void serverPost<{ loop: { id: string } }>(`/workspaces/${workspaceId}/loops`, { name: trimmed })
-                .then((created) => navigate(paths.loop(created.loop.id)))
+                .then((created) => navigate(`${paths.loop(created.loop.id)}${searchParams.get("template") === "prospect" ? "?template=prospect" : ""}`))
                 .catch((createError: Error) => setError(createError.message))
                 .finally(() => setBusy(false))
             }}
@@ -293,10 +303,12 @@ export default function WorkflowEditorPage() {
   if (!demo && detail.error) return <ErrorText message={detail.error.message} />
 
   function setReturn(index: number, kind: OutputKind) {
-    const insertApproval = kind === "checklist" && steps[index + 1]?.kind !== "approval"
+    const insertApproval = (kind === "checklist" || kind === "contacts") && steps[index + 1]?.kind !== "approval"
     setSteps((current) => {
       const next = current.map((step, item) => (item === index ? { ...step, expected_output: kind, output_spec: normalizeSpec(kind, step.output_spec) } : step))
-      if (kind === "checklist" && next[index + 1]?.kind !== "approval") next.splice(index + 1, 0, emptyApproval())
+      if ((kind === "checklist" || kind === "contacts") && next[index + 1]?.kind !== "approval") {
+        next.splice(index + 1, 0, { ...emptyApproval(), title: kind === "contacts" ? "Review the contacts" : "Review the checklist" })
+      }
       return next
     })
     if (insertApproval) {
@@ -514,7 +526,7 @@ export default function WorkflowEditorPage() {
                           options={OUTPUT_KINDS.map((kind) => ({ value: kind, label: OUTPUT_PICKER[kind] }))}
                         />
                       </Field>
-                      {step.expected_output === "csv" || step.expected_output === "checklist" ? (
+                      {step.expected_output === "csv" || step.expected_output === "checklist" || step.expected_output === "contacts" ? (
                         <div>
                           <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={() => setOptionsFor((current) => (current === index ? null : index))}>
                             {optionsFor === index ? "Hide options" : "Options"}
@@ -528,6 +540,15 @@ export default function WorkflowEditorPage() {
                                     onChange={(event) => update(index, { output_spec: { columns: event.target.value.split("\n").map((column) => column.trim()).filter(Boolean) } })}
                                   />
                                 </Field>
+                              ) : step.expected_output === "contacts" ? (
+                                <>
+                                  <Field label="Minimum contacts">
+                                    <Input type="number" min={1} max={50} value={step.output_spec.min_items ?? 1} onChange={(event) => update(index, { output_spec: normalizeSpec("contacts", { ...step.output_spec, min_items: Number(event.target.value) }) })} />
+                                  </Field>
+                                  <Field label="Maximum contacts">
+                                    <Input type="number" min={1} max={50} value={step.output_spec.max_items ?? 25} onChange={(event) => update(index, { output_spec: normalizeSpec("contacts", { ...step.output_spec, max_items: Number(event.target.value) }) })} />
+                                  </Field>
+                                </>
                               ) : (
                                 <>
                                   <Field label="Minimum items">

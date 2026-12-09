@@ -13,6 +13,8 @@ import { createKnowledgeForAgent, readKnowledge, searchKnowledgeDocuments, updat
 import { noteToolCall } from "./check-ins.js";
 import { agentAddFileComment, replyToComment, setCommentResolved, listFileComments } from "./file-comments.js";
 import { putChecklistItemImage, removeChecklistItemImage } from "./checklist-images.js";
+import type { ContactDraft } from "../../shared/loop-output.js";
+import { putLoopContacts, recordContactOutcome } from "./loop-contacts.js";
 import { attachHeldFile, putLoopChecklist, submitLoopForApproval } from "./loops.js";
 import { setMyAvatar } from "./avatar.js";
 import { waitUntil } from "./context.js";
@@ -53,14 +55,14 @@ export const tools: ToolDef[] = [
   {
     name: "list_my_tasks",
     description:
-      "List work available to you in one workspace. Pass workspace as a slug from list_accessible_workspaces when more than one workspace is approved. If you omit it then, this returns a count per workspace and no task bodies. List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you. It includes expected_output, output_spec, and previous_output when the previous step left picks or a file. previous_output.items are the picked checklist items, including images (signed url and alt) when the item has them, and brief_preview includes that list with image links. Those picks are the input for this step. Claim it, read earlier steps, and finish it so the next step can open. A loop step appears only while that run is in progress and the loop is active. If several runs are stacked, the oldest step is listed first. Claim that one before a newer run. Checking in opens a due loop, and otherwise returns nothing for a loop that is inactive or not yet due. You cannot start a loop yourself. A task with kind system_capability_sync asks you to call report_capabilities. A task with kind system_health_check asks for a short complete_task summary. A task with kind design_system_share asks you to call upsert_design_system with the token JSON in the brief, and upload_design_logo for each logo variant. A task with kind design_system_build is a draft built from a repo: use put_design_tokens, put_design_asset, put_design_card, put_design_component, put_design_screen, and put_design_guide, then submit_design_build. It is not live until a person approves it. Before front-end work, call list_design_systems and get_design_system so you use the shared tokens and logos. A kind agent_message is a conversation waiting on you: reply with reply_to_agent_message, do not claim_task. A task assigned to you uses the same claim and complete tools as any other task, with kind \"queue\". Scans filed with add_board_task stay off this list until a person assigns one to you. claim_task also returns knowledge: required documents are included in full, and available documents are summaries you can open with read_knowledge.",
+      "List work available to you in one workspace. Pass workspace as a slug from list_accessible_workspaces when more than one workspace is approved. If you omit it then, this returns a count per workspace and no task bodies. List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you. It includes expected_output, output_spec, and previous_output when the previous step left picks, a file, or accepted contacts. previous_output.items are the picked checklist items, including images (signed url and alt) when the item has them. previous_output.contacts and accepted_contacts are the people a person accepted, each with id, name, email, company, role, url, about, fit_reason, and sources. Mark each one with record_contact_outcome. brief_preview includes that list. Those picks or contacts are the input for this step. Claim it, read earlier steps, and finish it so the next step can open. A loop step appears only while that run is in progress and the loop is active. If several runs are stacked, the oldest step is listed first. Claim that one before a newer run. Checking in opens a due loop, and otherwise returns nothing for a loop that is inactive or not yet due. You cannot start a loop yourself. A task with kind system_capability_sync asks you to call report_capabilities. A task with kind system_health_check asks for a short complete_task summary. A task with kind design_system_share asks you to call upsert_design_system with the token JSON in the brief, and upload_design_logo for each logo variant. A task with kind design_system_build is a draft built from a repo: use put_design_tokens, put_design_asset, put_design_card, put_design_component, put_design_screen, and put_design_guide, then submit_design_build. It is not live until a person approves it. Before front-end work, call list_design_systems and get_design_system so you use the shared tokens and logos. A kind agent_message is a conversation waiting on you: reply with reply_to_agent_message, do not claim_task. A task assigned to you uses the same claim and complete tools as any other task, with kind \"queue\". Scans filed with add_board_task stay off this list until a person assigns one to you. claim_task also returns knowledge: required documents are included in full, and available documents are summaries you can open with read_knowledge.",
     shape: { include_claimed: z.boolean().optional().describe("Include tasks you already hold (default true)") },
     run: (agent, input) => hub.listMyTasks(agent, input as never),
   },
   {
     name: "claim_task",
     description:
-      "Claim a queued task for a lease window. A loop step can be claimed only while its run is still in progress. A design_system_build task is a draft: use the put_design_* tools and submit_design_build, not upsert_design_system. Returns the brief, expected_output, output_spec, previous_output, input artifacts, files from earlier steps, and knowledge. previous_output.items are the picked checklist items (edited title and body when the step allowed edits, plus any note, plus images with a signed url and alt text). Those picks, including their images, are the input for this step. knowledge.required is included in full. knowledge.available lists other documents with a summary and a token count; read one with read_knowledge. Nobody else can claim it until the lease expires or you release or complete it.",
+      "Claim a queued task for a lease window. A loop step can be claimed only while its run is still in progress. A design_system_build task is a draft: use the put_design_* tools and submit_design_build, not upsert_design_system. Returns the brief, expected_output, output_spec, previous_output, accepted_contacts, input artifacts, files from earlier steps, and knowledge. previous_output.items are the picked checklist items (edited title and body when the step allowed edits, plus any note, plus images with a signed url and alt text). accepted_contacts are the people accepted on an earlier contacts step: id, name, email, company, role, url, about, fit_reason, sources. Use record_contact_outcome to mark each one done or failed. Those picks or contacts are the input for this step. knowledge.required is included in full. knowledge.available lists other documents with a summary and a token count; read one with read_knowledge. Nobody else can claim it until the lease expires or you release or complete it.",
     shape: {
       task_id: uuid,
       lease_minutes: z.number().int().min(5).max(480).optional().describe("How long you need (default 30)"),
@@ -498,6 +500,47 @@ export const tools: ToolDef[] = [
       image_id: uuid,
     },
     run: (agent, input) => removeChecklistItemImage(agent, { task_id: String(input.task_id), image_id: String(input.image_id) }),
+  },
+  {
+    name: "put_loop_contacts",
+    description:
+      "Replace is not used: send the people for the contacts step you hold. Each contact is an object with name (required), email (required, a real address), and optional company, role, url (LinkedIn or website, http or https), about, fit_reason, and sources (a list of http or https URLs, at most 8). Do not include a postal address. Invalid rows are rejected with a per-item error and are not stored. The same email is stored once per loop run. A person then accepts or rejects each contact. The next step receives only the accepted contacts. JSON shape: { task_id, contacts: [{ name, email, company?, role?, url?, about?, fit_reason?, sources?: string[] }] }.",
+    shape: {
+      task_id: uuid,
+      contacts: z.array(z.object({
+        name: z.string().min(1).max(200),
+        email: z.string().min(3).max(200),
+        company: z.string().max(200).optional(),
+        role: z.string().max(200).optional(),
+        url: z.string().max(500).optional(),
+        about: z.string().max(2000).optional(),
+        fit_reason: z.string().max(2000).optional(),
+        sources: z.array(z.string().max(500)).max(8).optional(),
+      })).min(1).max(50),
+    },
+    run: (agent, input) =>
+      putLoopContacts(agent, {
+        task_id: String(input.task_id),
+        contacts: input.contacts as ContactDraft[],
+      }),
+  },
+  {
+    name: "record_contact_outcome",
+    description:
+      "After you add or fail an accepted contact from an earlier step, mark that person. outcome is done or failed. note is a short reason, for example \"created in HubSpot\". Only accepted contacts on the run of the step you hold can be updated.",
+    shape: {
+      task_id: uuid,
+      contact_id: uuid,
+      outcome: z.enum(["done", "failed"]),
+      note: z.string().max(2000).optional(),
+    },
+    run: (agent, input) =>
+      recordContactOutcome(agent, {
+        task_id: String(input.task_id),
+        contact_id: String(input.contact_id),
+        outcome: input.outcome === "failed" ? "failed" : "done",
+        note: typeof input.note === "string" ? input.note : undefined,
+      }),
   },
   {
     name: "submit_for_approval",
