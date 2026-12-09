@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { productName } from "../../../shared/brand"
 import { CommandPalette } from "@/components/command-palette"
+import { ReportIssue } from "@/components/report-issue"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/dialog"
 import { supabase } from "@/lib/supabase"
@@ -146,6 +147,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </SheetContent>
       </Sheet>
       <CommandPalette open={palette} onOpenChange={setPalette} />
+      <ReportIssue />
     </div>
   )
 }
