@@ -148,6 +148,41 @@ test("declining records who decided and the reason", async () => {
   }
 });
 
+test("a missing requester is shown as a deleted user", async () => {
+  const memory = new MemoryDb();
+  setDbForTests(memory.client() as never);
+  try {
+    memory.setDirectoryUser({ id: JORDAN, email: "jordan@example.com", user_metadata: { full_name: "Jordan Lee" } });
+    memory.rows("workspaces").push({ id: WS, name: "Northwind Studio" });
+    memory.rows("workspace_members").push({ workspace_id: WS, user_id: JORDAN, role: "owner" });
+    memory.rows("agents").push({ id: AGENT, workspace_id: WS, name: "Claude", owner_user_id: JORDAN });
+    memory.rows("loops").push({ id: LOOP, workspace_id: WS, name: "Weekly briefing" });
+    memory.rows("loop_steps").push({ id: STEP, workspace_id: WS, loop_id: LOOP, position: 0, title: "Draft", instructions: "Write it.", use_approval_id: APPROVAL });
+    memory.rows("agent_use_approvals").push({
+      id: APPROVAL,
+      workspace_id: WS,
+      agent_id: AGENT,
+      owner_user_id: JORDAN,
+      requester_user_id: null,
+      kind: "loop_step",
+      loop_id: LOOP,
+      loop_step_id: STEP,
+      title: "Draft",
+      instructions: "Write it.",
+      status: "approved",
+      created_at: "2026-12-09T16:32:00.000Z",
+      reapproval: false,
+    });
+    const listed = await listUseApprovals(JORDAN, WS);
+    assert.equal(listed.approvals[0]?.requester.name, "Deleted user");
+    assert.equal(listed.approvals[0]?.requester.email, null);
+    assert.equal(listed.approvals[0]?.status, "approved");
+    assert.equal(listed.approvals[0]?.loop?.step_number, 1);
+  } finally {
+    setDbForTests(null);
+  }
+});
+
 test("deleting an agent owner is reassigned or refused, never set null", () => {
   const sql = readFileSync(fileURLToPath(new URL("../../supabase/migrations/20261209220000_approval_clarity.sql", import.meta.url)), "utf8");
   assert.match(sql, /reassign_agents_on_user_delete/);
@@ -157,4 +192,7 @@ test("deleting an agent owner is reassigned or refused, never set null", () => {
   assert.match(sql, /decided_by/);
   assert.match(sql, /decline_reason/);
   assert.match(sql, /reapproval/);
+  assert.match(sql, /status = 'pending'/);
+  assert.match(sql, /requester_user_id\) references auth\.users \(id\) on delete set null/);
+  assert.doesNotMatch(sql, /delete from public\.agent_use_approvals\s+where requester_user_id = old\.id;/);
 });

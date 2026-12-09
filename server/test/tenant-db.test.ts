@@ -547,3 +547,164 @@ test("personal board rows stay with their owner", { timeout: 120_000 }, async ()
   await db.exec("reset role");
   await db.close();
 });
+
+const MEMBER = "33333333-3333-4333-8333-333333333333";
+
+test("deleting a requester keeps decided approvals and matches the loop step", { timeout: 120_000 }, async () => {
+  const db = await database();
+  const workspace = await db.query<{ id: string }>("select id from workspaces where created_by = $1", [USER_A]);
+  await db.query(`insert into auth.users (id, email) values ($1, 'member@example.com')`, [MEMBER]);
+  await db.query(`insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'member')`, [workspace.rows[0].id, MEMBER]);
+  const agent = await db.query<{ id: string }>(
+    `insert into agents (workspace_id, slug, name, provider, created_by) values ($1, 'claude', 'Claude', 'anthropic', $2) returning id`,
+    [workspace.rows[0].id, USER_A],
+  );
+  const loop = await db.query<{ id: string }>(
+    `insert into loops (workspace_id, slug, name, stages) values ($1, 'weekly', 'Weekly', '[]'::jsonb) returning id`,
+    [workspace.rows[0].id],
+  );
+  const approved = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01";
+  const declined = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa02";
+  const pending = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa03";
+  const taskApproval = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa04";
+  await db.query(
+    `insert into agent_use_approvals (id, workspace_id, agent_id, owner_user_id, requester_user_id, kind, loop_id, title, status)
+     values
+      ($1, $2, $3, $4, $5, 'loop_step', $6, 'Draft', 'approved'),
+      ($7, $2, $3, $4, $5, 'loop_step', $6, 'Publish', 'declined'),
+      ($8, $2, $3, $4, $5, 'loop_step', $6, 'Research', 'pending')`,
+    [approved, workspace.rows[0].id, agent.rows[0].id, USER_A, MEMBER, loop.rows[0].id, declined, pending],
+  );
+  const task = await db.query<{ id: string }>(
+    `insert into tasks (workspace_id, title, brief) values ($1, 'Weekly note', 'Three bullets') returning id`,
+    [workspace.rows[0].id],
+  );
+  await db.query(
+    `insert into agent_use_approvals (id, workspace_id, agent_id, owner_user_id, requester_user_id, kind, task_id, title, status)
+     values ($1, $2, $3, $4, $5, 'task', $6, 'Weekly note', 'pending')`,
+    [taskApproval, workspace.rows[0].id, agent.rows[0].id, USER_A, MEMBER, task.rows[0].id],
+  );
+  await db.query(
+    `insert into loop_steps (workspace_id, loop_id, position, kind, title, agent_id, use_approval_status, use_approval_id)
+     values
+      ($1, $2, 0, 'agent', 'Draft', $3, 'approved', $4),
+      ($1, $2, 1, 'agent', 'Publish', $3, 'declined', $5),
+      ($1, $2, 2, 'agent', 'Research', $3, 'pending', $6)`,
+    [workspace.rows[0].id, loop.rows[0].id, agent.rows[0].id, approved, declined, pending],
+  );
+  await db.query(
+    `update tasks set assignee_agent_id = $1, pending_agent_id = $1, use_approval_status = 'pending', use_approval_id = $2 where id = $3`,
+    [agent.rows[0].id, taskApproval, task.rows[0].id],
+  );
+
+  await db.query(`delete from auth.users where id = $1`, [MEMBER]);
+
+  const kept = await db.query<{ id: string; status: string; requester_user_id: string | null }>(
+    `select id, status, requester_user_id from agent_use_approvals order by title`,
+  );
+  assert.deepEqual(
+    kept.rows.map((row) => row.id).sort(),
+    [approved, declined].sort(),
+  );
+  assert.equal(kept.rows.every((row) => row.requester_user_id === null), true);
+  const steps = await db.query<{ title: string; use_approval_status: string | null; use_approval_id: string | null }>(
+    `select title, use_approval_status, use_approval_id from loop_steps order by position`,
+  );
+  assert.deepEqual(steps.rows[0], { title: "Draft", use_approval_status: "approved", use_approval_id: approved });
+  assert.deepEqual(steps.rows[1], { title: "Publish", use_approval_status: "declined", use_approval_id: declined });
+  assert.deepEqual(steps.rows[2], { title: "Research", use_approval_status: "revoked", use_approval_id: null });
+  const parked = await db.query<{ use_approval_status: string | null; use_approval_id: string | null; assignee_agent_id: string | null }>(
+    `select use_approval_status, use_approval_id, assignee_agent_id from tasks where id = $1`,
+    [task.rows[0].id],
+  );
+  assert.equal(parked.rows[0].use_approval_status, "declined");
+  assert.equal(parked.rows[0].use_approval_id, null);
+  assert.equal(parked.rows[0].assignee_agent_id, null);
+  const guard = await db.query<{ def: string }>(
+    `select pg_get_functiondef(p.oid) as def
+     from pg_proc p
+     join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'public' and p.proname in ('tasks_for_agent', 'claim_task')`,
+  );
+  assert.equal(guard.rows.length, 2);
+  assert.equal(guard.rows.every((row) => row.def.includes("use_approval_status")), true);
+  const policy = await db.query<{ n: number }>(
+    `select count(*)::int as n from pg_policy where polname = 'agents_owner_select'`,
+  );
+  assert.equal(policy.rows[0].n, 1);
+  await db.close();
+});
+
+test("deleting a workspace owner moves assistants to the other member", { timeout: 120_000 }, async () => {
+  const db = await database();
+  const workspace = await db.query<{ id: string }>("select id from workspaces where created_by = $1", [USER_A]);
+  await db.query(`insert into auth.users (id, email) values ($1, 'member@example.com')`, [MEMBER]);
+  await db.query(`insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'member')`, [workspace.rows[0].id, MEMBER]);
+  const agent = await db.query<{ id: string }>(
+    `insert into agents (workspace_id, slug, name, provider, created_by) values ($1, 'claude', 'Claude', 'anthropic', $2) returning id`,
+    [workspace.rows[0].id, USER_A],
+  );
+  await db.query(
+    `insert into workspace_invites (workspace_id, email, token_hash, invited_by, expires_at, status)
+     values
+      ($1, 'new@example.com', 'pending-token', $2, now() + interval '7 days', 'pending'),
+      ($1, 'old@example.com', 'accepted-token', $2, now() + interval '7 days', 'accepted')`,
+    [workspace.rows[0].id, USER_A],
+  );
+  await db.query(
+    `insert into agent_task_requests (workspace_id, requester_user_id, target_agent_id, target_owner_id, title, brief, status, expires_at)
+     values
+      ($1, $2, $3, $2, 'Please draft', 'Three bullets', 'pending', now() + interval '2 days'),
+      ($1, $2, $3, $2, 'Already agreed', 'Keep this', 'approved', now() + interval '2 days')`,
+    [workspace.rows[0].id, USER_A, agent.rows[0].id],
+  );
+
+  await db.query(`delete from auth.users where id = $1`, [USER_A]);
+
+  const owner = await db.query<{ owner_user_id: string }>("select owner_user_id from agents where id = $1", [agent.rows[0].id]);
+  assert.equal(owner.rows[0].owner_user_id, MEMBER);
+  const invites = await db.query<{ email: string; status: string; invited_by: string | null }>(
+    `select email, status, invited_by from workspace_invites order by email`,
+  );
+  assert.deepEqual(invites.rows, [{ email: "old@example.com", status: "accepted", invited_by: null }]);
+  const requests = await db.query<{ title: string; status: string; requester_user_id: string | null; target_owner_id: string | null }>(
+    `select title, status, requester_user_id, target_owner_id from agent_task_requests`,
+  );
+  assert.equal(requests.rows.length, 1);
+  assert.equal(requests.rows[0].title, "Already agreed");
+  assert.equal(requests.rows[0].status, "approved");
+  assert.equal(requests.rows[0].requester_user_id, null);
+  assert.equal(requests.rows[0].target_owner_id, MEMBER);
+  const blocking = await db.query<{ tbl: string; col: string; action: string }>(
+    `select c.conrelid::regclass::text as tbl, a.attname as col, c.confdeltype as action
+     from pg_constraint c
+     join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any (c.conkey)
+     where c.contype = 'f'
+       and c.confrelid = 'auth.users'::regclass
+       and c.confdeltype in ('a', 'r')
+     order by 1, 2`,
+  );
+  assert.deepEqual(
+    blocking.rows.map((row) => `${row.tbl}.${row.col}:${row.action}`).sort(),
+    ["agent_use_approvals.owner_user_id:a", "agents.owner_user_id:r"],
+  );
+  await db.close();
+});
+
+test("deleting the only person in a workspace that has assistants is refused", { timeout: 120_000 }, async () => {
+  const db = await database();
+  const workspace = await db.query<{ id: string }>("select id from workspaces where created_by = $1", [USER_A]);
+  const agent = await db.query<{ id: string }>(
+    `insert into agents (workspace_id, slug, name, provider, created_by) values ($1, 'claude', 'Claude', 'anthropic', $2) returning id`,
+    [workspace.rows[0].id, USER_A],
+  );
+  await assert.rejects(
+    () => db.query(`delete from auth.users where id = $1`, [USER_A]),
+    (error: unknown) => error instanceof Error && /nobody else in the workspace to take them/.test(error.message),
+  );
+  const still = await db.query<{ owner_user_id: string }>("select owner_user_id from agents where id = $1", [agent.rows[0].id]);
+  assert.equal(still.rows[0].owner_user_id, USER_A);
+  const user = await db.query<{ n: number }>("select count(*)::int as n from auth.users where id = $1", [USER_A]);
+  assert.equal(user.rows[0].n, 1);
+  await db.close();
+});

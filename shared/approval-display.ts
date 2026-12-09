@@ -27,7 +27,7 @@ export type ApprovalView = {
   agent_name: string
   task: { id: string; title: string; brief: string } | null
   loop: { id: string; name: string; step_number: number | null; step_title: string | null; instructions: string } | null
-  requester_user_id: string
+  requester_user_id: string | null
   owner_user_id: string
 }
 

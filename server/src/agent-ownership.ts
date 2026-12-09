@@ -97,7 +97,7 @@ export interface UseApproval {
   workspace_id: string;
   agent_id: string;
   owner_user_id: string;
-  requester_user_id: string;
+  requester_user_id: string | null;
   kind: UseKind;
   task_id: string | null;
   board_task_id?: string | null;
@@ -174,7 +174,7 @@ export async function listUseApprovals(userId: string, workspaceId: string): Pro
     })(),
     db.from("workspaces").select("id, name").eq("id", workspaceId).maybeSingle(),
     db.from("workspace_members").select("workspace_id").eq("user_id", userId),
-    loadPeople(rows.flatMap((row) => [row.requester_user_id, row.owner_user_id, row.decided_by ?? ""])),
+    loadPeople(rows.flatMap((row) => [row.requester_user_id, row.owner_user_id, row.decided_by].filter((id): id is string => Boolean(id)))),
   ]);
   if (agents.error) throw new HubError(agents.error.message, 500);
   if (workspace.error) throw new HubError(workspace.error.message, 500);
@@ -229,7 +229,9 @@ function presentApproval(
     reapproval: row.reapproval === true,
     workspace_name: context.workspaceName,
     show_workspace: context.showWorkspace,
-    requester: context.person(row.requester_user_id),
+    requester: row.requester_user_id
+      ? context.person(row.requester_user_id)
+      : { id: "", name: "Deleted user", email: null, avatar_url: null },
     owner: context.person(row.owner_user_id),
     decider: row.decided_by ? context.person(row.decided_by) : null,
     agent: {
