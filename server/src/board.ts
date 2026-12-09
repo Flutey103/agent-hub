@@ -7,6 +7,7 @@
  * leftover in_progress board rows until that table is dropped.
  */
 import type { BoardMetricEventName } from "../../shared/board-metrics.js";
+import { approvalForTaskAssignment, loadOwnedAgent } from "./agent-ownership.js";
 import { db, HubError } from "./db.js";
 import { requireMembership } from "./tenant.js";
 import type { Agent, BoardTask, BoardTaskSource } from "./types.js";
@@ -174,12 +175,37 @@ export async function updateBoardTask(input: {
 export async function assignBoardTask(input: { userId: string; workspaceId: string; taskId: string; agentId: string }): Promise<BoardTask> {
   const task = await loadOwned(input.userId, input.workspaceId, input.taskId);
   if (task.status === "done" || task.status === "dismissed") throw new HubError("Create a new task instead of reopening this one", 409);
-  const agent = await db.from("agents").select("id, created_by, is_active").eq("id", input.agentId).eq("workspace_id", input.workspaceId).maybeSingle();
-  if (agent.error) throw new HubError(agent.error.message, 500);
-  const row = agent.data as { id: string; created_by: string | null; is_active: boolean } | null;
-  if (!row) throw new HubError("Not found", 404);
+  const row = await loadOwnedAgent(input.workspaceId, input.agentId);
   if (!row.is_active) throw new HubError("That assistant is inactive", 400);
-  if (row.created_by !== input.userId) throw new HubError("You can only assign a personal task to an assistant you connected", 403);
+  const gate = await approvalForTaskAssignment({
+    userId: input.userId,
+    workspaceId: input.workspaceId,
+    boardTaskId: task.id,
+    agent: row,
+    title: task.title,
+    instructions: task.details,
+  });
+  if (gate.needed) {
+    const parked = await db
+      .from("board_tasks")
+      .update({
+        status: "assigned",
+        assignee_agent_id: null,
+        assignee_user_id: null,
+        pending_agent_id: row.id,
+        use_approval_status: "pending",
+        use_approval_id: gate.approval?.id ?? null,
+        claimed_by: null,
+        updated_at: nowIso(),
+      })
+      .eq("id", task.id)
+      .eq("workspace_id", task.workspace_id)
+      .eq("owner_user_id", task.owner_user_id)
+      .select("*")
+      .single();
+    if (parked.error || !parked.data) throw new HubError(parked.error?.message ?? "Could not ask the owner", 500);
+    return parked.data as BoardTask;
+  }
   if (task.assignee_agent_id === row.id && !task.assignee_user_id && (task.status === "assigned" || task.status === "in_progress")) return task;
   const now = nowIso();
   const updated = await db

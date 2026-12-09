@@ -18,6 +18,7 @@ import { checklistImagesView } from "./checklist-images.js";
 import { listInboxReads, markInboxRead } from "./inbox-reads.js";
 import { createIssue, listMyIssues } from "./issues.js";
 import { approveLoopApproval, archiveLoop, completeHumanTask, createNamedLoop, dismissLoopDelivery, listLoopDetail, listOpenApprovals, requestLoopDeliveryChanges, requestRework, respondToLoopApproval, saveLoopSchedule, saveLoopSteps, setLoopPaused, startLoop } from "./loops.js";
+import { decideUseApproval, listAgentDirectory, listUseApprovals } from "./agent-ownership.js";
 import { acceptInvite, createInvite, listInvites, listPeople, previewInvite, promoteMember, removeMember, renameWorkspace, resendInvite, revokeInvite } from "./invites.js";
 import { approveTaskRequest, cancelHumanTask, createHumanTask, declineTaskRequest, dismissHumanTask, editHumanTask, finishHumanTask, listTaskRequestsForUser, markTaskRequestSeen, moveHumanTask, requestHumanChanges, sendHumanTaskBack, setTaskArchived, updateAgentFields, withdrawTaskRequest } from "./task-requests.js";
 import type { ScheduleKind } from "../../shared/loop-schedule.js";
@@ -358,6 +359,45 @@ api.post("/workspaces/:workspaceId/tasks/:taskId/changes", async (c) => {
     const { reopenDesignDraft } = await import("./design-build.js");
     await reopenDesignDraft(c.req.param("workspaceId"), c.req.param("taskId"));
     return c.json({ ok: true });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/agent-directory", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await listAgentDirectory(user.id, c.req.param("workspaceId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/agent-use-approvals", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await listUseApprovals(user.id, c.req.param("workspaceId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/agent-use-approvals/:approvalId", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  const decision = body.decision === "approved" || body.decision === "declined" ? body.decision : null;
+  if (!decision) return c.json({ error: "Choose approve or decline" }, 400);
+  try {
+    return c.json(await decideUseApproval({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      approvalId: c.req.param("approvalId"),
+      decision,
+    }));
   } catch (error) {
     return toolError(c, error);
   }

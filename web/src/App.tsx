@@ -11,6 +11,7 @@ import AnalyticsPage from "@/pages/Analytics"
 import AuthConfirmPage from "@/pages/AuthConfirm"
 import BoardPage from "@/pages/Board"
 import AgentsPage from "@/pages/Agents"
+import ApprovalsPage from "@/pages/Approvals"
 import CheckInSetupPage from "@/pages/CheckInSetup"
 import ForgotPasswordPage from "@/pages/ForgotPassword"
 import HomePage from "@/pages/Home"
@@ -77,6 +78,7 @@ function appRoutes() {
       <Route path="knowledge" element={<KnowledgePage view="design" />} />
       <Route path="agents/:id/check-ins" element={<CheckInSetupPage />} />
       <Route path="agents" element={<AgentsPage />} />
+      <Route path="approvals" element={<ApprovalsPage />} />
       <Route path="analytics/:agentId" element={<AnalyticsPage />} />
       <Route path="analytics" element={<AnalyticsPage />} />
       <Route path="activity" element={<ActivityRedirect />} />

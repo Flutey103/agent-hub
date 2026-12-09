@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect } from "react"
-import { demoActivity, demoAgents, demoApprovals, demoArtifacts, demoBoardEvents, demoBoardFiles, demoBoardTasks, demoCapabilitySnapshots, demoCheckIns, demoDesignSystems, demoFacts, demoFileComments, demoKnowledgeAssociations, demoKnowledgeBodies, demoKnowledgeDocuments, demoLoopSteps, demoLoops, demoMembers, demoNotes, demoReworks, demoRuns, demoServiceEvents, demoServiceNotices, demoSystemTasks, demoTasks, demoToolCalls } from "./demo-data"
+import { demoActivity, demoAgents, demoApprovals, demoArtifacts, demoBoardEvents, demoBoardFiles, demoBoardTasks, demoCapabilitySnapshots, demoCheckIns, demoDesignSystems, demoFacts, demoFileComments, demoKnowledgeAssociations, demoKnowledgeBodies, demoKnowledgeDocuments, demoLoopSteps, demoLoops, demoMembers, demoNotes, demoReworks, demoRuns, demoServiceEvents, demoServiceNotices, demoSystemTasks, demoTasks, demoToolCalls, demoUserId } from "./demo-data"
 import { serverSend } from "./api"
 import { supabase } from "./supabase"
 import type { ServiceEvent } from "../../../shared/service-flag"
@@ -18,13 +18,54 @@ function inDemoWorkspace(workspaceId: string) {
   return workspaceId === "ws-north"
 }
 
-const AGENT_COLUMNS = "id,slug,name,provider,model,mode,capabilities,system_prompt,is_active,last_seen_at,last_check_in_at,check_in_kind,check_in_time,check_in_timezone,check_in_cron,check_in_set_at,workspace_id,has_api_key,oauth_client_id,created_by,avatar_url,avatar_source,icon_key,client_uri,logo_uri,website_url,connection_key,identity_id"
+const AGENT_COLUMNS = "id,slug,name,provider,model,mode,capabilities,system_prompt,is_active,last_seen_at,last_check_in_at,check_in_kind,check_in_time,check_in_timezone,check_in_cron,check_in_set_at,workspace_id,has_api_key,oauth_client_id,created_by,owner_user_id,avatar_url,avatar_source,icon_key,client_uri,logo_uri,website_url,connection_key,identity_id"
 
 export function useAgents() {
   const { workspaceId, demo } = useWorkspace()
   return useQuery({
     queryKey: ["agents", workspaceId, demo],
     queryFn: () => (demo ? (inDemoWorkspace(workspaceId) ? demoAgents : []) : rows<Agent>(supabase.from("agents").select(AGENT_COLUMNS).eq("workspace_id", workspaceId).order("name"))),
+  })
+}
+
+/** Names and owners for assignment. Omits credentials. */
+export function useAgentDirectory() {
+  const { workspaceId, demo } = useWorkspace()
+  return useQuery({
+    queryKey: ["agent-directory", workspaceId, demo],
+    queryFn: async () => {
+      if (demo) return inDemoWorkspace(workspaceId) ? demoAgents : []
+      const body = await serverSend<{ agents: Agent[] }>("GET", `/workspaces/${workspaceId}/agent-directory`)
+      return body.agents
+    },
+  })
+}
+
+export function useAgentUseApprovals() {
+  const { workspaceId, demo, userId } = useWorkspace()
+  return useQuery({
+    queryKey: ["agent-use-approvals", workspaceId, demo, userId],
+    queryFn: async () => {
+      if (demo) {
+        if (!inDemoWorkspace(workspaceId)) return []
+        return [
+          {
+            id: "use-weekly",
+            agent_id: "agent-claude",
+            agent_name: "Claude",
+            owner_user_id: demoUserId,
+            requester_user_id: "user-sam",
+            kind: "task" as const,
+            title: "Send the weekly note",
+            instructions: "Write three short bullets from last week's research.",
+            status: "pending" as const,
+            mine: true,
+          },
+        ]
+      }
+      const body = await serverSend<{ approvals: { id: string; agent_name: string; title: string; instructions: string; status: string; kind: string; mine: boolean; requester_user_id: string }[] }>("GET", `/workspaces/${workspaceId}/agent-use-approvals`)
+      return body.approvals
+    },
   })
 }
 

@@ -19,7 +19,7 @@ import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverPost, serverSend } from "@/lib/api"
 import { RunHistory } from "@/components/run-history"
 import { demoApprovals, demoLoopSteps, demoRuns } from "@/lib/demo-data"
-import { useAgents, useLoopSteps, useLoops } from "@/lib/queries"
+import { useAgentDirectory, useLoopSteps, useLoops } from "@/lib/queries"
 import { usePreviewLock } from "@/lib/task-actions"
 import { cn, usePageTitle } from "@/lib/utils"
 import { loadMismatch } from "../../../shared/analytics"
@@ -33,6 +33,7 @@ interface DraftStep {
   agent_id: string
   expected_output: OutputKind
   output_spec: OutputSpec
+  use_approval_status?: "pending" | "approved" | "declined" | "revoked" | null
 }
 
 interface DetailFile {
@@ -73,10 +74,10 @@ export default function WorkflowEditorPage() {
   const paths = usePaths()
   const qc = useQueryClient()
   const navigate = useNavigate()
-  const { workspaceId, demo } = useWorkspace()
+  const { workspaceId, demo, userId } = useWorkspace()
   const canAdmin = useCanAdmin()
   const locked = usePreviewLock()
-  const agentsQuery = useAgents()
+  const agentsQuery = useAgentDirectory()
   const loopList = useLoops()
   const stepList = useLoopSteps()
   const [name, setName] = useState("")
@@ -102,7 +103,7 @@ export default function WorkflowEditorPage() {
       serverSend<{
         loop: { name: string; is_active?: boolean; overlap_policy?: "wait" | "stack"; max_queued?: number; schedule_kind?: LoopSchedule["kind"]; schedule_interval?: number | null; schedule_time?: string | null; schedule_days?: number[] | null; schedule_timezone?: string | null; cron?: string | null }
         steps: DraftStep[]
-        runs: { id: string; status: string; current_stage: number; started_at: string; completed_at?: string | null }[]
+        runs: { id: string; status: string; current_stage: number; started_at: string; completed_at?: string | null; waiting_on?: string | null }[]
         approvals: DetailApproval[]
         files: DetailFile[]
         tasks: DetailTask[]
@@ -122,7 +123,7 @@ export default function WorkflowEditorPage() {
     }
     if (detail.data) {
       setName(detail.data.loop.name)
-      setSteps(detail.data.steps.map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions ?? "", agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec) })))
+      setSteps(detail.data.steps.map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions ?? "", agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), use_approval_status: step.use_approval_status ?? null })))
       setLoaded(true)
     }
   }, [creating, detail.data, id, loaded, sample, sampleLoop])
@@ -352,6 +353,9 @@ export default function WorkflowEditorPage() {
           </div>
         }
       />
+      {detail.data?.runs?.some((run) => run.waiting_on === "approval") ? (
+        <p className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">This run is waiting on the assistant owner's approval. It has not failed.</p>
+      ) : null}
       {(() => {
         const runList = sample ? demoRuns.filter((run) => run.loop_id === id) : (detail.data?.runs ?? [])
         const running = runList.find((run) => run.status === "running")
@@ -451,6 +455,9 @@ export default function WorkflowEditorPage() {
                       <span>{step.kind === "approval" ? "You" : owner?.name ?? "No assistant"}</span>
                       {step.kind === "agent" ? <span>{OUTPUT_PICKER[step.expected_output]}</span> : <span>Approval gate</span>}
                       {step.kind === "agent" && steps[index + 1]?.kind === "approval" ? <span>Then you approve</span> : null}
+                      {step.use_approval_status === "pending" ? <span className="font-medium text-amber-800 dark:text-amber-200">Waiting on the owner's approval</span> : null}
+                      {step.use_approval_status === "approved" ? <span>Owner approved</span> : null}
+                      {step.use_approval_status === "declined" || step.use_approval_status === "revoked" ? <span className="font-medium text-red-700 dark:text-red-300">Owner declined. This step will not run.</span> : null}
                       {invalid ? <span className="font-medium text-red-700 dark:text-red-300">Check this step</span> : null}
                     </span>
                   </span>
@@ -484,7 +491,10 @@ export default function WorkflowEditorPage() {
                           className={cn("inline-flex min-h-11 items-center gap-2 rounded-md border px-3 text-sm", step.agent_id === agent.id && "border-foreground")}
                         >
                           <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="sm" />
-                          {agent.name}
+                          <span className="min-w-0 text-left">
+                            <span className="block">{agent.name}</span>
+                            {(agent.owner_user_id ?? agent.created_by) && (agent.owner_user_id ?? agent.created_by) !== userId ? <span className="block text-xs text-muted-foreground">Their owner approves</span> : null}
+                          </span>
                         </button>
                       ))}
                       {agents.length === 0 ? <p className="text-sm text-muted-foreground">Connect an assistant before assigning a step.</p> : null}

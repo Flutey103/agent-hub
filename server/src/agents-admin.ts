@@ -7,7 +7,8 @@ import { connectionKey } from "./connection.js";
 import { db, HubError } from "./db.js";
 import { requireMembership, requireWorkspaceAdmin } from "./tenant.js";
 import { AGENT_COLUMNS, type Agent, type LoopStage } from "./types.js";
-import { ensureIdentity, grantWorkspaceAccess, memberRole, setHomeIfEmpty } from "./workspace-access.js";
+import { assertAgentOwner } from "./agent-ownership.js";
+import { ensureIdentity, grantWorkspaceAccess, setHomeIfEmpty } from "./workspace-access.js";
 
 const PROVIDERS = new Set(["anthropic", "openai", "xai", "other"]);
 const MODES = new Set(["connected", "headless"]);
@@ -93,6 +94,7 @@ export async function createAgentWithKey(input: {
     api_key_hash: apiKeyHash,
     is_active: true,
     created_by: input.userId,
+    owner_user_id: input.userId,
     avatar_url: icon.avatar_url,
     avatar_source: null,
     icon_key: icon.icon_key,
@@ -114,7 +116,7 @@ export async function createAgentWithKey(input: {
 }
 
 export async function revokeAgentKey(userId: string, workspaceId: string, agentId: string): Promise<void> {
-  await requireMembership(userId, workspaceId);
+  await assertAgentOwner(userId, workspaceId, agentId);
   const existing = await db.from("agents").select("id, identity_id").eq("id", agentId).eq("workspace_id", workspaceId).maybeSingle();
   if (existing.error) throw new HubError(existing.error.message, 500);
   if (!existing.data) throw new HubError("Not found", 404);
@@ -212,6 +214,7 @@ export async function registerConnectedAgent(input: ConnectedAgentInput): Promis
       capabilities,
       is_active: true,
       created_by: input.userId,
+      owner_user_id: input.userId,
       oauth_client_id: input.clientId,
       avatar_url: icon.avatar_url,
       avatar_source: null,
@@ -529,6 +532,7 @@ export async function approveProductAccess(input: { userId: string; workspaceId:
       capabilities: identity.capabilities ?? [],
       is_active: true,
       created_by: identity.created_by,
+      owner_user_id: identity.created_by,
       oauth_client_id: identity.oauth_client_id,
       avatar_url: identity.avatar_url,
       avatar_source: identity.avatar_source,
@@ -568,11 +572,8 @@ export async function disconnectProductAgent(input: {
   if (!agent?.identity_id) throw new HubError("This assistant is not a product connection", 404);
   const ident = await db.from("agent_identities").select("created_by").eq("id", agent.identity_id).maybeSingle();
   if (ident.error) throw new HubError(ident.error.message, 500);
+  await assertAgentOwner(input.userId, input.workspaceId, input.agentId);
   const createdBy = (ident.data as { created_by: string | null } | null)?.created_by ?? agent.created_by;
-  const role = await memberRole(input.userId, input.workspaceId);
-  if (createdBy !== input.userId && role !== "owner" && role !== "admin") {
-    throw new HubError("Only the person who connected this assistant, or an owner or admin, can disconnect it", 403);
-  }
   const cleared = await db.from("agent_identities").update({ is_active: false, api_key_hash: null }).eq("id", agent.identity_id);
   if (cleared.error) throw new HubError(cleared.error.message, 500);
   const keys = await db.from("agents").update({ api_key_hash: null }).eq("identity_id", agent.identity_id);
@@ -599,7 +600,7 @@ export async function deleteDeactivatedAgent(input: {
   revoker?: GrantRevoker;
   deleteAvatar?: (agentId: string) => Promise<void>;
 }): Promise<{ id: string; grants_revoked: number }> {
-  await requireWorkspaceAdmin(input.userId, input.workspaceId);
+  await assertAgentOwner(input.userId, input.workspaceId, input.agentId);
   const existing = await db.from("agents").select(AGENT_COLUMNS).eq("id", input.agentId).eq("workspace_id", input.workspaceId).maybeSingle();
   if (existing.error) throw new HubError(existing.error.message, 500);
   const agent = existing.data as Agent | null;

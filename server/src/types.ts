@@ -1,7 +1,7 @@
 export type TaskStatus = "queued" | "claimed" | "in_review" | "awaiting_human" | "done" | "failed" | "cancelled";
 
 export const AGENT_COLUMNS =
-  "id, slug, name, provider, model, mode, capabilities, system_prompt, is_active, workspace_id, created_by, oauth_client_id, avatar_url, avatar_source, icon_key, client_uri, logo_uri, website_url, connection_key, identity_id";
+  "id, slug, name, provider, model, mode, capabilities, system_prompt, is_active, workspace_id, created_by, owner_user_id, oauth_client_id, avatar_url, avatar_source, icon_key, client_uri, logo_uri, website_url, connection_key, identity_id";
 
 export interface Agent {
   id: string;
@@ -15,6 +15,7 @@ export interface Agent {
   is_active: boolean;
   workspace_id: string;
   created_by: string | null;
+  owner_user_id?: string | null;
   oauth_client_id: string | null;
   avatar_url: string | null;
   avatar_source: "fetch" | "upload" | null;
@@ -69,6 +70,9 @@ export interface Task {
   priority: number;
   assignee_capability: string | null;
   assignee_agent_id: string | null;
+  pending_agent_id?: string | null;
+  use_approval_status?: "pending" | "approved" | "declined" | null;
+  use_approval_id?: string | null;
   is_human: boolean;
   claimed_by: string | null;
   lease_expires_at: string | null;

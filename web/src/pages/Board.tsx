@@ -17,7 +17,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverSend } from "@/lib/api"
 import { demoBoardFiles } from "@/lib/demo-data"
-import { useActivity, useAgents, useBoardEvents, useBoardTasks, useKnowledgeLibrary, useLoopRuns, useLoopSteps, useLoops, useOpenApprovals, useSystemTasks, useTasks, useWorkSignals, type WorkSignals } from "@/lib/queries"
+import { useActivity, useAgentDirectory, useBoardEvents, useBoardTasks, useKnowledgeLibrary, useLoopRuns, useLoopSteps, useLoops, useOpenApprovals, useSystemTasks, useTasks, useWorkSignals, type WorkSignals } from "@/lib/queries"
 import { approveTask, cancelTask, refreshWork, requestTaskChanges, usePreviewLock } from "@/lib/task-actions"
 import { PRIORITY_LABEL, type Agent, type BoardTask, type BoardTaskSource, type Task } from "@/lib/types"
 import { cn, usePageTitle } from "@/lib/utils"
@@ -58,7 +58,7 @@ export default function BoardPage() {
   const eventsQuery = useBoardEvents()
   const activity = useActivity(500)
   const signals = useWorkSignals()
-  const agents = useAgents()
+  const agents = useAgentDirectory()
   const [params, setParams] = useSearchParams()
   const [mobileColumn, setMobileColumn] = useState<BoardColumnId>("todo")
   const [selected, setSelected] = useState<BoardTask | null>(null)
@@ -220,21 +220,6 @@ export default function BoardPage() {
 
   async function assignHub(card: WorkCard, choice: "me" | "unassigned" | string) {
     if (!userId || locked("Assigning a task")) return
-    const other = activeAgents.find((agent) => agent.id === choice && agent.created_by && agent.created_by !== userId)
-    if (other) {
-      try {
-        await serverSend("POST", `/workspaces/${workspaceId}/task-requests`, {
-          title: card.title,
-          brief: card.detail || card.title,
-          agent_id: other.id,
-        })
-        toast(`Request sent. Waiting on ${other.name}'s owner.`)
-        await qc.invalidateQueries({ queryKey: ["task-requests"] })
-      } catch (error) {
-        toast.error((error as Error).message)
-      }
-      return
-    }
     const taskKey = ["tasks", workspaceId, demo] as const
     const snapshot = qc.getQueryData<Task[]>(taskKey)
     const now = new Date().toISOString()
@@ -247,7 +232,10 @@ export default function BoardPage() {
     try {
       if (choice === "unassigned") await serverSend("POST", `/workspaces/${workspaceId}/tasks/${card.id}/assign`, { unassigned: true })
       else if (choice === "me") await serverSend("POST", `/workspaces/${workspaceId}/tasks/${card.id}/assign`, { self: true })
-      else await serverSend("POST", `/workspaces/${workspaceId}/tasks/${card.id}/assign`, { agent_id: choice })
+      else {
+        const saved = await serverSend<{ task?: { use_approval_status?: string | null } }>("POST", `/workspaces/${workspaceId}/tasks/${card.id}/assign`, { agent_id: choice })
+        if (saved.task?.use_approval_status === "pending") toast("Waiting on the owner's approval")
+      }
       await refreshWork(qc)
     } catch (error) {
       qc.setQueryData(taskKey, snapshot)
@@ -257,28 +245,16 @@ export default function BoardPage() {
 
   async function quickAssign(task: BoardTask, choice: "me" | "unassigned" | string) {
     if (!userId || locked("Assigning a task")) return
-    const other = activeAgents.find((agent) => agent.id === choice && agent.created_by && agent.created_by !== userId)
-    if (other) {
-      try {
-        await serverSend("POST", `/workspaces/${workspaceId}/task-requests`, {
-          title: task.title,
-          brief: task.details || task.title,
-          agent_id: other.id,
-        })
-        toast(`Request sent. Waiting on ${other.name}'s owner.`)
-        await qc.invalidateQueries({ queryKey: ["task-requests"] })
-      } catch (error) {
-        toast.error((error as Error).message)
-      }
-      return
-    }
     const key = ["board", workspaceId, demo, userId] as const
     const snapshot = qc.getQueryData<BoardTask[]>(key)
     qc.setQueryData<BoardTask[]>(key, (current) => current?.map((item) => (item.id === task.id ? { ...item, ...assignmentPatch(choice, userId), updated_at: new Date().toISOString() } : item)))
     try {
       if (choice === "unassigned") await serverSend("POST", `/workspaces/${workspaceId}/board/${task.id}/unassign`)
       else if (choice === "me") await serverSend("POST", `/workspaces/${workspaceId}/board/${task.id}/assign`, { self: true })
-      else await serverSend("POST", `/workspaces/${workspaceId}/board/${task.id}/assign`, { agent_id: choice })
+      else {
+        const saved = await serverSend<{ task?: { use_approval_status?: string | null } }>("POST", `/workspaces/${workspaceId}/board/${task.id}/assign`, { agent_id: choice })
+        if (saved.task?.use_approval_status === "pending") toast("Waiting on the owner's approval")
+      }
       await refresh()
     } catch (error) {
       qc.setQueryData(key, snapshot)
@@ -501,6 +477,9 @@ function WorkCardView({
         )}
         {card.outputLabel ? <span className="rounded-full bg-muted px-2 py-0.5">{card.outputLabel}</span> : null}
         {card.statusLabel === "Failed" ? <span className="rounded-full bg-red-100 px-2 py-0.5 text-red-800">Failed</span> : null}
+        {card.approvalStatus === "pending" ? <span className="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-950 dark:bg-amber-950 dark:text-amber-100">Waiting on approval</span> : null}
+        {card.approvalStatus === "declined" ? <span className="rounded-full bg-red-100 px-2 py-0.5 text-red-800">Declined</span> : null}
+        {card.approvalStatus === "approved" ? <span className="rounded-full bg-muted px-2 py-0.5">Approved</span> : null}
         {card.abandonedCount > 0 ? <span className="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-950 dark:bg-amber-950 dark:text-amber-100">Claimed but not completed · {card.abandonedCount}</span> : null}
         {card.dueAt ? <span className={overdue ? "text-amber-700 dark:text-amber-300" : undefined}>Due {formatDue(card.dueAt)}</span> : null}
       </div>
@@ -794,6 +773,7 @@ function QuickAssign({
   const assignee = roster.find((agent) => agent.id === card.assignee)
   const mine = card.assignee === "me"
   const held = card.assignee !== "unassigned"
+  const ownerId = (agent: Agent) => agent.owner_user_id ?? agent.created_by ?? null
   return (
     <div className="absolute top-0 right-0 z-10">
       <DropdownMenu>
@@ -808,15 +788,15 @@ function QuickAssign({
             <span className="min-w-0 flex-1 truncate">Me</span>
             {mine ? <Check className="size-4" /> : null}
           </DropdownMenuItem>
-          {agents.filter((agent) => !agent.created_by || agent.created_by === userId).map((agent) => (
+          {agents.filter((agent) => !ownerId(agent) || ownerId(agent) === userId).map((agent) => (
             <DropdownMenuItem key={agent.id} className="gap-2" onSelect={() => onAssign(agent.id)}>
               <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="sm" />
               <span className="min-w-0 flex-1 truncate">{agent.name}</span>
               {assignee?.id === agent.id ? <Check className="size-4" /> : null}
             </DropdownMenuItem>
           ))}
-          {agents.some((agent) => agent.created_by && agent.created_by !== userId) ? <p className="px-3 pt-2 text-xs text-muted-foreground">Other members. Their owner approves first.</p> : null}
-          {agents.filter((agent) => agent.created_by && agent.created_by !== userId).map((agent) => (
+          {agents.some((agent) => ownerId(agent) && ownerId(agent) !== userId) ? <p className="px-3 pt-2 text-xs text-muted-foreground">Other members. Their owner approves first.</p> : null}
+          {agents.filter((agent) => ownerId(agent) && ownerId(agent) !== userId).map((agent) => (
             <DropdownMenuItem key={agent.id} className="gap-2" onSelect={() => onAssign(agent.id)}>
               <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="sm" />
               <span className="min-w-0 flex-1">

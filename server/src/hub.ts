@@ -134,6 +134,8 @@ export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolea
     if (task.workspace_id !== workspaceId) return false;
     if (task.archived_at) return false;
     if (task.loop_run_id && !openRunIds.has(task.loop_run_id)) return false;
+    if (task.use_approval_status === "pending" || task.use_approval_status === "declined") return false;
+    if (task.pending_agent_id && task.use_approval_status !== "approved") return false;
     if (task.dedupe_key && !task.assignee_agent_id && task.status === "queued") return false;
     if (task.owner_scope_user_id && task.assignee_agent_id !== agent.id && task.owner_scope_user_id !== agent.created_by) return false;
     return true;
@@ -202,6 +204,12 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
   const workspaceId = workspaceOf(agent);
   await assertLoopTaskClaimable(workspaceId, input.task_id);
   await assertOldestLoopStep(agent, input.task_id);
+  const gate = await db.from("tasks").select("use_approval_status, pending_agent_id").eq("id", input.task_id).eq("workspace_id", workspaceId).maybeSingle();
+  if (gate.error) throw new HubError(gate.error.message, 500);
+  const approval = gate.data as { use_approval_status?: string | null; pending_agent_id?: string | null } | null;
+  if (approval && (approval.use_approval_status === "pending" || approval.use_approval_status === "declined" || (approval.pending_agent_id && approval.use_approval_status !== "approved"))) {
+    throw new HubError("Task is not available to claim (already claimed, not yet scheduled, or outside your capabilities)", 409);
+  }
   const lease = input.lease_minutes ?? env.defaultLeaseMinutes;
   const { data, error } = await db.rpc("claim_task", { p_task_id: input.task_id, p_agent_id: agent.id, p_lease_minutes: lease });
   if (error) throw new HubError(error.message, 500);

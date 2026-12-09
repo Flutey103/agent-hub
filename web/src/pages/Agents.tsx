@@ -134,14 +134,17 @@ export default function AgentsPage() {
 
   if (agents.isLoading) return <LoadingBlock />
   if (agents.error) return <ErrorText message={agents.error.message} />
-  const rows = agents.data ?? []
+  const rows = (agents.data ?? []).filter((agent) => {
+    const owner = agent.owner_user_id ?? agent.created_by
+    return !owner || owner === userId
+  })
   const liveProfile = rows.find((agent) => agent.id === profile?.id) ?? profile
 
   return (
     <div className="space-y-4">
       <PageHeader
         title="Agents"
-        description="Connect a chat assistant with the MCP URL. You'll approve it and choose this workspace."
+        description="You only see and manage assistants you connected. Someone else's assistant can still be picked on a task or a loop, and their owner approves that use."
       />
       <section className="space-y-3 rounded-lg border p-4">
         <h2 className="font-medium">MCP URL</h2>

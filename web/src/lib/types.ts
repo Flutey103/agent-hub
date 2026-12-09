@@ -21,6 +21,7 @@ export interface Agent {
   has_api_key?: boolean;
   oauth_client_id?: string | null;
   created_by?: string | null;
+  owner_user_id?: string | null;
   avatar_url?: string | null;
   avatar_source?: "fetch" | "upload" | null;
   icon_key?: string | null;
@@ -73,6 +74,8 @@ export interface Task {
   priority: number;
   assignee_capability: string | null;
   assignee_agent_id: string | null;
+  pending_agent_id?: string | null;
+  use_approval_status?: "pending" | "approved" | "declined" | null;
   is_human: boolean;
   claimed_by: string | null;
   lease_expires_at: string | null;
