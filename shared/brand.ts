@@ -1,6 +1,8 @@
 /** Product name and public copy. Change `productName` to rebrand the site, app, and consent screen. */
 export const productName = "Agent Hub"
 
+export const appVersion = "0.1.0"
+
 export const productTagline = "Your AI assistants, working as one team. You stay in charge."
 
 export const productAudience = "For solo operators running several businesses, and for small teams."

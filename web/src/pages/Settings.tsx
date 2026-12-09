@@ -105,6 +105,7 @@ export default function SettingsPage() {
           ))}
         </div>
       </section>
+      <MyReports />
       <section className="space-y-2 rounded-lg border p-4">
         <h2 className="font-medium">Billing</h2>
         <p className="text-sm text-muted-foreground">
@@ -112,6 +113,42 @@ export default function SettingsPage() {
         </p>
       </section>
     </div>
+  )
+}
+
+const STATUS_LABEL: Record<string, string> = {
+  new: "New",
+  triaged: "Triaged",
+  fix_requested: "Fix requested",
+  in_progress: "In progress",
+  fixed: "Fixed",
+  wont_fix: "Won't fix",
+  duplicate: "Duplicate",
+}
+
+function MyReports() {
+  const { workspace, demo } = useWorkspace()
+  const reports = useQuery({
+    queryKey: ["issues", workspace.id, demo],
+    enabled: !demo,
+    queryFn: () => serverSend<{ reports: { id: string; title: string; status: string; created_at: string }[] }>("GET", `/issues?workspace=${workspace.id}`),
+  })
+  return (
+    <section className="space-y-3 rounded-lg border p-4">
+      <h2 className="font-medium">My reports</h2>
+      {demo ? <p className="text-sm text-muted-foreground">Reports are not saved in the sample workspace.</p> : null}
+      {!demo && reports.isLoading ? <p className="text-sm text-muted-foreground">Loading reports…</p> : null}
+      {!demo && reports.error ? <p className="text-sm text-destructive">{reports.error.message}</p> : null}
+      {!demo && reports.data?.reports.length === 0 ? <p className="text-sm text-muted-foreground">You have not sent a report yet.</p> : null}
+      <ul className="space-y-2">
+        {(reports.data?.reports ?? []).map((report) => (
+          <li key={report.id} className="flex min-h-11 items-center justify-between gap-3 text-sm">
+            <span className="min-w-0 truncate">{report.title}</span>
+            <span className="shrink-0 text-xs text-muted-foreground">{STATUS_LABEL[report.status] ?? report.status}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 

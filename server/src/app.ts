@@ -16,6 +16,7 @@ import { ConfigError } from "./env.js";
 import { addFileComment, listFileComments, setCommentResolved } from "./file-comments.js";
 import { checklistImagesView } from "./checklist-images.js";
 import { listInboxReads, markInboxRead } from "./inbox-reads.js";
+import { createIssue, listMyIssues } from "./issues.js";
 import { approveLoopApproval, archiveLoop, completeHumanTask, createNamedLoop, dismissLoopDelivery, listLoopDetail, listOpenApprovals, requestLoopDeliveryChanges, requestRework, respondToLoopApproval, saveLoopSchedule, saveLoopSteps, setLoopPaused, startLoop } from "./loops.js";
 import { acceptInvite, createInvite, listInvites, listPeople, promoteMember, removeMember, renameWorkspace, resendInvite, revokeInvite } from "./invites.js";
 import { approveTaskRequest, cancelHumanTask, createHumanTask, declineTaskRequest, dismissHumanTask, editHumanTask, finishHumanTask, listTaskRequestsForUser, markTaskRequestSeen, moveHumanTask, requestHumanChanges, sendHumanTaskBack, setTaskArchived, updateAgentFields, withdrawTaskRequest } from "./task-requests.js";
@@ -54,6 +55,7 @@ import { jsonSchemaFor, runTool, toolByName, tools } from "./tools.js";
 import type { Agent } from "./types.js";
 
 const MAX_BODY = 5 * 1024 * 1024;
+const ISSUE_BODY = 7 * 1024 * 1024;
 
 type AppEnv = {
   Bindings: Env;
@@ -86,7 +88,8 @@ const api = new Hono<AppEnv>();
 
 api.use("*", async (c, next) => {
   const length = Number(c.req.header("content-length") ?? "0");
-  if (Number.isFinite(length) && length > MAX_BODY) return c.json({ error: "Payload too large" }, 413);
+  const cap = c.req.path.endsWith("/issues") ? ISSUE_BODY : MAX_BODY;
+  if (Number.isFinite(length) && length > cap) return c.json({ error: "Payload too large" }, 413);
   await next();
 });
 
@@ -1742,6 +1745,41 @@ api.delete("/session", (c) => {
   return c.body(null, 204);
 });
 
+api.post("/issues", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  const context = body.context && typeof body.context === "object" && !Array.isArray(body.context) ? body.context as Record<string, unknown> : {};
+  try {
+    const saved = await createIssue({
+      userId: user.id,
+      workspaceId: typeof body.workspace_id === "string" ? body.workspace_id : "",
+      title: typeof body.title === "string" ? body.title : "",
+      description: typeof body.description === "string" ? body.description : "",
+      type: typeof body.type === "string" ? body.type : "",
+      severity: typeof body.severity === "string" ? body.severity : "",
+      pageUrl: typeof body.page_url === "string" ? body.page_url : "",
+      context,
+      imageBase64: typeof body.image_base64 === "string" ? body.image_base64 : null,
+    });
+    return c.json(saved, 201);
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/issues", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    const reports = await listMyIssues(user.id, c.req.query("workspace") ?? "");
+    return c.json({ reports });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
 api.all("*", (c) => c.json({ error: "Not found" }, 404));
 
 app.route("/api", api);
@@ -1760,7 +1798,8 @@ app.notFound((c) => c.env.ASSETS.fetch(c.req.raw));
 
 async function readJson(c: Context<AppEnv>): Promise<Record<string, unknown> | Response> {
   const text = await c.req.text();
-  if (text.length > MAX_BODY) return c.json({ error: "Payload too large" }, 413);
+  const cap = c.req.path.endsWith("/issues") ? ISSUE_BODY : MAX_BODY;
+  if (text.length > cap) return c.json({ error: "Payload too large" }, 413);
   if (!text) return {};
   try {
     const value = JSON.parse(text) as unknown;

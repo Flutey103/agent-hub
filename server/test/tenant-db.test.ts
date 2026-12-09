@@ -72,6 +72,7 @@ async function database(): Promise<PGlite> {
     "supabase/migrations/20261208120000_align_agent_activity.sql",
     "supabase/migrations/20261208140000_agent_icon_keys.sql",
     "supabase/migrations/20261209120000_reset_official_agent_logos.sql",
+    "supabase/migrations/20261209140000_issue_reports.sql",
   ]) {
     await db.exec(readFileSync(resolve(root, file), "utf8"));
   }
@@ -520,5 +521,26 @@ test("personal board rows stay with their owner", { timeout: 120_000 }, async ()
       [USER_A],
     ),
   );
+  await db.query(`select set_config('request.jwt.claim.sub', $1, false)`, [USER_A]);
+  await db.exec("set role authenticated");
+  const report = await db.query<{ id: string }>(
+    `insert into issue_reports (reporter_user_id, workspace_id, title, description, type, severity, page_url)
+     values ($1, $2, 'The board is blank', 'Nothing is in To do.', 'bug', 'high', '/home') returning id`,
+    [USER_A, workspaceA.id],
+  );
+  await db.exec("reset role");
+  await db.query(`select set_config('request.jwt.claim.sub', $1, false)`, [USER_B]);
+  await db.exec("set role authenticated");
+  const hidden = await db.query<{ n: number }>("select count(*)::int as n from issue_reports");
+  assert.equal(hidden.rows[0].n, 0);
+  await assert.rejects(() => db.query("update issue_reports set status = 'fixed' where id = $1", [report.rows[0].id]));
+  await assert.rejects(() =>
+    db.query(
+      `insert into issue_reports (reporter_user_id, workspace_id, title, description, type, severity, page_url)
+       values ($1, $2, 'Stolen', 'Not mine.', 'bug', 'low', '/')`,
+      [USER_A, workspaceA.id],
+    ),
+  );
+  await db.exec("reset role");
   await db.close();
 });
