@@ -15,7 +15,7 @@ import { agentAddFileComment, replyToComment, setCommentResolved, listFileCommen
 import { putChecklistItemImage, removeChecklistItemImage } from "./checklist-images.js";
 import type { ContactDraft } from "../../shared/loop-output.js";
 import { putLoopContacts, putTaskContacts, recordContactOutcome } from "./loop-contacts.js";
-import { attachHeldFile, putLoopChecklist, submitLoopForApproval } from "./loops.js";
+import { attachHeldFile, attachTaskFile, putLoopChecklist, putTaskChecklist, submitLoopForApproval } from "./loops.js";
 import { setMyAvatar } from "./avatar.js";
 import { waitUntil } from "./context.js";
 import { db, HubError } from "./db.js";
@@ -545,6 +545,46 @@ export const tools: ToolDef[] = [
       putTaskContacts(agent, {
         task_id: String(input.task_id),
         contacts: input.contacts as ContactDraft[],
+      }),
+  },
+  {
+    name: "put_task_checklist",
+    description:
+      "Replace the checklist for a standalone task whose response_type is checklist. Do not use this for a loop step; that step uses put_loop_checklist. Each item needs an id and a title, and may include a body. An empty list is rejected. The person who asked then selects the items on the task. JSON shape: { task_id, items: [{ id, title, body? }] }.",
+    shape: {
+      task_id: uuid,
+      items: z.array(z.object({
+        id: z.string().min(1).max(80),
+        title: z.string().min(1).max(200),
+        body: z.string().max(4000).optional(),
+      })).min(1).max(50),
+    },
+    run: (agent, input) =>
+      putTaskChecklist(agent, {
+        task_id: String(input.task_id),
+        items: (input.items as { id: string; title: string; body?: string }[]).map((item) => ({ id: item.id, title: item.title, body: item.body })),
+      }),
+  },
+  {
+    name: "put_task_file",
+    description:
+      "Attach a PDF, Word document, or CSV to the standalone task you hold when that is the response type. Do not use this for a loop step; that step uses put_loop_file. Maximum 8 MB. Call it before complete_task, and include a short summary.",
+    shape: {
+      task_id: uuid,
+      filename: z.string().min(1).max(120),
+      content_base64: z.string().min(1),
+      media_type: z.enum([
+        "text/csv",
+        "application/pdf",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      ]),
+    },
+    run: (agent, input) =>
+      attachTaskFile(agent, {
+        task_id: String(input.task_id),
+        filename: String(input.filename),
+        content_base64: String(input.content_base64),
+        media_type: String(input.media_type),
       }),
   },
   {

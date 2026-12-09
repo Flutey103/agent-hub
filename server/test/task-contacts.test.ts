@@ -36,8 +36,10 @@ test("a standalone contacts task tells the agent the format and stores the peopl
     });
     assert.equal("expected_output" in created ? created.expected_output : null, "contacts");
     const taskId = created.id;
+    const pdf = await createHumanTask({ userId: USER, workspaceId: WS, title: "The report", brief: "Return a PDF.", agentId: AGENT_ID, returnFormat: "pdf" });
+    assert.equal("expected_output" in pdf ? pdf.expected_output : null, "pdf");
     await assert.rejects(
-      () => createHumanTask({ userId: USER, workspaceId: WS, title: "Nope", brief: "No.", returnFormat: "pdf" }),
+      () => createHumanTask({ userId: USER, workspaceId: WS, title: "Nope", brief: "No.", returnFormat: "slides" }),
       (error: unknown) => error instanceof HubError && error.status === 400,
     );
 
