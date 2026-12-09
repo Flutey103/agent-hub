@@ -18,7 +18,7 @@ import { checklistImagesView } from "./checklist-images.js";
 import { listTaskContacts, saveContactDecisions } from "./loop-contacts.js";
 import { listInboxReads, markInboxRead } from "./inbox-reads.js";
 import { createIssue, listMyIssues } from "./issues.js";
-import { approveLoopApproval, archiveLoop, completeHumanTask, createNamedLoop, dismissLoopDelivery, listLoopDetail, listOpenApprovals, requestLoopDeliveryChanges, requestRework, respondToLoopApproval, saveLoopSchedule, saveLoopSteps, setLoopPaused, startLoop } from "./loops.js";
+import { approveLoopApproval, archiveLoop, completeHumanTask, createNamedLoop, dismissLoopDelivery, listLoopDetail, listOpenApprovals, requestLoopDeliveryChanges, requestRework, respondToLoopApproval, reviseLoopStepInstructions, saveLoopSchedule, saveLoopSteps, setLoopPaused, startLoop } from "./loops.js";
 import { decideUseApproval, listAgentDirectory, listUseApprovals } from "./agent-ownership.js";
 import { acceptInvite, createInvite, listInvites, listPeople, previewInvite, promoteMember, removeMember, renameWorkspace, resendInvite, revokeInvite } from "./invites.js";
 import { approveTaskRequest, cancelHumanTask, createHumanTask, declineTaskRequest, dismissHumanTask, editHumanTask, finishHumanTask, listTaskRequestsForUser, markTaskRequestSeen, moveHumanTask, requestHumanChanges, sendHumanTaskBack, setTaskArchived, updateAgentFields, withdrawTaskRequest } from "./task-requests.js";
@@ -742,6 +742,25 @@ api.post("/workspaces/:workspaceId/loop-reworks", async (c) => {
         note: typeof body.note === "string" ? body.note : "",
       }),
     );
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/loops/:loopId/steps/:position/instructions", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    return c.json(await reviseLoopStepInstructions({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      loopId: c.req.param("loopId"),
+      position: Number(c.req.param("position")),
+      instructions: typeof body.instructions === "string" ? body.instructions : "",
+      loopRunId: typeof body.loop_run_id === "string" ? body.loop_run_id : null,
+    }));
   } catch (error) {
     return toolError(c, error);
   }

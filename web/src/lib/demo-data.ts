@@ -1133,6 +1133,10 @@ export const demoApprovals = [
     response: null as string | null,
     agent_id: "agent-claude",
     created_at: ago(20 * minute),
+    step_instructions: "Turn the week's notes into a short brief in the Northwind voice.",
+    edited_step_position: 0,
+    step_agent_name: "Claude",
+    step_owner_user_id: "user-sam",
     files: [
       { id: "file-md", name: "briefing-sample.md", content_type: "text/markdown" },
       { id: "file-pdf", name: "brief-sample.pdf", content_type: "application/pdf" },

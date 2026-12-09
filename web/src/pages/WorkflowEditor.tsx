@@ -3,6 +3,7 @@ import { ChevronDown } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
+import { agentPickerLabel, sortAgentsForPicker } from "../../../shared/agent-label"
 import { productName } from "../../../shared/brand"
 import { scheduleOf, type LoopSchedule } from "../../../shared/loop-schedule"
 import { OUTPUT_BLURB, OUTPUT_KINDS, OUTPUT_PICKER, asKind, invalidLoopStepIndexes, normalizeSpec, type OutputKind, type OutputSpec } from "../../../shared/loop-output"
@@ -498,7 +499,10 @@ export default function WorkflowEditorPage() {
                   <div>
                     <div className="mb-1.5 text-sm font-medium">Assistant</div>
                     <div className="flex flex-wrap gap-2">
-                      {agents.map((agent) => (
+                      {sortAgentsForPicker(agents, userId).map((agent) => {
+                        const label = agentPickerLabel({ name: agent.name, ownerUserId: agent.owner_user_id ?? agent.created_by, ownerName: agent.owner_name, viewerId: userId })
+                        const theirs = Boolean((agent.owner_user_id ?? agent.created_by) && (agent.owner_user_id ?? agent.created_by) !== userId)
+                        return (
                         <button
                           key={agent.id}
                           type="button"
@@ -507,11 +511,12 @@ export default function WorkflowEditorPage() {
                         >
                           <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="sm" />
                           <span className="min-w-0 text-left">
-                            <span className="block">{agent.name}</span>
-                            {(agent.owner_user_id ?? agent.created_by) && (agent.owner_user_id ?? agent.created_by) !== userId ? <span className="block text-xs text-muted-foreground">Their owner approves</span> : null}
+                            <span className="block">{label}</span>
+                            {theirs ? <span className="block text-xs text-muted-foreground">Their owner approves</span> : null}
                           </span>
                         </button>
-                      ))}
+                        )
+                      })}
                       {agents.length === 0 ? <p className="text-sm text-muted-foreground">Connect an assistant before assigning a step.</p> : null}
                     </div>
                     {owner ? (

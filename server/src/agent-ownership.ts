@@ -66,29 +66,35 @@ export async function listAgentDirectory(userId: string, workspaceId: string) {
     .eq("workspace_id", workspaceId)
     .order("name");
   if (listed.error) throw new HubError(listed.error.message, 500);
+  const rows = (listed.data ?? []) as {
+    id: string;
+    name: string;
+    slug: string;
+    provider: string;
+    is_active: boolean;
+    owner_user_id: string | null;
+    created_by: string | null;
+    avatar_url: string | null;
+    icon_key: string | null;
+    capabilities: string[];
+  }[];
+  const people = await loadPeople(rows.map((agent) => agentOwnerId(agent) ?? ""));
   return {
-    agents: ((listed.data ?? []) as {
-      id: string;
-      name: string;
-      slug: string;
-      provider: string;
-      is_active: boolean;
-      owner_user_id: string | null;
-      created_by: string | null;
-      avatar_url: string | null;
-      icon_key: string | null;
-      capabilities: string[];
-    }[]).map((agent) => ({
-      id: agent.id,
-      name: agent.name,
-      slug: agent.slug,
-      provider: agent.provider,
-      is_active: agent.is_active,
-      owner_user_id: agentOwnerId(agent),
-      avatar_url: agent.avatar_url,
-      icon_key: agent.icon_key,
-      capabilities: agent.capabilities,
-    })),
+    agents: rows.map((agent) => {
+      const ownerId = agentOwnerId(agent);
+      return {
+        id: agent.id,
+        name: agent.name,
+        slug: agent.slug,
+        provider: agent.provider,
+        is_active: agent.is_active,
+        owner_user_id: ownerId,
+        avatar_url: agent.avatar_url,
+        icon_key: agent.icon_key,
+        capabilities: agent.capabilities,
+        owner_name: ownerId ? people.get(ownerId)?.name ?? null : null,
+      };
+    }),
   };
 }
 

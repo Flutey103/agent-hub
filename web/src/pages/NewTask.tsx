@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState, type FormEvent } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
+import { agentPickerLabel, sortAgentsForPicker } from "../../../shared/agent-label"
 import { productName } from "../../../shared/brand"
 import { TASK_RETURN_BLURB, TASK_RETURN_KINDS, TASK_RETURN_LABEL, type TaskReturnKind } from "../../../shared/task-return"
 import { Button } from "@/components/ui/button"
@@ -9,7 +10,7 @@ import { Select } from "@/components/ui/menu"
 import { PageHeader } from "@/components/ui-bits"
 import { personName } from "@/components/agent-avatar"
 import { DocumentPicker } from "@/components/document-picker"
-import { useAgents } from "@/lib/queries"
+import { useAgentDirectory } from "@/lib/queries"
 import { serverSend } from "@/lib/api"
 import { usePreviewLock } from "@/lib/task-actions"
 import { usePageTitle } from "@/lib/utils"
@@ -22,7 +23,7 @@ export default function NewTaskPage() {
   const qc = useQueryClient()
   const { workspaceId, email, userId, displayName, avatarUrl } = useWorkspace()
   const locked = usePreviewLock()
-  const { data: agents = [] } = useAgents()
+  const { data: directory = [] } = useAgentDirectory()
   const [params] = useSearchParams()
   const [title, setTitle] = useState("")
   const [brief, setBrief] = useState("")
@@ -38,14 +39,23 @@ export default function NewTaskPage() {
   const preset = params.get("assignee")
   useEffect(() => {
     if (preset === "me") setRoute("human")
-    else if (preset && agents.some((agent) => agent.id === preset)) setRoute(`agent:${preset}`)
-  }, [preset, agents])
+    else if (preset && directory.some((agent) => agent.id === preset)) setRoute(`agent:${preset}`)
+  }, [preset, directory])
 
   const me = displayName || personName(email)
+  const ordered = sortAgentsForPicker(directory, userId)
   const routeOptions = [
     { value: "any", label: "Any assistant" },
     { value: "human", label: "Me", avatar: { name: me, url: avatarUrl, seed: userId ?? email ?? "me" } },
-    ...agents.map((agent) => ({ value: `agent:${agent.id}`, label: agent.name, group: "Specific assistant", avatar: { name: agent.name, url: agent.avatar_url, seed: agent.id } })),
+    ...ordered.map((agent) => {
+      const own = (agent.owner_user_id ?? agent.created_by) === userId
+      return {
+        value: `agent:${agent.id}`,
+        label: agentPickerLabel({ name: agent.name, ownerUserId: agent.owner_user_id ?? agent.created_by, ownerName: agent.owner_name, viewerId: userId }),
+        group: own ? "Your assistants" : "Other members",
+        avatar: { name: agent.name, url: agent.avatar_url, seed: agent.id },
+      }
+    }),
   ]
 
   async function submit(event: FormEvent) {

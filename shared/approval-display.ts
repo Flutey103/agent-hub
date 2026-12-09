@@ -31,6 +31,18 @@ export type ApprovalView = {
   owner_user_id: string
 }
 
+export function approvalAskLine(approval: Pick<ApprovalView, "mine" | "kind" | "requester" | "owner" | "agent" | "loop">): string {
+  const agent = approval.agent.name
+  const where = approval.kind === "loop_step" && approval.loop ? loopStepWhere(approval.loop) : ""
+  if (approval.mine) return `${approval.requester.name} is requesting to use your agent ${agent}${where}`
+  return `Waiting for ${approval.owner.name} to approve use of their agent ${agent}${where}`
+}
+
+function loopStepWhere(loop: NonNullable<ApprovalView["loop"]>): string {
+  const step = [loop.step_number, loop.step_title].filter((part) => part !== null && part !== undefined && String(part) !== "").join(" ")
+  return step ? ` in loop step ${step} of ${loop.name}` : ` in ${loop.name}`
+}
+
 export function textSnippet(value: string | null | undefined, max = 160): string {
   const clean = (value ?? "").replace(/\s+/g, " ").trim()
   if (clean.length <= max) return clean

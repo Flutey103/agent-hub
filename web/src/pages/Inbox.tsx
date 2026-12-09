@@ -727,15 +727,22 @@ function ApprovalCard({
     checklist?: ChecklistPick[]
     contacts?: ReviewContact[]
     previous_task_id?: string | null
+    step_instructions?: string | null
+    edited_step_position?: number | null
+    step_agent_name?: string | null
+    step_owner_user_id?: string | null
   }
   agentName: string | null
   avatarUrl?: string | null
 }) {
-  const { workspaceId } = useWorkspace()
+  const { workspaceId, userId } = useWorkspace()
   const paths = usePaths()
   const qc = useQueryClient()
   const locked = usePreviewLock()
   const [response, setResponse] = useState("")
+  const [instructions, setInstructions] = useState(approval.step_instructions ?? "")
+  const instructionsChanged = instructions.trim() !== (approval.step_instructions ?? "").trim()
+  const otherOwner = Boolean(approval.step_owner_user_id && approval.step_owner_user_id !== userId)
   const [busy, setBusy] = useState(false)
   const [picks, setPicks] = useState<ChecklistPick[]>(approval.checklist ?? [])
   const [people, setPeople] = useState<ReviewContact[]>(approval.contacts ?? [])
@@ -755,13 +762,35 @@ function ApprovalCard({
     }
     setBusy(true)
     try {
+      if (instructionsChanged && approval.loop_id && approval.edited_step_position != null) {
+        await serverPost(`/workspaces/${workspaceId}/loops/${approval.loop_id}/steps/${approval.edited_step_position}/instructions`, {
+          instructions: instructions.trim(),
+          loop_run_id: approval.loop_run_id,
+        })
+      }
       if (kind === "approve") {
         await serverPost(`/workspaces/${workspaceId}/loop-approvals/${approval.id}/approve`, {
           items: picks.map((item) => ({ id: item.agent_item_id || item.id, selected: Boolean(item.selected), note: item.note, edited_title: item.edited_title, edited_body: item.edited_body })),
         })
       } else if (checklist) {
-        await serverPost(`/workspaces/${workspaceId}/loop-approvals/${approval.id}/respond`, { response: response.trim() })
-      } else await serverPost(`/workspaces/${workspaceId}/loop-reworks`, { loop_run_id: approval.loop_run_id, step_position: Math.max(0, (approval.step_position ?? 1) - 1), note: response.trim() })
+        const sent = await serverPost<{ needs_approval?: boolean }>(`/workspaces/${workspaceId}/loop-approvals/${approval.id}/respond`, { response: response.trim() })
+        if (sent.needs_approval) {
+          await qc.invalidateQueries({ queryKey: ["loop-approvals"] })
+          await qc.invalidateQueries({ queryKey: ["tasks"] })
+          toast("Waiting on the owner's approval")
+          onDone?.("Waiting on approval")
+          return
+        }
+      } else {
+        const sent = await serverPost<{ needs_approval?: boolean }>(`/workspaces/${workspaceId}/loop-reworks`, { loop_run_id: approval.loop_run_id, step_position: Math.max(0, (approval.step_position ?? 1) - 1), note: response.trim() })
+        if (sent.needs_approval) {
+          await qc.invalidateQueries({ queryKey: ["loop-approvals"] })
+          await qc.invalidateQueries({ queryKey: ["tasks"] })
+          toast("Waiting on the owner's approval")
+          onDone?.("Waiting on approval")
+          return
+        }
+      }
       await qc.invalidateQueries({ queryKey: ["loop-approvals"] })
       await qc.invalidateQueries({ queryKey: ["tasks"] })
       toast(kind === "approve" ? "Approved" : "Sent back to the assistant who did this step")
@@ -853,6 +882,12 @@ function ApprovalCard({
           ))}
         </div>
       ) : null}
+      <div className="mt-3">
+        <label className="text-sm font-medium" htmlFor={`step-instructions-${approval.id}`}>Edit step instructions</label>
+        <p className="mt-1 text-xs text-muted-foreground">This updates the loop for every future run. Rework only sends this run back to be done again. Approve and Request rework save these instructions when you have changed them.</p>
+        <Textarea id={`step-instructions-${approval.id}`} className="mt-2" value={instructions} onChange={(event) => setInstructions(event.target.value)} maxLength={8000} />
+        {otherOwner ? <p className="mt-2 text-xs font-medium">This step uses {approval.step_agent_name ?? "another member's assistant"}. Saving new instructions asks their owner to approve the step again.</p> : null}
+      </div>
       <Textarea className="mt-3" value={response} onChange={(event) => setResponse(event.target.value)} placeholder="Response, if you want the assistant to try again" />
       {contactsReview ? (
         <Button variant="outline" className="mt-3 w-full" disabled={busy} onClick={() => void act("respond")}>Request rework</Button>

@@ -3,6 +3,7 @@ import { Archive, ArchiveRestore, Check, ChevronDown, CircleCheck, MessageSquare
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
+import { agentPickerLabel, sortAgentsForPicker } from "../../../shared/agent-label"
 import { BOARD_COLUMNS, EMPTY_FILTERS, activeFilterKeys, boardTaskIsOpen, columnForBoard, countFor, doneByLabel, filtersFromSearch, hiddenByFilters, hubWorkCards, matchesFilters, searchParamsForFilters, statusChoices, type BoardColumnId, type BoardFilters, type StatusChoice, type WorkCard } from "../../../shared/board-columns"
 import { completionEventsFromActivity, handedToAiTrend, summarizeBoardWeeks } from "../../../shared/board-metrics"
 import { productName } from "../../../shared/brand"
@@ -614,7 +615,7 @@ function FilterBar({
     { value: "any", label: `Anyone (${countFor(cards, filters, "assignee", "any")})` },
     { value: "me", label: `Me (${countFor(cards, filters, "assignee", "me")})`, avatar: { name: me, url: avatarUrl, seed: userId ?? "me" } },
     { value: "unassigned", label: `Unassigned (${countFor(cards, filters, "assignee", "unassigned")})` },
-    ...agents.map((agent) => ({ value: agent.id, label: `${agent.name} (${countFor(cards, filters, "assignee", agent.id)})`, avatar: { name: agent.name, url: agent.avatar_url, seed: agent.id } })),
+    ...sortAgentsForPicker(agents, userId).map((agent) => ({ value: agent.id, label: `${agentPickerLabel({ name: agent.name, ownerUserId: agent.owner_user_id ?? agent.created_by, ownerName: agent.owner_name, viewerId: userId })} (${countFor(cards, filters, "assignee", agent.id)})`, avatar: { name: agent.name, url: agent.avatar_url, seed: agent.id } })),
   ]
   const active = activeFilterKeys(filters)
   const hidden = hiddenByFilters(cards, filters)
@@ -808,7 +809,7 @@ function QuickAssign({
             <DropdownMenuItem key={agent.id} className="gap-2" onSelect={() => onAssign(agent.id)}>
               <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="sm" />
               <span className="min-w-0 flex-1">
-                <span className="block truncate">{agent.name}</span>
+                <span className="block truncate">{agentPickerLabel({ name: agent.name, ownerUserId: ownerId(agent), ownerName: agent.owner_name, viewerId: userId })}</span>
                 <span className="block text-xs text-muted-foreground">Needs their owner's approval</span>
               </span>
             </DropdownMenuItem>
@@ -861,7 +862,7 @@ function TaskDialog({
   const options = [
     { value: "unassigned", label: "Unassigned" },
     { value: "me", label: "Me", avatar: { name: me, url: avatarUrl, seed: userId ?? "me" } },
-    ...agents.map((agent) => ({ value: agent.id, label: agent.name, avatar: { name: agent.name, url: agent.avatar_url, seed: agent.id } })),
+    ...sortAgentsForPicker(agents, userId).map((agent) => ({ value: agent.id, label: agentPickerLabel({ name: agent.name, ownerUserId: agent.owner_user_id ?? agent.created_by, ownerName: agent.owner_name, viewerId: userId }), avatar: { name: agent.name, url: agent.avatar_url, seed: agent.id } })),
   ]
   if (task?.assignee_agent_id && !options.some((option) => option.value === task.assignee_agent_id)) {
     const current = roster.find((agent) => agent.id === task.assignee_agent_id)

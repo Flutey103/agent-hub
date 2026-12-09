@@ -115,6 +115,7 @@ test("a loop step is claimed in order, approved in the inbox, and can be sent ba
   assert.equal(memory.rows("tasks").filter((row) => row.assignee_agent_id === GROK).length, 0);
 
   const sent = await respondToLoopApproval({ userId: USER, workspaceId: WS, approvalId: String(approval?.id), response: "Add the price." });
+  if (!sent.task_id) throw new Error("expected a send-back task");
   assert.match(String(memory.rows("tasks").find((row) => row.id === sent.task_id)?.brief), /Add the price/);
   await assert.rejects(
     () => approveLoopApproval({ userId: STRANGER, workspaceId: WS, approvalId: String(approval?.id) }),
@@ -150,6 +151,7 @@ test("a loop step is claimed in order, approved in the inbox, and can be sent ba
   assert.equal(rework.agent_id, CLAUDE);
   assert.equal(rework.rework_count, 1);
   assert.equal(memory.rows("tasks").find((row) => row.id === publish?.id)?.status, "cancelled");
+  if (!rework.task_id) throw new Error("expected a rework task");
   const reclaimed = await hub.claimTask(person(CLAUDE, "claude"), { task_id: rework.task_id });
   const context = reclaimed.task as { instructions?: string; rework_notes?: { note: string }[]; comments?: { open: boolean; body: string }[]; files?: { id: string }[] };
   assert.match(context.instructions ?? "", /Collect the week/);
@@ -279,6 +281,7 @@ test("a loop step is claimed in order, approved in the inbox, and can be sent ba
   live.status = "cancelled";
   const hidden = await hub.listMyTasks(person(CLAUDE, "claude"));
   assert.equal(hidden.some((task) => task.id === rework.task_id), false);
+  if (!rework.task_id) throw new Error("expected a rework task");
   await assert.rejects(
     () => hub.claimTask(person(CLAUDE, "claude"), { task_id: rework.task_id }),
     (error: unknown) => error instanceof HubError && error.status === 409,
