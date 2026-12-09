@@ -8,6 +8,7 @@ import { completionEventsFromActivity, handedToAiTrend, summarizeBoardWeeks } fr
 import { productName } from "../../../shared/brand"
 import { picksFromBrief } from "../../../shared/loop-output"
 import { AgentAvatar, AgentIdentity, personName } from "@/components/agent-avatar"
+import { approvalContextLine } from "@/components/approval-card"
 import { ColumnScroller, scrollBoardColumn } from "@/components/column-scroller"
 import { KnowledgeLinks } from "@/components/knowledge-links"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
@@ -17,7 +18,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverSend } from "@/lib/api"
 import { demoBoardFiles } from "@/lib/demo-data"
-import { useActivity, useAgentDirectory, useBoardEvents, useBoardTasks, useKnowledgeLibrary, useLoopRuns, useLoopSteps, useLoops, useOpenApprovals, useSystemTasks, useTasks, useWorkSignals, type WorkSignals } from "@/lib/queries"
+import { useActivity, useAgentDirectory, useAgentUseApprovals, useBoardEvents, useBoardTasks, useKnowledgeLibrary, useLoopRuns, useLoopSteps, useLoops, useOpenApprovals, useSystemTasks, useTasks, useWorkSignals, type WorkSignals } from "@/lib/queries"
 import { approveTask, cancelTask, refreshWork, requestTaskChanges, usePreviewLock } from "@/lib/task-actions"
 import { PRIORITY_LABEL, type Agent, type BoardTask, type BoardTaskSource, type Task } from "@/lib/types"
 import { cn, usePageTitle } from "@/lib/utils"
@@ -431,6 +432,12 @@ function WorkCardView({
   onArchive: (archived: boolean) => void
 }) {
   const paths = usePaths()
+  const useApprovals = useAgentUseApprovals()
+  const gate = (useApprovals.data ?? []).find((item) => {
+    if (item.status === "revoked") return false
+    if (item.task?.id === card.id) return true
+    return item.kind === "loop_step" && item.loop?.id === card.loopId && (card.stepPosition == null || item.loop.step_number === card.stepPosition + 1)
+  })
   const [noteFor, setNoteFor] = useState<StatusChoice | null>(null)
   const [note, setNote] = useState("")
   const assignee = roster.find((agent) => agent.id === card.assignee)
@@ -478,6 +485,7 @@ function WorkCardView({
         {card.outputLabel ? <span className="rounded-full bg-muted px-2 py-0.5">{card.outputLabel}</span> : null}
         {card.statusLabel === "Failed" ? <span className="rounded-full bg-red-100 px-2 py-0.5 text-red-800">Failed</span> : null}
         {card.approvalStatus === "pending" ? <span className="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-950 dark:bg-amber-950 dark:text-amber-100">Waiting on approval</span> : null}
+        {gate ? <span className="basis-full text-xs text-muted-foreground">{approvalContextLine(gate)}</span> : null}
         {card.approvalStatus === "declined" ? <span className="rounded-full bg-red-100 px-2 py-0.5 text-red-800">Declined</span> : null}
         {card.approvalStatus === "approved" ? <span className="rounded-full bg-muted px-2 py-0.5">Approved</span> : null}
         {card.abandonedCount > 0 ? <span className="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-950 dark:bg-amber-950 dark:text-amber-100">Claimed but not completed · {card.abandonedCount}</span> : null}

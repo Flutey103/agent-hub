@@ -221,6 +221,9 @@ test("a loop step approval lasts until the step is edited", async () => {
     assert.equal(edited.steps[0]?.use_approval_status, "pending");
     assert.notEqual(edited.steps[0]?.use_approval_id, approvalId);
     assert.equal(memory.rows("agent_use_approvals").find((row) => row.id === approvalId)?.status, "revoked");
+    assert.equal(memory.rows("agent_use_approvals").find((row) => row.id === approvalId)?.reapproval, false);
+    assert.equal(memory.rows("agent_use_approvals").find((row) => row.id === edited.steps[0]?.use_approval_id)?.reapproval, true);
+    assert.equal(memory.rows("agent_use_approvals").find((row) => row.id === edited.steps[0]?.use_approval_id)?.loop_step_id, edited.steps[0]?.id);
 
     const own = await saveLoopSteps({ userId: MEMBER, workspaceId: WS, loopId: LOOP, steps: [{ ...step, agent_id: MEMBER_AGENT }] });
     assert.equal(own.steps[0]?.use_approval_status ?? null, null);

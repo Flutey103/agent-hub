@@ -10,6 +10,7 @@ import { KnowledgeLinks } from "@/components/knowledge-links"
 import { LoopScheduleForm } from "@/components/loop-schedule-form"
 import { demoLoops } from "@/lib/demo-data"
 import { AgentAvatar } from "@/components/agent-avatar"
+import { loopApprovalLine } from "@/components/approval-card"
 import { ActivateSwitch } from "@/components/activate-switch"
 import { Button } from "@/components/ui/button"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
@@ -19,7 +20,7 @@ import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverPost, serverSend } from "@/lib/api"
 import { RunHistory } from "@/components/run-history"
 import { demoApprovals, demoLoopSteps, demoRuns } from "@/lib/demo-data"
-import { useAgentDirectory, useLoopSteps, useLoops } from "@/lib/queries"
+import { useAgentDirectory, useAgentUseApprovals, useLoopSteps, useLoops } from "@/lib/queries"
 import { usePreviewLock } from "@/lib/task-actions"
 import { cn, usePageTitle } from "@/lib/utils"
 import { loadMismatch } from "../../../shared/analytics"
@@ -35,6 +36,7 @@ interface DraftStep {
   expected_output: OutputKind
   output_spec: OutputSpec
   use_approval_status?: "pending" | "approved" | "declined" | "revoked" | null
+  use_approval_id?: string | null
 }
 
 interface DetailFile {
@@ -81,6 +83,7 @@ export default function WorkflowEditorPage() {
   const agentsQuery = useAgentDirectory()
   const loopList = useLoops()
   const stepList = useLoopSteps()
+  const useApprovals = useAgentUseApprovals()
   const [name, setName] = useState(() => (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("template") === "prospect" ? PROSPECT_LOOP.name : ""))
   const [steps, setSteps] = useState<DraftStep[]>([])
   const [searchParams] = useSearchParams()
@@ -132,7 +135,7 @@ export default function WorkflowEditorPage() {
           { kind: "agent", title: PROSPECT_LOOP.steps[2].title, instructions: PROSPECT_LOOP.steps[2].instructions, agent_id: agentId, expected_output: "brief", output_spec: {} },
         ])
       } else {
-        setSteps(detail.data.steps.map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions ?? "", agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), use_approval_status: step.use_approval_status ?? null })))
+        setSteps(detail.data.steps.map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions ?? "", agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), use_approval_status: step.use_approval_status ?? null, use_approval_id: (step as { use_approval_id?: string | null }).use_approval_id ?? null })))
       }
       setLoaded(true)
     }
@@ -467,9 +470,9 @@ export default function WorkflowEditorPage() {
                       <span>{step.kind === "approval" ? "You" : owner?.name ?? "No assistant"}</span>
                       {step.kind === "agent" ? <span>{OUTPUT_PICKER[step.expected_output]}</span> : <span>Approval gate</span>}
                       {step.kind === "agent" && steps[index + 1]?.kind === "approval" ? <span>Then you approve</span> : null}
-                      {step.use_approval_status === "pending" ? <span className="font-medium text-amber-800 dark:text-amber-200">Waiting on the owner's approval</span> : null}
-                      {step.use_approval_status === "approved" ? <span>Owner approved</span> : null}
-                      {step.use_approval_status === "declined" || step.use_approval_status === "revoked" ? <span className="font-medium text-red-700 dark:text-red-300">Owner declined. This step will not run.</span> : null}
+                      {step.use_approval_status === "pending" ? <span className="basis-full font-medium text-amber-800 dark:text-amber-200">{loopApprovalLine(useApprovals.data ?? [], step, id) ?? "Waiting on the owner's approval"}</span> : null}
+                      {step.use_approval_status === "approved" ? <span>{loopApprovalLine(useApprovals.data ?? [], step, id) ?? "Owner approved"}</span> : null}
+                      {step.use_approval_status === "declined" || step.use_approval_status === "revoked" ? <span className="basis-full font-medium text-red-700 dark:text-red-300">{loopApprovalLine(useApprovals.data ?? [], step, id) ?? "Owner declined. This step will not run."}</span> : null}
                       {invalid ? <span className="font-medium text-red-700 dark:text-red-300">Check this step</span> : null}
                     </span>
                   </span>

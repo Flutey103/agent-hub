@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect } from "react"
-import { demoActivity, demoAgents, demoApprovals, demoArtifacts, demoBoardEvents, demoBoardFiles, demoBoardTasks, demoCapabilitySnapshots, demoCheckIns, demoDesignSystems, demoFacts, demoFileComments, demoKnowledgeAssociations, demoKnowledgeBodies, demoKnowledgeDocuments, demoLoopSteps, demoLoops, demoMembers, demoNotes, demoReworks, demoRuns, demoServiceEvents, demoServiceNotices, demoSystemTasks, demoTasks, demoToolCalls, demoUserId } from "./demo-data"
+import { demoActivity, demoAgents, demoApprovals, demoArtifacts, demoBoardEvents, demoBoardFiles, demoBoardTasks, demoCapabilitySnapshots, demoCheckIns, demoDesignSystems, demoFacts, demoFileComments, demoKnowledgeAssociations, demoKnowledgeBodies, demoKnowledgeDocuments, demoLoopSteps, demoLoops, demoMembers, demoNotes, demoReworks, demoRuns, demoServiceEvents, demoServiceNotices, demoSystemTasks, demoTasks, demoToolCalls, demoUseApprovals } from "./demo-data"
+import type { ApprovalView } from "../../../shared/approval-display"
 import { serverSend } from "./api"
 import { supabase } from "./supabase"
 import type { ServiceEvent } from "../../../shared/service-flag"
@@ -46,24 +47,8 @@ export function useAgentUseApprovals() {
   return useQuery({
     queryKey: ["agent-use-approvals", workspaceId, demo, userId],
     queryFn: async () => {
-      if (demo) {
-        if (!inDemoWorkspace(workspaceId)) return []
-        return [
-          {
-            id: "use-weekly",
-            agent_id: "agent-claude",
-            agent_name: "Claude",
-            owner_user_id: demoUserId,
-            requester_user_id: "user-sam",
-            kind: "task" as const,
-            title: "Send the weekly note",
-            instructions: "Write three short bullets from last week's research.",
-            status: "pending" as const,
-            mine: true,
-          },
-        ]
-      }
-      const body = await serverSend<{ approvals: { id: string; agent_name: string; title: string; instructions: string; status: string; kind: string; mine: boolean; requester_user_id: string }[] }>("GET", `/workspaces/${workspaceId}/agent-use-approvals`)
+      if (demo) return inDemoWorkspace(workspaceId) ? demoUseApprovals : []
+      const body = await serverSend<{ approvals: ApprovalView[] }>("GET", `/workspaces/${workspaceId}/agent-use-approvals`)
       return body.approvals
     },
   })
