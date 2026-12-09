@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
+import { cleanDisplayName, displayNameError, nameFromEmail } from "../../../shared/display-name"
 import { pricingEyebrow } from "@/config/pricing"
 import { Button } from "@/components/ui/button"
 import { Field, Input } from "@/components/ui/input"
@@ -82,6 +83,7 @@ export default function SettingsPage() {
         )}
       </section>
       <MembersPanel />
+      <YourName />
       <section className="space-y-3 rounded-lg border p-4">
         <h2 className="font-medium">Account</h2>
         <p className="text-sm">{email ?? "Signed in"}</p>
@@ -152,6 +154,65 @@ function MyReports() {
   )
 }
 
+function YourName() {
+  const { displayName, email, userId } = useWorkspace()
+  const locked = usePreviewLock()
+  const [name, setName] = useState(displayName ?? "")
+  const [message, setMessage] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    setName(displayName ?? "")
+  }, [displayName])
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    setMessage(null)
+    const problem = displayNameError(name)
+    if (problem) {
+      setError(problem)
+      return
+    }
+    if (locked("Saving your name")) return
+    if (!userId || !supabaseConfigured) {
+      setMessage("Name saved in the preview")
+      return
+    }
+    setBusy(true)
+    setError(null)
+    const cleaned = cleanDisplayName(name)
+    const { error: profileError } = await supabase.from("profiles").upsert({ user_id: userId, display_name: cleaned, updated_at: new Date().toISOString() })
+    if (profileError) {
+      setError(profileError.message)
+      setBusy(false)
+      return
+    }
+    const { error: authError } = await supabase.auth.updateUser({ data: { full_name: cleaned } })
+    setBusy(false)
+    if (authError) {
+      setError(authError.message)
+      return
+    }
+    setMessage("Name saved")
+    toast("Name saved")
+  }
+
+  return (
+    <section className="space-y-3 rounded-lg border p-4">
+      <h2 className="font-medium">Your name</h2>
+      <p className="text-sm text-muted-foreground">This is how you appear to other people.{!displayName && email ? ` Until you set one, they see ${nameFromEmail(email) ?? "your email"}.` : null}</p>
+      <form className="space-y-3" onSubmit={(event) => void save(event)}>
+        <Field label="Name">
+          <Input value={name} onChange={(event) => setName(event.target.value)} required maxLength={80} autoComplete="name" />
+        </Field>
+        {error ? <p className="text-sm text-destructive">{error}</p> : null}
+        {message ? <p className="text-sm text-muted-foreground">{message}</p> : null}
+        <Button type="submit" disabled={busy}>{busy ? "Saving…" : "Save name"}</Button>
+      </form>
+    </section>
+  )
+}
+
 function roleLabel(role: string) {
   return role === "owner" || role === "admin" ? "Admin" : "Member"
 }
@@ -211,7 +272,7 @@ function MembersPanel() {
         {rows.map((member) => (
           <li key={member.user_id} className="flex min-h-11 flex-col gap-2 rounded-md border px-3 py-2 text-sm sm:flex-row sm:items-center sm:justify-between">
             <span className="min-w-0">
-              <span className="block truncate font-medium">{member.name || member.email || "Member"}{member.user_id === userId ? " (you)" : ""}</span>
+              <span className="block truncate font-medium">{member.name || nameFromEmail(member.email) || "Member"}{member.user_id === userId ? " (you)" : ""}</span>
               {member.email ? <span className="block truncate text-xs text-muted-foreground">{member.email}</span> : null}
             </span>
             <span className="flex flex-wrap items-center gap-2">
