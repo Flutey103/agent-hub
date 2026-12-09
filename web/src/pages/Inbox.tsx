@@ -6,6 +6,8 @@ import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
 import { taskFromLoopOutput } from "../../../shared/loop-result"
 import { filterInbox, inboxCounts, inboxSnippet, nextInboxId, sortInbox, type InboxEntry, type InboxFilter } from "../../../shared/inbox"
+import { applyMailQuery, type InboxType, type MailItem, type MailQuery } from "../../../shared/inbox-mail"
+import { InboxMailList } from "@/components/inbox-mail-list"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/input"
@@ -26,6 +28,39 @@ import { cn, usePageTitle } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
 
 const READ_KEY = "agent-hub.inbox-reads"
+const MAIL_KEY = "agent-hub.inbox-mail"
+const VIEW_KEY = "agent-hub.inbox-view"
+
+function savedView(): MailQuery {
+  try {
+    const raw = localStorage.getItem(VIEW_KEY)
+    const parsed = raw ? (JSON.parse(raw) as MailQuery) : {}
+    return { sort: "newest", page: 1, folder: "inbox", ...parsed, pageSize: 8 }
+  } catch {
+    return { sort: "newest", page: 1, pageSize: 8, folder: "inbox" }
+  }
+}
+
+function rowToMail(item: Row): MailItem {
+  const type: InboxType = item.id.startsWith("delivery:") ? "loop_result" : item.id.startsWith("approval:") ? "approval" : item.id.startsWith("task:") || item.id.startsWith("request:") || item.id.startsWith("result:") ? "task" : item.id.startsWith("knowledge:") ? "knowledge" : "message"
+  return {
+    item_key: item.id,
+    item_type: type,
+    subject: item.title,
+    snippet: item.preview,
+    body: item.body,
+    sender_name: item.sender,
+    agent_id: null,
+    loop_id: null,
+    loop_name: null,
+    needs_action: item.pending,
+    outcome: item.status,
+    created_at: item.at || new Date().toISOString(),
+    read_at: item.read ? item.at || new Date().toISOString() : null,
+    starred_at: null,
+    deleted_at: null,
+  }
+}
 const TABS: { id: InboxFilter; label: string }[] = [
   { id: "all", label: "All" },
   { id: "approvals", label: "Approvals" },
@@ -107,7 +142,7 @@ export default function InboxPage() {
   usePageTitle(`Inbox — ${productName}`)
   const paths = usePaths()
   const desktop = useIsDesktop()
-  const { workspaceId } = useWorkspace()
+  const { workspaceId, demo } = useWorkspace()
   const [params, setParams] = useSearchParams()
   const qc = useQueryClient()
   const locked = usePreviewLock()
@@ -191,6 +226,94 @@ export default function InboxPage() {
   const visible = filterInbox(rows, tab)
   const openId = params.get("item")
   const open = rows.find((item) => item.id === openId) ?? null
+  const [mailQuery, setMailQuery] = useState<MailQuery>(savedView)
+  const [selected, setSelected] = useState<string[]>([])
+  const [confirmDelete, setConfirmDelete] = useState<string[] | null>(null)
+  const [confirmEmpty, setConfirmEmpty] = useState(false)
+  const [demoMail, setDemoMail] = useState<MailItem[]>(() => {
+    try {
+      const raw = localStorage.getItem(MAIL_KEY)
+      return raw ? (JSON.parse(raw) as MailItem[]) : []
+    } catch {
+      return []
+    }
+  })
+  useEffect(() => {
+    localStorage.setItem(VIEW_KEY, JSON.stringify(mailQuery))
+  }, [mailQuery])
+  const liveKey = liveRows.map((item) => `${item.id}:${item.pending}:${item.status ?? ""}`).join("|")
+  useEffect(() => {
+    if (!demo) return
+    setDemoMail((current) => {
+      const byKey = new Map(current.map((item) => [item.item_key, item]))
+      let changed = false
+      for (const item of liveRows) {
+        const next = rowToMail(item)
+        const old = byKey.get(next.item_key)
+        const merged = old ? { ...next, read_at: old.read_at, starred_at: old.starred_at, deleted_at: old.deleted_at } : next
+        if (!old || old.subject !== merged.subject || old.needs_action !== merged.needs_action || old.outcome !== merged.outcome) {
+          byKey.set(next.item_key, merged)
+          changed = true
+        }
+      }
+      if (!changed) return current
+      const merged = [...byKey.values()]
+      localStorage.setItem(MAIL_KEY, JSON.stringify(merged))
+      return merged
+    })
+  }, [demo, liveKey, liveRows])
+  const remote = useQuery({
+    queryKey: ["inbox-mail", workspaceId, mailQuery],
+    enabled: !demo,
+    queryFn: () => {
+      const search = new URLSearchParams()
+      if (mailQuery.folder === "trash") search.set("folder", "trash")
+      if (mailQuery.unread) search.set("unread", "1")
+      if (mailQuery.needsAction) search.set("needs_action", "1")
+      if (mailQuery.type) search.set("type", mailQuery.type)
+      if (mailQuery.loopId) search.set("loop", mailQuery.loopId)
+      if (mailQuery.agentId) search.set("agent", mailQuery.agentId)
+      if (mailQuery.from) search.set("from", mailQuery.from)
+      if (mailQuery.to) search.set("to", mailQuery.to)
+      if (mailQuery.q) search.set("q", mailQuery.q)
+      if (mailQuery.sort) search.set("sort", mailQuery.sort)
+      search.set("page", String(mailQuery.page || 1))
+      return serverSend<{ items: MailItem[]; total: number; unread: number; page: number; pages: number }>("GET", `/workspaces/${workspaceId}/inbox?${search}`)
+    },
+  })
+  const localMail = applyMailQuery(demoMail, mailQuery)
+  const mail = demo ? localMail : remote.data ?? { items: [] as MailItem[], total: 0, unread: 0, page: 1, pages: 1 }
+  const openMail = demoMail.find((item) => item.item_key === openId) ?? mail.items.find((item) => item.item_key === openId) ?? null
+
+  function rememberDemo(next: MailItem[]) {
+    localStorage.setItem(MAIL_KEY, JSON.stringify(next))
+    setDemoMail(next)
+  }
+
+  async function changeMail(keys: string[], action: "read" | "unread" | "star" | "unstar" | "delete" | "restore") {
+    if (demo) {
+      const now = new Date().toISOString()
+      const patch = action === "read" ? { read_at: now } : action === "unread" ? { read_at: null } : action === "star" ? { starred_at: now } : action === "unstar" ? { starred_at: null } : action === "delete" ? { deleted_at: now } : { deleted_at: null }
+      rememberDemo(demoMail.map((item) => keys.includes(item.item_key) ? { ...item, ...patch } : item))
+      setSelected([])
+      return
+    }
+    await serverSend("POST", `/workspaces/${workspaceId}/inbox/state`, { action, item_keys: keys })
+    setSelected([])
+    await qc.invalidateQueries({ queryKey: ["inbox-mail"] })
+    await qc.invalidateQueries({ queryKey: ["inbox-summary"] })
+  }
+
+  async function emptyTrash() {
+    if (demo) {
+      rememberDemo(demoMail.filter((item) => !item.deleted_at))
+      setSelected([])
+      return
+    }
+    await serverSend("POST", `/workspaces/${workspaceId}/inbox/state`, { action: "empty_trash", item_keys: [] })
+    setSelected([])
+    await qc.invalidateQueries({ queryKey: ["inbox-mail"] })
+  }
 
   useEffect(() => {
     if (!openId || reads.has(openId) || statuses[openId]) return
@@ -368,53 +491,54 @@ export default function InboxPage() {
 
   return (
     <div>
-      <PageHeader title="Inbox" description="A list of messages and approvals. Open one to read it. J and K move, A approves a task, R asks for changes." />
-      <div className="mb-3 flex gap-2 overflow-x-auto" role="tablist" aria-label="Inbox filters">
-        {TABS.map((item) => (
-          <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={cn("min-h-11 shrink-0 rounded-full border px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", tab === item.id && "border-foreground bg-accent")} onClick={() => show({ tab: item.id, item: null })}>
-            {item.label} ({counts[item.id]})
-          </button>
-        ))}
-      </div>
-      <div className={cn("md:grid md:grid-cols-[minmax(18rem,24rem)_minmax(0,1fr)] md:gap-4", open && !desktop && "hidden")}>
-        <ul className="divide-y overflow-hidden rounded-lg border" aria-label="Inbox">
-          {visible.length === 0 ? <li className="p-4 text-sm text-muted-foreground">Nothing in this tab.</li> : visible.map((item) => (
-            <li key={item.id}>
-              <button type="button" aria-current={open?.id === item.id ? "true" : undefined} className={cn("flex h-16 w-full items-center gap-3 px-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", open?.id === item.id && "bg-accent")} onClick={() => show({ item: item.id })}>
-                <span className="relative shrink-0">
-                  <AgentAvatar name={item.sender} avatarUrl={item.avatarUrl} seed={item.seed} size="md" />
-                  {!item.read ? <span className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-primary" aria-hidden /> : null}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-baseline gap-2">
-                    <span className={cn("min-w-0 flex-1 truncate text-sm", !item.read && "font-semibold")}>{item.title}</span>
-                    <span className="shrink-0 text-xs text-muted-foreground">{item.at ? timeAgo(item.at) : ""}</span>
-                  </span>
-                  <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                    <span className="shrink-0">{item.sender}</span>
-                    <span className="shrink-0 rounded-full border px-1.5">{item.kind === "approval" ? "Approval" : "Message"}</span>
-                    {item.pending ? <span className="shrink-0 rounded-full bg-amber-100 px-1.5 text-amber-950 dark:bg-amber-950 dark:text-amber-100">Action required</span> : null}
-                    {item.status ? <span className="shrink-0 rounded-full bg-muted px-1.5">{item.status}</span> : null}
-                    <span className="truncate">{item.preview}</span>
-                  </span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+      <PageHeader title="Inbox" description="Messages stay here after you act on them. Newest first. J and K move, A approves a task, R asks for changes." />
+      <div className={cn("md:grid md:grid-cols-[minmax(18rem,28rem)_minmax(0,1fr)] md:gap-4", open && !desktop && "hidden")}>
+        <InboxMailList
+          items={mail.items}
+          total={mail.total}
+          page={mail.page}
+          pages={mail.pages}
+          query={mailQuery}
+          onQuery={(next) => { setSelected([]); setMailQuery(next) }}
+          selected={selected}
+          onToggle={(key) => setSelected((current) => current.includes(key) ? current.filter((item) => item !== key) : [...current, key])}
+          onTogglePage={() => {
+            const ids = mail.items.map((item) => item.item_key)
+            const all = ids.every((id) => selected.includes(id))
+            setSelected(all ? selected.filter((id) => !ids.includes(id)) : [...new Set([...selected, ...ids])])
+          }}
+          onOpen={(key) => {
+            show({ item: key })
+            const item = (demo ? demoMail : mail.items).find((row) => row.item_key === key)
+            if (item && !item.read_at) void changeMail([key], "read")
+          }}
+          onRead={(keys, read) => void changeMail(keys, read ? "read" : "unread")}
+          onStar={(key, starred) => void changeMail([key], starred ? "star" : "unstar")}
+          onDelete={(keys) => setConfirmDelete(keys)}
+          onRestore={(keys) => void changeMail(keys, "restore")}
+          onEmpty={() => setConfirmEmpty(true)}
+          loops={[...new Map((demo ? demoMail : mail.items).filter((item) => item.loop_id).map((item) => [item.loop_id, { id: item.loop_id as string, name: item.loop_name || "Loop" }])).values()]}
+          agents={(agents.data ?? []).map((agent) => ({ id: agent.id, name: agent.name }))}
+        />
         <section className="mt-4 hidden min-h-64 rounded-lg border p-4 md:mt-0 md:block" aria-label="Message">
-          {open ? <InboxDetail item={open} busy={busy} note={note} setNote={setNote} onApproveTask={(task) => void approve(task)} onChanges={(task) => { setChangesFor(task); setNote("") }} onDismiss={(task) => void dismissDelivery(task)} onApproveKnowledge={(id) => void approveKnowledge(id)} onDecide={(id, action) => void decideRequest(id, action)} onSeen={(id, part) => void seenRequest(id, part)} onApprovalDone={(id, status) => settle(`approval:${id}`, status)} /> : <p className="text-sm text-muted-foreground">Select a message.</p>}
+          {open ? <InboxDetail item={open} busy={busy} note={note} setNote={setNote} onApproveTask={(task) => void approve(task)} onChanges={(task) => { setChangesFor(task); setNote("") }} onDismiss={(task) => void dismissDelivery(task)} onApproveKnowledge={(id) => void approveKnowledge(id)} onDecide={(id, action) => void decideRequest(id, action)} onSeen={(id, part) => void seenRequest(id, part)} onApprovalDone={(id, status) => settle(`approval:${id}`, status)} /> : openMail ? <StoredMessage item={openMail} /> : <p className="text-sm text-muted-foreground">Select a message.</p>}
         </section>
       </div>
-      {open && !desktop ? (
+      {(open || openMail) && !desktop ? (
         <section aria-label="Message">
           <button type="button" className="mb-3 inline-flex min-h-11 items-center gap-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => show({ item: null })}>
             <ArrowLeft className="size-4" /> Back
           </button>
-          <InboxDetail item={open} busy={busy} note={note} setNote={setNote} onApproveTask={(task) => void approve(task)} onChanges={(task) => { setChangesFor(task); setNote("") }} onDismiss={(task) => void dismissDelivery(task)} onApproveKnowledge={(id) => void approveKnowledge(id)} onDecide={(id, action) => void decideRequest(id, action)} onSeen={(id, part) => void seenRequest(id, part)} onApprovalDone={(id, status) => settle(`approval:${id}`, status)} />
+          {open ? <InboxDetail item={open} busy={busy} note={note} setNote={setNote} onApproveTask={(task) => void approve(task)} onChanges={(task) => { setChangesFor(task); setNote("") }} onDismiss={(task) => void dismissDelivery(task)} onApproveKnowledge={(id) => void approveKnowledge(id)} onDecide={(id, action) => void decideRequest(id, action)} onSeen={(id, part) => void seenRequest(id, part)} onApprovalDone={(id, status) => settle(`approval:${id}`, status)} /> : openMail ? <StoredMessage item={openMail} /> : null}
         </section>
       ) : null}
       {visible.length === 0 && tab === "all" ? <div className="mt-4"><EmptyState title="Nothing is waiting" body="When an assistant needs a decision, it lands here." action={{ label: "Open the board", to: paths.board }} /></div> : null}
+      <ResponsiveDialog open={Boolean(confirmDelete)} onOpenChange={(next) => !next && setConfirmDelete(null)} title="Delete these messages?" description={mailItemsNeedAction(demo ? demoMail : mail.items, confirmDelete ?? []) ? "This only hides them in your inbox. It does not decline or cancel an approval. You can still decide on the Approvals page. You can restore them from Trash." : "They move to Trash. You can restore them. Empty trash removes the copies."}>
+        <Button className="w-full" onClick={() => { const keys = confirmDelete ?? []; setConfirmDelete(null); void changeMail(keys, "delete") }}>Delete</Button>
+      </ResponsiveDialog>
+      <ResponsiveDialog open={confirmEmpty} onOpenChange={setConfirmEmpty} title="Empty trash?" description="This removes every message in Trash. It cannot be undone. Approvals you already decided stay decided.">
+        <Button className="w-full" onClick={() => { setConfirmEmpty(false); void emptyTrash() }}>Empty trash</Button>
+      </ResponsiveDialog>
       <ResponsiveDialog open={Boolean(changesFor)} onOpenChange={(open) => !open && setChangesFor(null)} title="Request changes" description="The task goes back to the assistant with your note.">
         <Textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="What should change?" />
         <Button className="mt-3 w-full" disabled={busy} onClick={() => void sendBack()}>
@@ -422,6 +546,21 @@ export default function InboxPage() {
         </Button>
       </ResponsiveDialog>
     </div>
+  )
+}
+
+function mailItemsNeedAction(items: MailItem[], keys: string[]) {
+  return items.some((item) => keys.includes(item.item_key) && item.needs_action)
+}
+
+function StoredMessage({ item }: { item: MailItem }) {
+  return (
+    <article className="space-y-2">
+      <h2 className="text-lg font-medium">{item.subject}</h2>
+      <p className="text-sm text-muted-foreground">{item.sender_name}{item.outcome ? ` · ${item.outcome}` : ""}{item.needs_action ? " · Needs action" : ""}</p>
+      <p className="text-sm whitespace-pre-wrap">{item.body || item.snippet}</p>
+      {item.needs_action ? <p className="text-sm">Deleting this message does not decide it. The approval stays on the Approvals page.</p> : null}
+    </article>
   )
 }
 
