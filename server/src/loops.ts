@@ -854,6 +854,7 @@ async function openAgentStep(
   else if (previous) parts.push(formatPrevious(previous));
   if (note) parts.push(`--- ${note.label} ---\n${note.text}`);
   if (notes.length) parts.push(`--- Earlier steps ---\n${notes.map((item) => `${item.title}\n${item.summary}`).join("\n\n")}`);
+  const blocked = stepIsBlocked(step);
   const task = must(
     await db
       .from("tasks")
@@ -863,7 +864,10 @@ async function openAgentStep(
         brief: parts.join("\n\n"),
         status: "queued",
         priority: 3,
-        assignee_agent_id: assignee,
+        assignee_agent_id: blocked ? null : assignee,
+        pending_agent_id: blocked ? assignee : null,
+        use_approval_status: blocked ? (step.use_approval_status === "declined" || step.use_approval_status === "revoked" ? "declined" : "pending") : null,
+        use_approval_id: blocked ? step.use_approval_id ?? null : null,
         is_human: false,
         loop_run_id: run.id,
         stage_index: step.position,
@@ -1344,11 +1348,33 @@ export async function respondToLoopApproval(input: { userId: string; workspaceId
     .select("id");
   if (updated.error) throw new HubError(updated.error.message, 500);
   if (!updated.data || (Array.isArray(updated.data) && updated.data.length === 0)) throw new HubError("Not found", 404);
+  if (stepIsBlocked(previous)) {
+    const waiting = await db
+      .from("loop_runs")
+      .update({ waiting_on: "approval", waiting_approval_id: previous.use_approval_id ?? null, status: "running", current_stage: previous.position })
+      .eq("id", run.id)
+      .eq("workspace_id", loop.workspace_id);
+    if (waiting.error) throw new HubError(waiting.error.message, 500);
+    const recorded = await db.from("loop_reworks").insert({
+      workspace_id: input.workspaceId,
+      loop_id: loop.id,
+      loop_run_id: run.id,
+      step_position: previous.position,
+      task_id: null,
+      previous_task_id: approval.previous_task_id,
+      agent_id: previous.agent_id,
+      note: response,
+      created_by: input.userId,
+    });
+    if (recorded.error) throw new HubError(recorded.error.message, 500);
+    await logActivity(input.workspaceId, null, null, "waiting_approval", { approval_id: approval.id, loop: loop.slug, step: previous.position });
+    return { status: "changes_requested" as const, task_id: null, needs_approval: true };
+  }
   const history = approval.previous_task_id ? await checklistHistory(input.workspaceId, approval.previous_task_id) : "";
   const task = await openAgentStep(loop, run, previous, { label: "Sent back", text: history ? `${response}\n\n${history}` : response });
-  await db.from("loop_runs").update({ current_stage: previous.position }).eq("id", run.id).eq("workspace_id", loop.workspace_id);
+  await db.from("loop_runs").update({ current_stage: previous.position, waiting_on: null, waiting_approval_id: null }).eq("id", run.id).eq("workspace_id", loop.workspace_id);
   await logActivity(input.workspaceId, null, task.id, "changes_requested", { approval_id: approval.id });
-  return { status: "changes_requested" as const, task_id: task.id };
+  return { status: "changes_requested" as const, task_id: task.id, needs_approval: false };
 }
 
 export async function attachLoopFile(agent: Agent, input: { task_id: string; filename: string; content_base64: string; media_type: string }) {

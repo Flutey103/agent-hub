@@ -773,8 +773,24 @@ function ApprovalCard({
           items: picks.map((item) => ({ id: item.agent_item_id || item.id, selected: Boolean(item.selected), note: item.note, edited_title: item.edited_title, edited_body: item.edited_body })),
         })
       } else if (checklist) {
-        await serverPost(`/workspaces/${workspaceId}/loop-approvals/${approval.id}/respond`, { response: response.trim() })
-      } else await serverPost(`/workspaces/${workspaceId}/loop-reworks`, { loop_run_id: approval.loop_run_id, step_position: Math.max(0, (approval.step_position ?? 1) - 1), note: response.trim() })
+        const sent = await serverPost<{ needs_approval?: boolean }>(`/workspaces/${workspaceId}/loop-approvals/${approval.id}/respond`, { response: response.trim() })
+        if (sent.needs_approval) {
+          await qc.invalidateQueries({ queryKey: ["loop-approvals"] })
+          await qc.invalidateQueries({ queryKey: ["tasks"] })
+          toast("Waiting on the owner's approval")
+          onDone?.("Waiting on approval")
+          return
+        }
+      } else {
+        const sent = await serverPost<{ needs_approval?: boolean }>(`/workspaces/${workspaceId}/loop-reworks`, { loop_run_id: approval.loop_run_id, step_position: Math.max(0, (approval.step_position ?? 1) - 1), note: response.trim() })
+        if (sent.needs_approval) {
+          await qc.invalidateQueries({ queryKey: ["loop-approvals"] })
+          await qc.invalidateQueries({ queryKey: ["tasks"] })
+          toast("Waiting on the owner's approval")
+          onDone?.("Waiting on approval")
+          return
+        }
+      }
       await qc.invalidateQueries({ queryKey: ["loop-approvals"] })
       await qc.invalidateQueries({ queryKey: ["tasks"] })
       toast(kind === "approve" ? "Approved" : "Sent back to the assistant who did this step")

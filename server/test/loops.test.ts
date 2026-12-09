@@ -115,6 +115,7 @@ test("a loop step is claimed in order, approved in the inbox, and can be sent ba
   assert.equal(memory.rows("tasks").filter((row) => row.assignee_agent_id === GROK).length, 0);
 
   const sent = await respondToLoopApproval({ userId: USER, workspaceId: WS, approvalId: String(approval?.id), response: "Add the price." });
+  if (!sent.task_id) throw new Error("expected a send-back task");
   assert.match(String(memory.rows("tasks").find((row) => row.id === sent.task_id)?.brief), /Add the price/);
   await assert.rejects(
     () => approveLoopApproval({ userId: STRANGER, workspaceId: WS, approvalId: String(approval?.id) }),
