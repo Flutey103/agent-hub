@@ -17,6 +17,8 @@ import { addFileComment, listFileComments, setCommentResolved } from "./file-com
 import { checklistImagesView } from "./checklist-images.js";
 import { listTaskContacts, saveContactDecisions } from "./loop-contacts.js";
 import { listInboxReads, markInboxRead } from "./inbox-reads.js";
+import { deleteInboxItems, emptyInboxTrash, inboxUnreadCount, listInbox, restoreInboxItems, setInboxRead, setInboxStar } from "./inbox-mail.js";
+import { isInboxType, type MailQuery } from "../../shared/inbox-mail.js";
 import { createIssue, listMyIssues } from "./issues.js";
 import { approveLoopApproval, archiveLoop, completeHumanTask, createNamedLoop, dismissLoopDelivery, listLoopDetail, listOpenApprovals, requestLoopDeliveryChanges, requestRework, respondToLoopApproval, reviseLoopStepInstructions, saveLoopSchedule, saveLoopSteps, setLoopPaused, startLoop } from "./loops.js";
 import { decideUseApproval, listAgentDirectory, listUseApprovals } from "./agent-ownership.js";
@@ -567,6 +569,70 @@ api.get("/workspaces/:workspaceId/tasks/:taskId/checklist-images", async (c) => 
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
     return c.json(await checklistImagesView(c.req.param("workspaceId"), c.req.param("taskId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+function mailQuery(url: URL): MailQuery {
+  const type = url.searchParams.get("type") || "";
+  return {
+    folder: url.searchParams.get("folder") === "trash" ? "trash" : "inbox",
+    unread: url.searchParams.get("unread") === "1",
+    needsAction: url.searchParams.get("needs_action") === "1",
+    type: isInboxType(type) ? type : null,
+    loopId: url.searchParams.get("loop") || null,
+    agentId: url.searchParams.get("agent") || null,
+    from: url.searchParams.get("from") || null,
+    to: url.searchParams.get("to") || null,
+    q: url.searchParams.get("q") || "",
+    sort: url.searchParams.get("sort") === "oldest" ? "oldest" : "newest",
+    page: Number(url.searchParams.get("page") || "1"),
+  };
+}
+
+api.get("/workspaces/:workspaceId/inbox", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await listInbox(user.id, c.req.param("workspaceId"), mailQuery(new URL(c.req.url))));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/inbox/summary", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json({ unread: await inboxUnreadCount(user.id, c.req.param("workspaceId")) });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/inbox/state", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  const keys = Array.isArray(body.item_keys) ? body.item_keys.filter((key: unknown): key is string => typeof key === "string") : typeof body.item_key === "string" ? [body.item_key] : [];
+  try {
+    const workspaceId = c.req.param("workspaceId");
+    if (body.action === "read" || body.action === "unread") {
+      const items = [];
+      for (const key of keys) items.push(await setInboxRead(user.id, workspaceId, key, body.action === "read"));
+      return c.json({ items });
+    }
+    if (body.action === "star" || body.action === "unstar") {
+      const items = [];
+      for (const key of keys) items.push(await setInboxStar(user.id, workspaceId, key, body.action === "star"));
+      return c.json({ items });
+    }
+    if (body.action === "delete") return c.json(await deleteInboxItems(user.id, workspaceId, keys));
+    if (body.action === "restore") return c.json(await restoreInboxItems(user.id, workspaceId, keys));
+    if (body.action === "empty_trash") return c.json(await emptyInboxTrash(user.id, workspaceId));
+    return c.json({ error: "Choose an inbox action" }, 400);
   } catch (error) {
     return toolError(c, error);
   }

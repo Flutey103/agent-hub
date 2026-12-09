@@ -9,7 +9,9 @@ import { ReportIssue } from "@/components/report-issue"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/dialog"
 import { supabase } from "@/lib/supabase"
+import { serverSend } from "@/lib/api"
 import { useAgentUseApprovals, useOpenApprovals, useTasks } from "@/lib/queries"
+import { useQuery } from "@tanstack/react-query"
 import { useTheme } from "@/lib/theme"
 import { cn } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
@@ -35,7 +37,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const paths = usePaths()
-  const { demo, email, displayName, basePath, workspace } = useWorkspace()
+  const { demo, email, displayName, basePath, workspace, workspaceId } = useWorkspace()
   const { data: tasks } = useTasks()
   const approvals = useOpenApprovals()
   const useApprovals = useAgentUseApprovals()
@@ -43,9 +45,15 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { resolved, setTheme } = useTheme()
   const [menu, setMenu] = useState(false)
   const [palette, setPalette] = useState(false)
-  const needsYou =
+  const summary = useQuery({
+    queryKey: ["inbox-summary", workspaceId, demo],
+    enabled: !demo,
+    queryFn: () => serverSend<{ unread: number }>("GET", `/workspaces/${workspaceId}/inbox/summary`),
+  })
+  const waitingCount =
     (tasks?.filter((task) => !task.archived_at && (task.status === "awaiting_human" || (task.status === "in_review" && task.requires_review) || ((task.abandoned_count ?? 0) >= 3 && !["done", "cancelled", "failed"].includes(task.status)))).length ?? 0) +
     (approvals.data?.length ?? 0)
+  const needsYou = demo ? waitingCount : summary.data?.unread ?? waitingCount
   const pathFor = (id: string) => paths[id as keyof typeof paths] as string
 
   useEffect(() => {

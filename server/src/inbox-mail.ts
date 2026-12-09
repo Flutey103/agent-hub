@@ -1,0 +1,392 @@
+import { applyMailQuery, trashExpired, type InboxType, type MailItem, type MailQuery } from "../../shared/inbox-mail.js";
+import { inboxSnippet } from "../../shared/inbox.js";
+import { db, HubError } from "./db.js";
+import { requireMembership } from "./tenant.js";
+
+const KEY = /^[\w:.-]{1,200}$/;
+
+interface Stored extends MailItem {
+  user_id: string;
+  workspace_id: string;
+}
+
+function asType(value: unknown): InboxType {
+  if (value === "loop_result" || value === "approval" || value === "task" || value === "contacts" || value === "knowledge" || value === "message") return value;
+  return "message";
+}
+
+function text(value: unknown, max = 4000): string {
+  return String(value ?? "").trim().slice(0, max);
+}
+
+export async function syncInbox(userId: string, workspaceId: string): Promise<void> {
+  await requireMembership(userId, workspaceId);
+  const drafts = await collectInbox(userId, workspaceId);
+  const existing = await db.from("inbox_reads").select("*").eq("user_id", userId).eq("workspace_id", workspaceId);
+  if (existing.error) throw new HubError(existing.error.message, 500);
+  const byKey = new Map(((existing.data ?? []) as Stored[]).map((row) => [row.item_key, row]));
+  for (const draft of drafts) {
+    const prior = byKey.get(draft.item_key);
+    if (!prior) {
+      const inserted = await db.from("inbox_reads").insert({
+        user_id: userId,
+        workspace_id: workspaceId,
+        item_key: draft.item_key,
+        read_at: null,
+        created_at: draft.created_at,
+        subject: draft.subject,
+        snippet: draft.snippet,
+        body: draft.body,
+        sender_name: draft.sender_name,
+        item_type: draft.item_type,
+        needs_action: draft.needs_action,
+        outcome: draft.outcome,
+        agent_id: draft.agent_id,
+        loop_id: draft.loop_id,
+        loop_name: draft.loop_name,
+      });
+      if (inserted.error) throw new HubError(inserted.error.message, 500);
+      continue;
+    }
+    const updated = await db.from("inbox_reads").update({
+      subject: draft.subject,
+      snippet: draft.snippet,
+      body: draft.body,
+      sender_name: draft.sender_name,
+      item_type: draft.item_type,
+      needs_action: draft.needs_action,
+      outcome: draft.outcome,
+      agent_id: draft.agent_id,
+      loop_id: draft.loop_id,
+      loop_name: draft.loop_name,
+    }).eq("user_id", userId).eq("workspace_id", workspaceId).eq("item_key", draft.item_key);
+    if (updated.error) throw new HubError(updated.error.message, 500);
+  }
+}
+
+async function rowsFor(userId: string, workspaceId: string): Promise<MailItem[]> {
+  const listed = await db.from("inbox_reads").select("*").eq("user_id", userId).eq("workspace_id", workspaceId);
+  if (listed.error) throw new HubError(listed.error.message, 500);
+  const now = new Date();
+  const rows = (listed.data ?? []) as Stored[];
+  for (const row of rows) {
+    if (row.deleted_at && trashExpired(row.deleted_at, now)) {
+      const removed = await db.from("inbox_reads").delete().eq("user_id", userId).eq("workspace_id", workspaceId).eq("item_key", row.item_key);
+      if (removed.error) throw new HubError(removed.error.message, 500);
+    }
+  }
+  const fresh = await db.from("inbox_reads").select("*").eq("user_id", userId).eq("workspace_id", workspaceId);
+  if (fresh.error) throw new HubError(fresh.error.message, 500);
+  return ((fresh.data ?? []) as Stored[]).map(present);
+}
+
+function present(row: Stored): MailItem {
+  return {
+    item_key: row.item_key,
+    item_type: asType(row.item_type),
+    subject: row.subject || row.item_key,
+    snippet: row.snippet || "",
+    body: row.body || "",
+    sender_name: row.sender_name || "Agent Hub",
+    agent_id: row.agent_id ?? null,
+    loop_id: row.loop_id ?? null,
+    loop_name: row.loop_name ?? null,
+    needs_action: Boolean(row.needs_action),
+    outcome: row.outcome ?? null,
+    created_at: row.created_at || new Date(0).toISOString(),
+    read_at: row.read_at ?? null,
+    starred_at: row.starred_at ?? null,
+    deleted_at: row.deleted_at ?? null,
+  };
+}
+
+export async function listInbox(userId: string, workspaceId: string, query: MailQuery) {
+  await syncInbox(userId, workspaceId);
+  const items = await rowsFor(userId, workspaceId);
+  return applyMailQuery(items, query);
+}
+
+export async function inboxUnreadCount(userId: string, workspaceId: string): Promise<number> {
+  await syncInbox(userId, workspaceId);
+  const items = await rowsFor(userId, workspaceId);
+  return items.filter((item) => !item.deleted_at && !item.read_at).length;
+}
+
+async function loadOwn(userId: string, workspaceId: string, itemKey: string): Promise<Stored> {
+  await requireMembership(userId, workspaceId);
+  const key = itemKey.trim();
+  if (!KEY.test(key)) throw new HubError("That inbox item is not valid", 400);
+  const found = await db.from("inbox_reads").select("*").eq("user_id", userId).eq("workspace_id", workspaceId).eq("item_key", key).maybeSingle();
+  if (found.error) throw new HubError(found.error.message, 500);
+  if (!found.data) throw new HubError("Not found", 404);
+  return found.data as Stored;
+}
+
+export async function setInboxRead(userId: string, workspaceId: string, itemKey: string, read: boolean) {
+  const row = await loadOwn(userId, workspaceId, itemKey);
+  const readAt = read ? row.read_at || new Date().toISOString() : null;
+  const updated = await db.from("inbox_reads").update({ read_at: readAt }).eq("user_id", userId).eq("workspace_id", workspaceId).eq("item_key", row.item_key);
+  if (updated.error) throw new HubError(updated.error.message, 500);
+  return { item_key: row.item_key, read_at: readAt };
+}
+
+export async function setInboxStar(userId: string, workspaceId: string, itemKey: string, starred: boolean) {
+  const row = await loadOwn(userId, workspaceId, itemKey);
+  const starredAt = starred ? row.starred_at || new Date().toISOString() : null;
+  const updated = await db.from("inbox_reads").update({ starred_at: starredAt }).eq("user_id", userId).eq("workspace_id", workspaceId).eq("item_key", row.item_key);
+  if (updated.error) throw new HubError(updated.error.message, 500);
+  return { item_key: row.item_key, starred_at: starredAt };
+}
+
+/** Hides the inbox copy. Does not approve, decline, or cancel the underlying work. */
+export async function deleteInboxItems(userId: string, workspaceId: string, itemKeys: string[]) {
+  const now = new Date().toISOString();
+  const keys = [];
+  for (const itemKey of itemKeys) {
+    const row = await loadOwn(userId, workspaceId, itemKey);
+    const updated = await db.from("inbox_reads").update({ deleted_at: row.deleted_at || now }).eq("user_id", userId).eq("workspace_id", workspaceId).eq("item_key", row.item_key);
+    if (updated.error) throw new HubError(updated.error.message, 500);
+    keys.push(row.item_key);
+  }
+  return { deleted: keys };
+}
+
+export async function restoreInboxItems(userId: string, workspaceId: string, itemKeys: string[]) {
+  const keys = [];
+  for (const itemKey of itemKeys) {
+    const row = await loadOwn(userId, workspaceId, itemKey);
+    const updated = await db.from("inbox_reads").update({ deleted_at: null }).eq("user_id", userId).eq("workspace_id", workspaceId).eq("item_key", row.item_key);
+    if (updated.error) throw new HubError(updated.error.message, 500);
+    keys.push(row.item_key);
+  }
+  return { restored: keys };
+}
+
+export async function emptyInboxTrash(userId: string, workspaceId: string) {
+  await requireMembership(userId, workspaceId);
+  const listed = await db.from("inbox_reads").select("item_key, deleted_at").eq("user_id", userId).eq("workspace_id", workspaceId);
+  if (listed.error) throw new HubError(listed.error.message, 500);
+  const doomed = ((listed.data ?? []) as { item_key: string; deleted_at?: string | null }[]).filter((row) => row.deleted_at);
+  for (const row of doomed) {
+    const removed = await db.from("inbox_reads").delete().eq("user_id", userId).eq("workspace_id", workspaceId).eq("item_key", row.item_key);
+    if (removed.error) throw new HubError(removed.error.message, 500);
+  }
+  return { removed: doomed.length };
+}
+
+interface Draft extends MailItem {}
+
+async function collectInbox(userId: string, workspaceId: string): Promise<Draft[]> {
+  const agents = await db.from("agents").select("id, name, owner_user_id").eq("workspace_id", workspaceId);
+  if (agents.error) throw new HubError(agents.error.message, 500);
+  const agentRows = (agents.data ?? []) as { id: string; name?: string; owner_user_id?: string | null }[];
+  const agentName = new Map(agentRows.map((agent) => [agent.id, agent.name || "Assistant"]));
+  const loops = await db.from("loops").select("id, name").eq("workspace_id", workspaceId);
+  if (loops.error) throw new HubError(loops.error.message, 500);
+  const loopName = new Map(((loops.data ?? []) as { id: string; name?: string }[]).map((loop) => [loop.id, loop.name || "Loop"]));
+  const runs = await db.from("loop_runs").select("id, loop_id").eq("workspace_id", workspaceId);
+  if (runs.error) throw new HubError(runs.error.message, 500);
+  const runLoop = new Map(((runs.data ?? []) as { id: string; loop_id?: string }[]).map((run) => [run.id, run.loop_id || null]));
+  const tasks = await db.from("tasks").select("id, title, brief, result_summary, status, system_kind, review_mode, assignee_agent_id, completed_by_agent_id, loop_run_id, updated_at, created_at, requires_review, archived_at, abandoned_count, expected_output").eq("workspace_id", workspaceId);
+  if (tasks.error) throw new HubError(tasks.error.message, 500);
+  const taskRows = ((tasks.data ?? []) as Record<string, unknown>[]).filter((task) => !task.archived_at);
+  const approvals = await db.from("loop_approvals").select("id, loop_id, status, summary, created_at, resolved_at, agent_id, previous_task_id").eq("workspace_id", workspaceId);
+  if (approvals.error) throw new HubError(approvals.error.message, 500);
+  const useApprovals = await db.from("agent_use_approvals").select("id, agent_id, owner_user_id, requester_user_id, status, title, created_at, kind, loop_id, decline_reason").eq("workspace_id", workspaceId);
+  if (useApprovals.error) throw new HubError(useApprovals.error.message, 500);
+  const documents = await db.from("knowledge_documents").select("id, title").eq("workspace_id", workspaceId);
+  if (documents.error) throw new HubError(documents.error.message, 500);
+  const documentTitle = new Map(((documents.data ?? []) as { id: string; title?: string }[]).map((document) => [document.id, document.title || "Knowledge"]));
+  const knowledge = await db.from("knowledge_versions").select("id, document_id, summary, status, created_at, created_by_agent").eq("workspace_id", workspaceId);
+  if (knowledge.error) throw new HubError(knowledge.error.message, 500);
+  const notices = await db.from("agent_service_notices").select("id, agent_id, headline, body, created_at").eq("workspace_id", workspaceId);
+  if (notices.error) throw new HubError(notices.error.message, 500);
+  const requests = await db.from("agent_task_requests").select("id, title, brief, status, target_agent_id, requester_user_id, target_owner_id, note, created_at, result_seen_at").eq("workspace_id", workspaceId);
+  if (requests.error) throw new HubError(requests.error.message, 500);
+
+  const drafts: Draft[] = [];
+  const push = (draft: Draft) => {
+    drafts.push({ ...draft, snippet: inboxSnippet(draft.snippet || draft.body || draft.subject) });
+  };
+  const sender = (agentId: unknown) => agentName.get(String(agentId || "")) || "Assistant";
+
+  for (const task of taskRows.slice(0, 200)) {
+    const delivery = task.system_kind === "loop_delivery";
+    const waiting = task.status === "awaiting_human" || (task.status === "in_review" && task.requires_review);
+    const stalled = Number(task.abandoned_count || 0) >= 3 && !["done", "cancelled", "failed"].includes(String(task.status));
+    if (!delivery && !waiting && task.status !== "done" && !stalled) continue;
+    const loopId = runLoop.get(String(task.loop_run_id || "")) || null;
+    const agentId = String(task.completed_by_agent_id || task.assignee_agent_id || "") || null;
+    const when = String(task.updated_at || task.created_at || new Date().toISOString());
+    if (delivery) {
+      const readOnly = task.review_mode === "read";
+      push({
+        item_key: `delivery:${task.id}`,
+        item_type: "loop_result",
+        subject: text(task.title, 200) || "Loop result",
+        snippet: text(task.result_summary || task.brief, 240),
+        body: text(task.brief || task.result_summary, 8000),
+        sender_name: sender(agentId),
+        agent_id: agentId,
+        loop_id: loopId,
+        loop_name: loopId ? loopName.get(loopId) || null : null,
+        needs_action: task.status === "awaiting_human" && !readOnly,
+        outcome: task.status === "awaiting_human" ? null : text(task.status, 40),
+        created_at: when,
+        read_at: null,
+        starred_at: null,
+        deleted_at: null,
+      });
+      continue;
+    }
+    if (waiting || task.status === "done") {
+      push({
+        item_key: `task:${task.id}`,
+        item_type: "task",
+        subject: text(task.title, 200) || "Task",
+        snippet: text(task.result_summary || task.brief, 240),
+        body: text(task.brief || task.result_summary, 8000),
+        sender_name: sender(agentId),
+        agent_id: agentId,
+        loop_id: loopId,
+        loop_name: loopId ? loopName.get(loopId) || null : null,
+        needs_action: Boolean(waiting),
+        outcome: waiting ? null : "done",
+        created_at: when,
+        read_at: null,
+        starred_at: null,
+        deleted_at: null,
+      });
+    }
+    if (stalled) {
+      push({
+        item_key: `stalled:${task.id}`,
+        item_type: "message",
+        subject: text(task.title, 200) || "Needs a look",
+        snippet: `Claimed and not finished ${task.abandoned_count} times.`,
+        body: text(task.brief, 8000),
+        sender_name: sender(agentId),
+        agent_id: agentId,
+        loop_id: loopId,
+        loop_name: loopId ? loopName.get(loopId) || null : null,
+        needs_action: false,
+        outcome: null,
+        created_at: when,
+        read_at: null,
+        starred_at: null,
+        deleted_at: null,
+      });
+    }
+  }
+
+  for (const approval of ((approvals.data ?? []) as Record<string, unknown>[]).slice(0, 200)) {
+    const open = approval.status === "open";
+    const contacts = taskRows.some((task) => task.id === approval.previous_task_id && task.expected_output === "contacts");
+    const loopId = String(approval.loop_id || "") || null;
+    push({
+      item_key: `approval:${approval.id}`,
+      item_type: contacts ? "contacts" : "approval",
+      subject: loopId ? loopName.get(loopId) || "Loop approval" : "Loop approval",
+      snippet: text(approval.summary, 240),
+      body: text(approval.summary, 8000),
+      sender_name: sender(approval.agent_id),
+      agent_id: String(approval.agent_id || "") || null,
+      loop_id: loopId,
+      loop_name: loopId ? loopName.get(loopId) || null : null,
+      needs_action: open,
+      outcome: open ? null : text(approval.status, 40),
+      created_at: String(approval.created_at || approval.resolved_at || new Date().toISOString()),
+      read_at: null,
+      starred_at: null,
+      deleted_at: null,
+    });
+  }
+
+  for (const approval of ((useApprovals.data ?? []) as Record<string, unknown>[]).slice(0, 200)) {
+    if (approval.owner_user_id !== userId && approval.requester_user_id !== userId) continue;
+    const pending = approval.status === "pending";
+    push({
+      item_key: `use:${approval.id}`,
+      item_type: "approval",
+      subject: text(approval.title, 200) || "Assistant approval",
+      snippet: text(approval.decline_reason || approval.title, 240),
+      body: text(approval.title, 8000),
+      sender_name: sender(approval.agent_id),
+      agent_id: String(approval.agent_id || "") || null,
+      loop_id: String(approval.loop_id || "") || null,
+      loop_name: approval.loop_id ? loopName.get(String(approval.loop_id)) || null : null,
+      needs_action: pending && approval.owner_user_id === userId,
+      outcome: pending ? null : text(approval.status, 40),
+      created_at: String(approval.created_at || new Date().toISOString()),
+      read_at: null,
+      starred_at: null,
+      deleted_at: null,
+    });
+  }
+
+  for (const version of ((knowledge.data ?? []) as Record<string, unknown>[]).filter((row) => row.status === "pending" || row.status === "current" || row.status === "rejected").slice(0, 100)) {
+    push({
+      item_key: `knowledge:${version.id}`,
+      item_type: "knowledge",
+      subject: text(documentTitle.get(String(version.document_id || "")) || version.summary, 200) || "Knowledge",
+      snippet: text(version.summary, 240),
+      body: text(version.summary, 8000),
+      sender_name: sender(version.created_by_agent),
+      agent_id: String(version.created_by_agent || "") || null,
+      loop_id: null,
+      loop_name: null,
+      needs_action: version.status === "pending",
+      outcome: version.status === "pending" ? null : text(version.status, 40),
+      created_at: String(version.created_at || new Date().toISOString()),
+      read_at: null,
+      starred_at: null,
+      deleted_at: null,
+    });
+  }
+
+  for (const notice of ((notices.data ?? []) as Record<string, unknown>[]).slice(0, 50)) {
+    push({
+      item_key: `checkin:${notice.id}`,
+      item_type: "message",
+      subject: text(notice.headline, 200) || "Check-in",
+      snippet: text(notice.body, 240),
+      body: text(notice.body, 8000),
+      sender_name: sender(notice.agent_id),
+      agent_id: String(notice.agent_id || "") || null,
+      loop_id: null,
+      loop_name: null,
+      needs_action: false,
+      outcome: null,
+      created_at: String(notice.created_at || new Date().toISOString()),
+      read_at: null,
+      starred_at: null,
+      deleted_at: null,
+    });
+  }
+
+  for (const request of ((requests.data ?? []) as Record<string, unknown>[]).slice(0, 100)) {
+    const mine = request.target_owner_id === userId;
+    const asked = request.requester_user_id === userId;
+    if (!mine && !asked) continue;
+    const pending = request.status === "pending";
+    push({
+      item_key: mine && pending ? `request:${request.id}` : `result:${request.id}`,
+      item_type: "task",
+      subject: text(request.title, 200) || "Task request",
+      snippet: text(request.brief || request.note, 240),
+      body: text(request.brief || request.note, 8000),
+      sender_name: sender(request.target_agent_id),
+      agent_id: String(request.target_agent_id || "") || null,
+      loop_id: null,
+      loop_name: null,
+      needs_action: Boolean(mine && pending),
+      outcome: pending ? null : text(request.status, 40),
+      created_at: String(request.created_at || new Date().toISOString()),
+      read_at: null,
+      starred_at: null,
+      deleted_at: null,
+    });
+  }
+
+  return drafts;
+}
