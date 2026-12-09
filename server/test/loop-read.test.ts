@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { taskFromLoopOutput } from "../../shared/loop-result.js";
 import { setDbForTests } from "../src/db.js";
-import { advanceLoop, approveLoopApproval, completeHumanTask, saveLoopSteps } from "../src/loops.js";
+import { advanceLoop, approveLoopApproval, completeHumanTask, reviseLoopStepInstructions, saveLoopSteps } from "../src/loops.js";
 import { approveTaskRequest, createHumanTask } from "../src/task-requests.js";
 import type { Task } from "../src/types.js";
 import { MemoryDb } from "./memory-db.js";
@@ -122,6 +122,29 @@ test("a just-read step in the middle shows its output and starts the next step",
     assert.equal(note?.status, "awaiting_human");
     const next = memory.rows("tasks").find((row) => row.stage_index === 2 && row.status === "queued");
     assert.ok(next);
+  } finally {
+    setDbForTests(null);
+  }
+});
+
+test("an instruction edit only notes a run that belongs to the loop", async () => {
+  const memory = new MemoryDb();
+  setDbForTests(memory.client() as never);
+  try {
+    seed(memory);
+    const other = "99999999-9999-4999-8999-999999999999";
+    memory.rows("loops").push({ id: other, workspace_id: WS, name: "Other", slug: "other", is_active: true, archived_at: null });
+    memory.rows("loop_runs").push({ id: "run-other", workspace_id: WS, loop_id: other, status: "running" });
+    memory.rows("loop_steps").push({ id: "step-0", workspace_id: WS, loop_id: LOOP, position: 0, kind: "agent", title: "Draft", instructions: "Write the note.", agent_id: AGENT, expected_output: "brief" });
+    await assert.rejects(
+      () => reviseLoopStepInstructions({ userId: JORDAN, workspaceId: WS, loopId: LOOP, position: 0, instructions: "Name the source.", loopRunId: "run-other" }),
+      (error: unknown) => error instanceof Error && error.message === "Not found",
+    );
+    assert.equal(memory.rows("loop_steps")[0]?.instructions, "Write the note.");
+    assert.equal(memory.rows("loop_reworks").length, 0);
+    const saved = await reviseLoopStepInstructions({ userId: JORDAN, workspaceId: WS, loopId: LOOP, position: 0, instructions: "Name the source.", loopRunId: RUN });
+    assert.equal(saved.changed, true);
+    assert.equal(memory.rows("loop_reworks")[0]?.loop_run_id, RUN);
   } finally {
     setDbForTests(null);
   }

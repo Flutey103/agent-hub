@@ -67,6 +67,7 @@ test("editing another member's loop step asks for approval again", async () => {
       { id: SAM_AGENT, workspace_id: WS, name: "Researcher", is_active: true, created_by: SAM, owner_user_id: SAM },
     );
     memory.rows("loops").push({ id: LOOP, workspace_id: WS, name: "Weekly", slug: "weekly", is_active: true, archived_at: null });
+    memory.rows("loop_runs").push({ id: "run-1", workspace_id: WS, loop_id: LOOP, status: "running" });
     memory.rows("loop_steps").push({
       id: "step-1",
       workspace_id: WS,

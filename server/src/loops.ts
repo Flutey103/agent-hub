@@ -1176,6 +1176,12 @@ export async function reviseLoopStepInstructions(input: {
   const step = steps.find((item) => item.position === input.position && item.kind === "agent");
   if (!step) throw new HubError("Not found", 404);
   if ((step.instructions ?? "") === instructions) return { changed: false, needs_approval: false };
+  if (input.loopRunId) {
+    const run = await db.from("loop_runs").select("id, loop_id").eq("id", input.loopRunId).eq("workspace_id", input.workspaceId).maybeSingle();
+    if (run.error) throw new HubError(run.error.message, 500);
+    const row = run.data as { id?: string; loop_id?: string } | null;
+    if (!row || row.loop_id !== input.loopId) throw new HubError("Not found", 404);
+  }
   const drafted = steps.map((item) => (item.id === step.id ? { ...item, instructions } : item));
   const gates = await prepareLoopStepApprovals({
     userId: input.userId,
