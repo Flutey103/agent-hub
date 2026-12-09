@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react"
 import { Link, Navigate, useSearchParams } from "react-router-dom"
 import { productName } from "../../../shared/brand"
+import { cleanDisplayName, displayNameError } from "../../../shared/display-name"
 import { Button } from "@/components/ui/button"
 import { Field, Input } from "@/components/ui/input"
 import { checkEmailConfirm, signUpErrorMessage } from "@/lib/auth-copy"
@@ -29,6 +30,7 @@ function SignUpForm() {
   usePageTitle(`Create an account — ${productName}`)
   const [params] = useSearchParams()
   const next = safeNext(params.get("next"))
+  const [name, setName] = useState("")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [confirm, setConfirm] = useState("")
@@ -40,6 +42,11 @@ function SignUpForm() {
     event.preventDefault()
     setError(null)
     setNotice(null)
+    const nameError = displayNameError(name)
+    if (nameError) {
+      setError(nameError)
+      return
+    }
     if (password.length < 8) {
       setError("Use at least 8 characters.")
       return
@@ -56,7 +63,7 @@ function SignUpForm() {
     const { data, error: signError } = await supabase.auth.signUp({
       email,
       password,
-      options: { emailRedirectTo: authEmailRedirect(next) },
+      options: { emailRedirectTo: authEmailRedirect(next), data: { full_name: cleanDisplayName(name) } },
     })
     setBusy(false)
     if (signError) {
@@ -77,6 +84,9 @@ function SignUpForm() {
   return (
     <AuthLayout title="Create an account" subtitle="Early access may be closed. If it is, the form will say so.">
       <form className="space-y-3" onSubmit={submit}>
+        <Field label="Name">
+          <Input autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} required maxLength={80} />
+        </Field>
         <Field label="Email">
           <Input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required />
         </Field>

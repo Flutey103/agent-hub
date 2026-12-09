@@ -1,4 +1,5 @@
 import { textSnippet, type ApprovalPerson, type ApprovalView } from "../../shared/approval-display.js";
+import { nameFromEmail } from "../../shared/display-name.js";
 import { db, HubError } from "./db.js";
 import { requireMembership } from "./tenant.js";
 
@@ -133,6 +134,14 @@ function personName(email: string | null, meta: Record<string, unknown>): string
 async function loadPeople(ids: string[]): Promise<Map<string, ApprovalPerson>> {
   const wanted = [...new Set(ids.filter(Boolean))];
   const map = new Map<string, ApprovalPerson>();
+  const profiles = wanted.length ? await db.from("profiles").select("user_id, display_name").in("user_id", wanted) : { data: [], error: null };
+  const profileName = new Map<string, string>();
+  if (!profiles.error) {
+    for (const row of (profiles.data ?? []) as { user_id?: string; display_name?: string | null }[]) {
+      const name = row.display_name?.trim();
+      if (row.user_id && name) profileName.set(row.user_id, name);
+    }
+  }
   let users: ListedUser[] = [];
   try {
     const listed = await db.auth.admin.listUsers({ page: 1, perPage: 1000 });
@@ -144,7 +153,8 @@ async function loadPeople(ids: string[]): Promise<Map<string, ApprovalPerson>> {
     const user = users.find((row) => row.id === id);
     const meta = user?.user_metadata ?? {};
     const avatar = typeof meta.avatar_url === "string" ? meta.avatar_url : typeof meta.picture === "string" ? meta.picture : null;
-    map.set(id, { id, name: personName(user?.email ?? null, meta), email: user?.email ?? null, avatar_url: avatar });
+    const email = user?.email ?? null;
+    map.set(id, { id, name: profileName.get(id) || personName(email, meta) || nameFromEmail(email) || "Member", email, avatar_url: avatar });
   }
   return map;
 }

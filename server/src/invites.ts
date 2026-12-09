@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { safeNext } from "../../shared/invite-redirect.js";
+import { nameFromEmail } from "../../shared/display-name.js";
 import { db, HubError } from "./db.js";
 import { env } from "./env.js";
 import { requireWorkspaceAdmin } from "./tenant.js";
@@ -299,11 +300,20 @@ export async function listPeople(userId: string, workspaceId: string) {
   const listed = await db.auth.admin.listUsers({ page: 1, perPage: 200 });
   if (listed.error) throw new HubError(listed.error.message, 500);
   const byId = new Map((listed.data.users ?? []).map((user) => [user.id, user]));
+  const profiles = await db.from("profiles").select("user_id, display_name").in("user_id", rows.map((row) => row.user_id));
+  const profileName = new Map<string, string>();
+  if (!profiles.error) {
+    for (const row of (profiles.data ?? []) as { user_id?: string; display_name?: string | null }[]) {
+      const name = row.display_name?.trim();
+      if (row.user_id && name) profileName.set(row.user_id, name);
+    }
+  }
   return {
     people: rows.map((row) => {
       const user = byId.get(row.user_id);
       const meta = (user?.user_metadata ?? {}) as { full_name?: string; name?: string };
-      return { user_id: row.user_id, email: user?.email ?? null, name: meta.full_name || meta.name || null, role: row.role };
+      const email = user?.email ?? null;
+      return { user_id: row.user_id, email, name: profileName.get(row.user_id) || meta.full_name || meta.name || nameFromEmail(email), role: row.role };
     }),
   };
 }

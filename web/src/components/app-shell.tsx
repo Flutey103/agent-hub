@@ -2,6 +2,7 @@ import { BarChart3, Bot, ClipboardList, Home, Inbox, Library, LogOut, Menu, Moon
 import { useEffect, useState, type ReactNode } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { productName } from "../../../shared/brand"
+import { nameFromEmail } from "../../../shared/display-name"
 import { ApprovalNavMenu } from "@/components/approval-card"
 import { CommandPalette } from "@/components/command-palette"
 import { ReportIssue } from "@/components/report-issue"
@@ -34,7 +35,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const paths = usePaths()
-  const { demo, email, basePath, workspace } = useWorkspace()
+  const { demo, email, displayName, basePath, workspace } = useWorkspace()
   const { data: tasks } = useTasks()
   const approvals = useOpenApprovals()
   const useApprovals = useAgentUseApprovals()
@@ -100,6 +101,12 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </aside>
       <div className="md:pl-60">
+        {!demo && !displayName ? (
+          <div className="bg-amber-100 px-4 py-2 text-center text-xs text-amber-950 dark:bg-amber-950 dark:text-amber-100">
+            Add your name so people know who you are{email ? `. Until then you appear as ${nameFromEmail(email) ?? "your email"}` : ""}.{" "}
+            <button type="button" className="underline" onClick={() => navigate(paths.settings)}>Open settings</button>
+          </div>
+        ) : null}
         {demo ? (
           <div className="bg-amber-100 px-4 py-2 text-center text-xs text-amber-950 dark:bg-amber-950 dark:text-amber-100">
             Sample workspace for {productName}. Nothing you change here is saved.
