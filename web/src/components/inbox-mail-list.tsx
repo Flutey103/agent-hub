@@ -1,7 +1,7 @@
 import { Mail, MailOpen, RotateCcw, Star, Trash2 } from "lucide-react"
 import type { ReactNode } from "react"
 import { inboxSnippet } from "../../../shared/inbox"
-import { INBOX_TYPES, type InboxType, type MailItem, type MailQuery } from "../../../shared/inbox-mail"
+import { inboxListPlaceholder, INBOX_TYPES, type InboxType, type MailItem, type MailQuery } from "../../../shared/inbox-mail"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/menu"
@@ -35,6 +35,7 @@ export function InboxMailList({
   onEmpty,
   loops,
   agents,
+  error = null,
 }: {
   items: MailItem[]
   total: number
@@ -53,6 +54,7 @@ export function InboxMailList({
   onEmpty: () => void
   loops: { id: string; name: string }[]
   agents: { id: string; name: string }[]
+  error?: string | null
 }) {
   const trash = query.folder === "trash"
   const pageIds = items.map((item) => item.item_key)
@@ -118,10 +120,10 @@ export function InboxMailList({
       <div className="overflow-hidden rounded-lg border">
         <div className="flex min-h-11 items-center gap-2 border-b px-3 text-xs text-muted-foreground">
           <input type="checkbox" className="size-4" checked={allOnPage} onChange={onTogglePage} aria-label="Select every message on this page" />
-          <span>{total === 0 ? "No messages" : `${(page - 1) * (query.pageSize ?? 25) + (items.length ? 1 : 0)}–${(page - 1) * (query.pageSize ?? 25) + items.length} of ${total}`}</span>
+          <span>{error ? "Could not load the inbox" : total === 0 ? "No messages" : `${(page - 1) * (query.pageSize ?? 25) + (items.length ? 1 : 0)}–${(page - 1) * (query.pageSize ?? 25) + items.length} of ${total}`}</span>
         </div>
         <ul aria-label="Inbox">
-          {items.length === 0 ? <li className="p-4 text-sm text-muted-foreground">{trash ? "Trash is empty." : "Nothing matches."}</li> : items.map((item) => {
+          {items.length === 0 ? <li className="p-4 text-sm text-muted-foreground">{inboxListPlaceholder(error, trash)}</li> : items.map((item) => {
             const unread = !item.read_at
             return (
               <li key={item.item_key} className="group border-b last:border-b-0">
