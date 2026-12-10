@@ -3,6 +3,7 @@ import { applyMailQuery, inboxActionCount, trashExpired, type InboxType, type Ma
 import { inboxSnippet } from "../../shared/inbox.js";
 import { inboxMessageBody, inboxOutputHref, stripInboxMarkdown } from "../../shared/inbox-summary.js";
 import { db, HubError } from "./db.js";
+import { REWORK_MARKER, STALE_MARKER } from "../../shared/rework.js";
 import { loadApprovalAccess } from "./step-reviewers.js";
 import { requireMembership } from "./tenant.js";
 
@@ -213,7 +214,7 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
   const runs = await db.from("loop_runs").select("id, loop_id").eq("workspace_id", workspaceId);
   if (runs.error) throw new HubError(runs.error.message, 500);
   const runLoop = new Map(((runs.data ?? []) as { id: string; loop_id?: string }[]).map((run) => [run.id, run.loop_id || null]));
-  const tasks = await db.from("tasks").select("id, title, brief, result_summary, status, system_kind, review_mode, assignee_agent_id, completed_by_agent_id, loop_run_id, stage_index, updated_at, created_at, requires_review, archived_at, abandoned_count, expected_output, created_by, owner_scope_user_id").eq("workspace_id", workspaceId);
+  const tasks = await db.from("tasks").select("id, title, brief, result_summary, status, system_kind, review_mode, assignee_agent_id, completed_by_agent_id, loop_run_id, stage_index, updated_at, created_at, requires_review, archived_at, abandoned_count, expected_output, created_by, owner_scope_user_id, last_release_reason").eq("workspace_id", workspaceId);
   if (tasks.error) throw new HubError(tasks.error.message, 500);
   const taskRows = ((tasks.data ?? []) as Record<string, unknown>[]).filter((task) => !task.archived_at);
   const approvals = await db.from("loop_approvals").select("id, loop_id, status, summary, created_at, resolved_at, agent_id, previous_task_id").eq("workspace_id", workspaceId);
@@ -249,19 +250,23 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
     return { loopId, body: inboxMessageBody(source, href, { link: Boolean(href) }) };
   };
 
+  const access = await loadApprovalAccess(workspaceId);
   for (const task of taskRows.slice(0, 1000)) {
     const loopIdForTask = runLoop.get(String(task.loop_run_id || "")) || null;
-    if (!seesTask(audience, {
+    const reopened = task.last_release_reason === REWORK_MARKER && (task.status === "queued" || task.status === "claimed");
+    const mine = seesTask(audience, {
       assignee_agent_id: task.assignee_agent_id ? String(task.assignee_agent_id) : null,
       completed_by_agent_id: task.completed_by_agent_id ? String(task.completed_by_agent_id) : null,
       created_by: task.created_by ? String(task.created_by) : null,
       owner_scope_user_id: task.owner_scope_user_id ? String(task.owner_scope_user_id) : null,
       loop_id: loopIdForTask,
-    })) continue;
+    });
+    const reviewer = Boolean(reopened && loopIdForTask && task.stage_index != null && access.seesRework(userId, loopIdForTask, Number(task.stage_index)));
+    if (!mine && !reviewer) continue;
     const delivery = task.system_kind === "loop_delivery";
     const waiting = task.status === "awaiting_human" || (task.status === "in_review" && task.requires_review);
     const stalled = Number(task.abandoned_count || 0) >= 3 && !["done", "cancelled", "failed"].includes(String(task.status));
-    if (!delivery && !waiting && task.status !== "done" && !stalled) continue;
+    if (!delivery && !waiting && task.status !== "done" && !stalled && !reopened) continue;
     const loopId = runLoop.get(String(task.loop_run_id || "")) || null;
     const agentId = String(task.completed_by_agent_id || task.assignee_agent_id || "") || null;
     const when = String(task.updated_at || task.created_at || new Date().toISOString());
@@ -289,8 +294,9 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
       });
       continue;
     }
-    if (waiting || task.status === "done") {
+    if (waiting || task.status === "done" || reopened) {
       const copy = copyFor(task);
+      const stale = task.last_release_reason === STALE_MARKER;
       push({
         item_key: `task:${task.id}`,
         item_type: "task",
@@ -301,8 +307,8 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
         agent_id: agentId,
         loop_id: loopId,
         loop_name: loopId ? loopName.get(loopId) || null : null,
-        needs_action: Boolean(waiting),
-        outcome: waiting ? null : "done",
+        needs_action: Boolean(waiting) || Boolean(reopened),
+        outcome: reopened ? "rework" : stale ? "needs re-review" : waiting ? null : "done",
         created_at: when,
         read_at: null,
         starred_at: null,
@@ -330,9 +336,8 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
     }
   }
 
-  const approvalAccess = await loadApprovalAccess(workspaceId);
   for (const approval of ((approvals.data ?? []) as Record<string, unknown>[]).slice(0, 1000)) {
-    const gate = approvalAccess(userId, {
+    const gate = access.gate(userId, {
       id: String(approval.id || ""),
       loop_id: approval.loop_id ? String(approval.loop_id) : null,
       step_position: approval.step_position == null ? null : Number(approval.step_position),

@@ -2,6 +2,7 @@ import { Check, CircleAlert } from "lucide-react"
 import { useMemo, useState } from "react"
 import { Link } from "react-router-dom"
 import { countCompletedSteps, formatRunDuration, RUN_BADGE_LABEL, runBadge, runTrigger, stepState, STEP_STATE_LABEL, type RunBadge, type StepState } from "../../../shared/run-history"
+import { STALE_LABEL, STALE_MARKER } from "../../../shared/rework"
 import { OUTPUT_LABEL, asKind } from "../../../shared/loop-output"
 import { ChecklistThumbs } from "@/components/checklist-images"
 import { MarkdownView } from "@/components/markdown-view"
@@ -36,6 +37,7 @@ export interface HistoryTask {
   assignee_agent_id: string | null
   completed_at?: string | null
   expected_output?: string | null
+  last_release_reason?: string | null
   images?: { url: string; alt: string }[]
 }
 
@@ -185,6 +187,7 @@ function StepBody({ item, loopId, taskPath, filePath, onRework, runId }: { item:
         {STEP_STATE_LABEL[item.state]}
         {item.agent ? ` · ${item.agent.name}` : item.step.kind === "approval" ? " · You" : ""}
         {when ? ` · ${timeAgo(when)}` : ""}
+        {item.task?.last_release_reason === STALE_MARKER ? ` · ${STALE_LABEL}` : ""}
       </p>
       {item.task?.expected_output ? <p className="mt-1 text-xs text-muted-foreground">{OUTPUT_LABEL[asKind(item.task.expected_output)]}</p> : null}
       {summary && item.task?.expected_output === "brief" ? <div className="mt-1 line-clamp-6 text-xs"><MarkdownView content={summary} /></div> : summary ? <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{summary}</p> : null}

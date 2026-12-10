@@ -150,7 +150,10 @@ test("a loop step is claimed in order, approved in the inbox, and can be sent ba
   const rework = await requestRework({ userId: USER, workspaceId: WS, loopRunId: String(started.run_id), stepPosition: 0, note: "Tighten the opening." });
   assert.equal(rework.agent_id, CLAUDE);
   assert.equal(rework.rework_count, 1);
-  assert.equal(memory.rows("tasks").find((row) => row.id === publish?.id)?.status, "cancelled");
+  const parked = memory.rows("tasks").find((row) => row.id === publish?.id);
+  assert.equal(parked?.status, "queued");
+  assert.equal(parked?.last_release_reason, "needs_re_review");
+  assert.equal(typeof parked?.scheduled_for, "string");
   if (!rework.task_id) throw new Error("expected a rework task");
   const reclaimed = await hub.claimTask(person(CLAUDE, "claude"), { task_id: rework.task_id });
   const context = reclaimed.task as { instructions?: string; rework_notes?: { note: string }[]; comments?: { open: boolean; body: string }[]; files?: { id: string }[] };

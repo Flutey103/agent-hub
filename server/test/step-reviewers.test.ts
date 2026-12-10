@@ -106,7 +106,7 @@ test("review progress waits for every assignee", () => {
 });
 
 test("claim and task listing still refuse an unapproved assistant, and an open human approval", () => {
-  const sql = readFileSync(new URL("../../supabase/migrations/20261210220000_loop_step_reviewers.sql", import.meta.url), "utf8");
+  const sql = readFileSync(new URL("../../supabase/migrations/20261210195802_loop_step_reviewers.sql", import.meta.url), "utf8");
   assert.match(sql, /use_approval_status in \('pending', 'declined'\)/);
   assert.match(sql, /t\.use_approval_status is null or t\.use_approval_status = 'approved'/);
   assert.match(sql, /approval\.status = 'open'/);

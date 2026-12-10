@@ -9,6 +9,12 @@ interface StepRef {
   agent_id?: string | null
 }
 
+export interface ApprovalGate {
+  gate: (userId: string, approval: { id?: string; loop_id?: string | null; step_position?: number | null; status?: string | null }) => ApprovalAccess
+  /** True when this person is a named reviewer for the step, or the loop owner when nobody is named. */
+  seesRework: (userId: string, loopId: string, position: number) => boolean
+}
+
 export async function memberIds(workspaceId: string): Promise<Set<string>> {
   const members = await db.from("workspace_members").select("user_id, role").eq("workspace_id", workspaceId);
   if (members.error) throw new HubError(members.error.message, 500);
@@ -117,7 +123,7 @@ export interface ApprovalAccess {
 }
 
 /** One batched lookup. The inbox uses it so a non-assignee never gets the row. */
-export async function loadApprovalAccess(workspaceId: string): Promise<(userId: string, approval: { id?: string; loop_id?: string | null; step_position?: number | null; status?: string | null }) => ApprovalAccess> {
+export async function loadApprovalAccess(workspaceId: string): Promise<ApprovalGate> {
   let steps: { data: unknown; error: { message: string } | null }
   let reviewers: Map<string, string[]>
   let signoffs: { data: unknown; error: { message: string } | null }
@@ -125,7 +131,7 @@ export async function loadApprovalAccess(workspaceId: string): Promise<(userId: 
   let ownerId: string | null
   try {
     ;[steps, reviewers, signoffs, agents, ownerId] = await Promise.all([
-      db.from("loop_steps").select("id, loop_id, position, agent_id").eq("workspace_id", workspaceId),
+      db.from("loop_steps").select("id, loop_id, position, kind, agent_id").eq("workspace_id", workspaceId),
       reviewersByStep(workspaceId),
       db.from("loop_approval_signoffs").select("approval_id, user_id, decision").eq("workspace_id", workspaceId),
       db.from("agents").select("id, owner_user_id, created_by").eq("workspace_id", workspaceId),
@@ -133,7 +139,10 @@ export async function loadApprovalAccess(workspaceId: string): Promise<(userId: 
     ])
   } catch (error) {
     if (error instanceof HubError && /does not exist|schema cache/i.test(error.message)) {
-      return (_userId, approval) => ({ visible: true, needsAction: approval.status === "open", label: "", restricted: false })
+      return {
+        gate: (_userId, approval) => ({ visible: true, needsAction: approval.status === "open", label: "", restricted: false }),
+        seesRework: () => false,
+      }
     }
     throw error
   }
@@ -148,7 +157,17 @@ export async function loadApprovalAccess(workspaceId: string): Promise<(userId: 
     if (row.decision !== "approved" && row.decision !== "rejected" && row.decision !== "changes_requested") continue;
     signed.set(row.approval_id, [...(signed.get(row.approval_id) ?? []), { user_id: row.user_id, decision: row.decision }]);
   }
-  return (userId, approval) => {
+  const seesRework = (userId: string, loopId: string, position: number) => {
+    const step = stepRows.find((item) => item.loop_id === loopId && item.position === position);
+    const next = stepRows.find((item) => item.loop_id === loopId && item.position === position + 1);
+    const named = [
+      ...(step?.id ? reviewers.get(step.id) ?? [] : []),
+      ...(next?.kind === "approval" && next.id ? reviewers.get(next.id) ?? [] : []),
+    ];
+    if (named.length) return named.includes(userId);
+    return fallbackOwner(step, undefined, owners, ownerId) === userId;
+  };
+  const gate = (userId: string, approval: { id?: string; loop_id?: string | null; step_position?: number | null; status?: string | null }) => {
     const position = approval.step_position ?? null;
     const step = stepRows.find((item) => item.loop_id === approval.loop_id && item.position === position);
     const previous = stepRows.find((item) => item.loop_id === approval.loop_id && item.position === (position ?? 0) - 1);
@@ -166,4 +185,5 @@ export async function loadApprovalAccess(workspaceId: string): Promise<(userId: 
       restricted,
     };
   };
+  return { gate, seesRework };
 }

@@ -717,7 +717,7 @@ export default function WorkflowEditorPage() {
             }
             const note = window.prompt("What should the assistant change?")
             if (!note?.trim() || locked("Requesting rework")) return
-            void serverPost(`/workspaces/${workspaceId}/loop-reworks`, { loop_run_id: runId, step_position: stepPosition, note: note.trim() }).then(() => toast("Sent back to the assistant"))
+            void serverPost(`/workspaces/${workspaceId}/loop-reworks`, { loop_run_id: runId, step_position: stepPosition, note: note.trim() }).then(() => toast("Sent back to the assistant")).catch((reworkError: Error) => toast.error(reworkError.message))
           }}
         />
         <SpawnedTasks runs={historyRuns} spawned={sample ? demoTasks.flatMap((task) => task.source_loop_run_id ? [{ id: task.id, title: task.title, status: task.status, source_loop_run_id: task.source_loop_run_id }] : []) : (detail.data?.spawned ?? [])} />
