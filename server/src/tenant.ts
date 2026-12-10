@@ -29,19 +29,46 @@ export async function requireAvatarEditor(userId: string, workspaceId: string, c
   throw new HubError("You can only change the image of an assistant you connected", 403);
 }
 
-/** Creates the single workspace only when none is active. Does not add later sign-ups. */
-export async function bootstrapWorkspace(userId: string): Promise<void> {
-  const listed = await db.from("workspaces").select("id, archived_at");
-  if (listed.error) throw new HubError(listed.error.message, 500);
-  const active = ((listed.data ?? []) as { id: string; archived_at?: string | null }[]).some((row) => !row.archived_at);
-  if (active) return;
-  const slug = `workspace-${userId.replace(/-/g, "").slice(0, 12)}`;
-  const created = await db.from("workspaces").insert({ name: "Workspace", slug, created_by: userId }).select("id").single();
-  if (created.error || !created.data) throw new HubError(created.error?.message ?? "Could not create the workspace", 500);
-  const member = await db.from("workspace_members").insert({ workspace_id: (created.data as { id: string }).id, user_id: userId, role: "owner" });
-  if (member.error) throw new HubError(member.error.message, 500);
+export interface WorkspaceHeal {
+  workspaceId: string | null;
+  skipped: "invite" | null;
 }
 
-export async function ensurePersonalWorkspace(userId: string): Promise<void> {
-  await bootstrapWorkspace(userId);
+function invitePattern(email: string): string {
+  return email.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
+/**
+ * Gives this caller their own workspace when they have no active membership
+ * and no pending invite. An archived workspace is left archived. A second
+ * call returns the workspace the first call created. The user id is the
+ * caller's; this never provisions someone else.
+ */
+export async function healOwnWorkspace(user: { id: string; email?: string | null }): Promise<WorkspaceHeal> {
+  const members = await db.from("workspace_members").select("workspace_id").eq("user_id", user.id);
+  if (members.error) throw new HubError(members.error.message, 500);
+  const ids = ((members.data ?? []) as { workspace_id: string }[]).map((row) => row.workspace_id).filter(Boolean);
+  if (ids.length) {
+    const spaces = await db.from("workspaces").select("id, archived_at").in("id", ids);
+    if (spaces.error) throw new HubError(spaces.error.message, 500);
+    const active = ((spaces.data ?? []) as { id: string; archived_at?: string | null }[]).find((row) => !row.archived_at);
+    if (active) return { workspaceId: active.id, skipped: null };
+  }
+  const email = user.email?.trim().toLowerCase() ?? "";
+  if (email) {
+    const invites = await db.from("workspace_invites").select("email, expires_at").eq("status", "pending").ilike("email", invitePattern(email)).limit(5);
+    if (invites.error) throw new HubError(invites.error.message, 500);
+    const waiting = ((invites.data ?? []) as { expires_at?: string | null }[]).some((row) => {
+      const expires = row.expires_at ? new Date(row.expires_at).getTime() : 0;
+      return expires > Date.now();
+    });
+    if (waiting) return { workspaceId: null, skipped: "invite" };
+  }
+  const created = await db.rpc("provision_personal_workspace", { p_user_id: user.id });
+  if (created.error || created.data == null || created.data === "") throw new HubError(created.error?.message ?? "Could not set up your workspace", 500);
+  return { workspaceId: String(created.data), skipped: null };
+}
+
+export async function ensurePersonalWorkspace(user: { id: string; email?: string | null }): Promise<void> {
+  await healOwnWorkspace(user);
 }

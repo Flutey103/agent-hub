@@ -53,7 +53,7 @@ import {
   uploadKnowledge,
 } from "./knowledge.js";
 import type { SelfTaskId } from "../../shared/capability-report.js";
-import { requireMembership } from "./tenant.js";
+import { healOwnWorkspace, requireMembership } from "./tenant.js";
 import { getWorkspaceFile, listBoardTaskFiles } from "./workspace-files.js";
 import { jsonSchemaFor, runTool, toolByName, tools } from "./tools.js";
 import type { Agent } from "./types.js";
@@ -132,6 +132,17 @@ api.get("/openapi.json", (c) => {
     security: [{ bearerAuth: [] }],
     paths,
   });
+});
+
+api.post("/account/workspace", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    const healed = await healOwnWorkspace({ id: user.id, email: user.email });
+    return c.json({ workspaceId: healed.workspaceId, skipped: healed.skipped });
+  } catch (error) {
+    return toolError(c, error);
+  }
 });
 
 api.get("/me", async (c) => {
