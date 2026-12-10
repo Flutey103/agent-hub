@@ -15,7 +15,9 @@ import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui
 import { AgentAvatar, approvalAgent } from "@/components/agent-avatar"
 import { ChecklistThumbs, type ChecklistImage } from "@/components/checklist-images"
 import { ContactReview, type ReviewContact } from "@/components/contact-review"
+import { InboxMarkdown } from "@/components/inbox-markdown"
 import { MarkdownView } from "@/components/markdown-view"
+import { displayInboxBody } from "../../../shared/inbox-summary"
 import { lineDiff } from "../../../shared/knowledge"
 import { useAgents, useOpenApprovals, usePendingKnowledge, useServiceNotices, useTasks } from "@/lib/queries"
 import { serverPost, serverSend } from "@/lib/api"
@@ -490,9 +492,10 @@ export default function InboxPage() {
   if (tasksQuery.error) return <ErrorText message={tasksQuery.error.message} />
 
   return (
-    <div>
+    <div className="md:flex md:h-[calc(100dvh-3rem)] md:flex-col md:overflow-hidden">
       <PageHeader title="Inbox" description="Messages stay here after you act on them. Newest first. J and K move, A approves a task, R asks for changes." />
-      <div className={cn("md:grid md:grid-cols-[minmax(18rem,28rem)_minmax(0,1fr)] md:gap-4", open && !desktop && "hidden")}>
+      <div className={cn("md:grid md:min-h-0 md:flex-1 md:grid-cols-[minmax(18rem,28rem)_minmax(0,1fr)] md:gap-4 md:overflow-hidden", open && !desktop && "hidden")}>
+        <div className="md:min-h-0 md:overflow-y-auto md:overscroll-contain">
         <InboxMailList
           items={mail.items}
           total={mail.total}
@@ -521,7 +524,8 @@ export default function InboxPage() {
           agents={(agents.data ?? []).map((agent) => ({ id: agent.id, name: agent.name }))}
           error={demo ? null : remote.error?.message ?? null}
         />
-        <section className="mt-4 hidden min-h-64 rounded-lg border p-4 md:mt-0 md:block" aria-label="Message">
+        </div>
+        <section className="mt-4 hidden min-h-64 rounded-lg border p-4 md:mt-0 md:block md:min-h-0 md:overflow-y-auto md:overscroll-contain" aria-label="Message">
           {open ? <InboxDetail item={open} busy={busy} note={note} setNote={setNote} onApproveTask={(task) => void approve(task)} onChanges={(task) => { setChangesFor(task); setNote("") }} onDismiss={(task) => void dismissDelivery(task)} onApproveKnowledge={(id) => void approveKnowledge(id)} onDecide={(id, action) => void decideRequest(id, action)} onSeen={(id, part) => void seenRequest(id, part)} onApprovalDone={(id, status) => settle(`approval:${id}`, status)} /> : openMail ? <StoredMessage item={openMail} /> : <p className="text-sm text-muted-foreground">Select a message.</p>}
         </section>
       </div>
@@ -556,10 +560,10 @@ function mailItemsNeedAction(items: MailItem[], keys: string[]) {
 
 function StoredMessage({ item }: { item: MailItem }) {
   return (
-    <article className="space-y-2">
+    <article className="space-y-3">
       <h2 className="text-lg font-medium">{item.subject}</h2>
       <p className="text-sm text-muted-foreground">{item.sender_name}{item.outcome ? ` · ${item.outcome}` : ""}{item.needs_action ? " · Needs action" : ""}</p>
-      <p className="text-sm whitespace-pre-wrap">{item.body || item.snippet}</p>
+      <InboxMarkdown source={displayInboxBody(item.body || item.snippet)} />
       {item.needs_action ? <p className="text-sm">Deleting this message does not decide it. The approval stays on the Approvals page.</p> : null}
     </article>
   )
@@ -791,11 +795,9 @@ function LoopMail({
         <AgentAvatar name={agentName} avatarUrl={avatarUrl} seed={task.completed_by_agent_id ?? agentName} size="sm" />
         Done by {agentName}
       </p>
-      <p className="mt-3 text-sm whitespace-pre-wrap">{task.brief}</p>
-      <section className="mt-3">
-        <h4 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">What was done</h4>
-        <p className="mt-1 text-sm whitespace-pre-wrap">{task.result_summary?.trim() || "The last step did not leave a written summary."}</p>
-      </section>
+      <div className="mt-3">
+        <InboxMarkdown source={displayInboxBody(task.result_summary?.trim() || task.brief)} />
+      </div>
       <section className="mt-3 border-t pt-3">
         <h4 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Attachments</h4>
         {files.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">No files were attached.</p> : (
@@ -819,7 +821,7 @@ function LoopMail({
           </ul>
         )}
       </section>
-      {history ? <Link className="mt-3 inline-flex min-h-11 items-center text-sm underline" to={history}>Open this run in History</Link> : null}
+      {history ? <Link className="mt-3 inline-flex min-h-11 items-center text-sm underline" to={history}>View full output</Link> : <Link className="mt-3 inline-flex min-h-11 items-center text-sm underline" to={paths.task(task.id)}>View full output</Link>}
       {task.review_mode === "read" ? (
         <div className="mt-3 grid gap-2 sm:grid-cols-2">
           <Button disabled={busy} onClick={onAccept}>Mark as read</Button>

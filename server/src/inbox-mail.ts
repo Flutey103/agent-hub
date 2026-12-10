@@ -1,5 +1,6 @@
 import { applyMailQuery, trashExpired, type InboxType, type MailItem, type MailQuery } from "../../shared/inbox-mail.js";
 import { inboxSnippet } from "../../shared/inbox.js";
+import { inboxMessageBody, inboxOutputHref, stripInboxMarkdown } from "../../shared/inbox-summary.js";
 import { db, HubError } from "./db.js";
 import { requireMembership } from "./tenant.js";
 
@@ -190,7 +191,7 @@ async function collectInbox(userId: string, workspaceId: string): Promise<Draft[
   const runs = await db.from("loop_runs").select("id, loop_id").eq("workspace_id", workspaceId);
   if (runs.error) throw new HubError(runs.error.message, 500);
   const runLoop = new Map(((runs.data ?? []) as { id: string; loop_id?: string }[]).map((run) => [run.id, run.loop_id || null]));
-  const tasks = await db.from("tasks").select("id, title, brief, result_summary, status, system_kind, review_mode, assignee_agent_id, completed_by_agent_id, loop_run_id, updated_at, created_at, requires_review, archived_at, abandoned_count, expected_output").eq("workspace_id", workspaceId);
+  const tasks = await db.from("tasks").select("id, title, brief, result_summary, status, system_kind, review_mode, assignee_agent_id, completed_by_agent_id, loop_run_id, stage_index, updated_at, created_at, requires_review, archived_at, abandoned_count, expected_output").eq("workspace_id", workspaceId);
   if (tasks.error) throw new HubError(tasks.error.message, 500);
   const taskRows = ((tasks.data ?? []) as Record<string, unknown>[]).filter((task) => !task.archived_at);
   const approvals = await db.from("loop_approvals").select("id, loop_id, status, summary, created_at, resolved_at, agent_id, previous_task_id").eq("workspace_id", workspaceId);
@@ -209,9 +210,22 @@ async function collectInbox(userId: string, workspaceId: string): Promise<Draft[
 
   const drafts: Draft[] = [];
   const push = (draft: Draft) => {
-    drafts.push({ ...draft, snippet: inboxSnippet(draft.snippet || draft.body || draft.subject) });
+    drafts.push({ ...draft, snippet: inboxSnippet(stripInboxMarkdown(draft.snippet || draft.body || draft.subject)) });
   };
   const sender = (agentId: unknown) => agentName.get(String(agentId || "")) || "Assistant";
+
+  const stageKey = (row: Record<string, unknown>) => {
+    if (row.loop_run_id == null || row.stage_index == null || row.stage_index === "") return null;
+    return `${row.loop_run_id}:${row.stage_index}`;
+  };
+  const stepStages = new Set(taskRows.filter((task) => task.system_kind !== "loop_delivery" && stageKey(task) && (task.status === "done" || task.status === "awaiting_human" || (task.status === "in_review" && task.requires_review))).map((task) => stageKey(task) as string));
+  const copyFor = (task: Record<string, unknown>) => {
+    const loopId = runLoop.get(String(task.loop_run_id || "")) || null;
+    const source = String(task.result_summary || task.brief || "");
+    const linked = Boolean(task.loop_run_id) || task.system_kind === "loop_delivery";
+    const href = inboxOutputHref({ loopId, runId: task.loop_run_id ? String(task.loop_run_id) : null, taskId: String(task.id || "") });
+    return { loopId, body: inboxMessageBody(source, href, { link: linked }) };
+  };
 
   for (const task of taskRows.slice(0, 1000)) {
     const delivery = task.system_kind === "loop_delivery";
@@ -221,14 +235,17 @@ async function collectInbox(userId: string, workspaceId: string): Promise<Draft[
     const loopId = runLoop.get(String(task.loop_run_id || "")) || null;
     const agentId = String(task.completed_by_agent_id || task.assignee_agent_id || "") || null;
     const when = String(task.updated_at || task.created_at || new Date().toISOString());
+    const stage = stageKey(task);
     if (delivery) {
+      if (stage && stepStages.has(stage)) continue;
       const readOnly = task.review_mode === "read";
+      const copy = copyFor(task);
       push({
         item_key: `delivery:${task.id}`,
         item_type: "loop_result",
         subject: text(task.title, 200) || "Loop result",
-        snippet: text(task.result_summary || task.brief, 240),
-        body: text(task.brief || task.result_summary, 8000),
+        snippet: stripInboxMarkdown(copy.body),
+        body: copy.body,
         sender_name: sender(agentId),
         agent_id: agentId,
         loop_id: loopId,
@@ -243,12 +260,13 @@ async function collectInbox(userId: string, workspaceId: string): Promise<Draft[
       continue;
     }
     if (waiting || task.status === "done") {
+      const copy = copyFor(task);
       push({
         item_key: `task:${task.id}`,
         item_type: "task",
         subject: text(task.title, 200) || "Task",
-        snippet: text(task.result_summary || task.brief, 240),
-        body: text(task.brief || task.result_summary, 8000),
+        snippet: stripInboxMarkdown(copy.body),
+        body: copy.body,
         sender_name: sender(agentId),
         agent_id: agentId,
         loop_id: loopId,
