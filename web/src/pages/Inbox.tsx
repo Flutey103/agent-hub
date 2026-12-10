@@ -290,6 +290,9 @@ export default function InboxPage() {
       if (mailQuery.folder === "trash") search.set("folder", "trash")
       if (mailQuery.unread) search.set("unread", "1")
       if (mailQuery.needsAction) search.set("needs_action", "1")
+      if (mailQuery.starred) search.set("starred", "1")
+      if (mailQuery.approvals) search.set("approvals", "1")
+      if (mailQuery.fromAgent) search.set("from_agent", "1")
       if (mailQuery.type) search.set("type", mailQuery.type)
       if (mailQuery.loopId) search.set("loop", mailQuery.loopId)
       if (mailQuery.agentId) search.set("agent", mailQuery.agentId)
@@ -557,7 +560,7 @@ export default function InboxPage() {
 
   return (
     <div className="md:flex md:h-[calc(100dvh-3rem)] md:flex-col md:overflow-hidden">
-      {messageOnly ? null : <PageHeader title="Inbox" description="Messages stay here after you act on them. Newest first. J and K move, A approves a task, R asks for changes." />}
+      {messageOnly ? null : <div className="hidden md:block"><PageHeader title="Inbox" description="Messages stay here after you act on them. Newest first. J and K move, A approves a task, R asks for changes." /></div>}
       {messageOnly ? (
         <div>
           <button type="button" className="mb-3 inline-flex min-h-11 items-center gap-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={backToInbox}>
@@ -592,8 +595,6 @@ export default function InboxPage() {
           onDelete={(keys) => setConfirmDelete(keys)}
           onRestore={(keys) => void changeMail(keys, "restore")}
           onEmpty={() => setConfirmEmpty(true)}
-          loops={[...new Map((demo ? demoMail : mail.items).filter((item) => item.loop_id).map((item) => [item.loop_id, { id: item.loop_id as string, name: item.loop_name || "Loop" }])).values()]}
-          agents={(agents.data ?? []).map((agent) => ({ id: agent.id, name: agent.name }))}
           error={demo ? null : remote.error?.message ?? null}
         />
         </div>

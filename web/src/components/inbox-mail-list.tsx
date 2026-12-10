@@ -1,12 +1,21 @@
-import { Mail, MailOpen, RotateCcw, Star, Trash2 } from "lucide-react"
-import type { ReactNode } from "react"
+import { Bot, Check, ListFilter, Mail, MailOpen, RotateCcw, Search, ShieldCheck, Star, Trash2 } from "lucide-react"
+import { useState, type ReactNode } from "react"
 import { inboxSnippet } from "../../../shared/inbox"
-import { inboxListPlaceholder, INBOX_TYPES, type InboxType, type MailItem, type MailQuery } from "../../../shared/inbox-mail"
+import { INBOX_NARROWINGS, inboxLens, inboxNarrowing, inboxNarrowingLabel, withInboxLens, withInboxNarrowing, type InboxNarrowing } from "../../../shared/inbox-filters"
+import { inboxListPlaceholder, type InboxType, type MailItem, type MailQuery } from "../../../shared/inbox-mail"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Select } from "@/components/ui/menu"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/menu"
 import { timeAgo } from "@/lib/types"
 import { cn } from "@/lib/utils"
+
+const NARROWING_ICON: Record<InboxNarrowing, typeof Mail> = {
+  unread: Mail,
+  starred: Star,
+  approvals: ShieldCheck,
+  agents: Bot,
+  trash: Trash2,
+}
 
 const TYPE_LABEL: Record<InboxType, string> = {
   loop_result: "Loop result",
@@ -33,8 +42,6 @@ export function InboxMailList({
   onDelete,
   onRestore,
   onEmpty,
-  loops,
-  agents,
   error = null,
 }: {
   items: MailItem[]
@@ -52,52 +59,51 @@ export function InboxMailList({
   onDelete: (keys: string[]) => void
   onRestore: (keys: string[]) => void
   onEmpty: () => void
-  loops: { id: string; name: string }[]
-  agents: { id: string; name: string }[]
   error?: string | null
 }) {
   const trash = query.folder === "trash"
+  const lens = inboxLens(query)
+  const narrowing = inboxNarrowing(query)
+  const [searching, setSearching] = useState(Boolean(query.q))
   const pageIds = items.map((item) => item.item_key)
   const allOnPage = pageIds.length > 0 && pageIds.every((id) => selected.includes(id))
   return (
     <div className="min-w-0">
-      <div className="mb-3 grid gap-2">
-        <Input value={query.q ?? ""} onChange={(event) => onQuery({ ...query, q: event.target.value, page: 1 })} placeholder="Search subject and message" aria-label="Search inbox" />
-        <div className="flex gap-2 overflow-x-auto" role="tablist" aria-label="Inbox filters">
-          <FilterChip active={!trash && !query.unread && !query.needsAction && !query.type} label="All" onClick={() => onQuery({ ...query, folder: "inbox", unread: false, needsAction: false, type: null, page: 1 })} />
-          <FilterChip active={Boolean(query.unread) && !trash} label="Unread" onClick={() => onQuery({ ...query, folder: "inbox", unread: true, needsAction: false, page: 1 })} />
-          <FilterChip active={Boolean(query.needsAction) && !trash} label="Needs action" onClick={() => onQuery({ ...query, folder: "inbox", needsAction: true, unread: false, page: 1 })} />
-          <FilterChip active={trash} label="Trash" onClick={() => onQuery({ ...query, folder: "trash", unread: false, needsAction: false, page: 1 })} />
+      <div className="mb-3 grid gap-3">
+        <div className="flex items-center gap-2 md:hidden">
+          <h1 className="min-w-0 flex-1 text-2xl font-semibold tracking-tight">Inbox</h1>
+          <button type="button" className="inline-flex size-11 items-center justify-center rounded-full hover:bg-accent" aria-label="Search" aria-expanded={searching} onClick={() => setSearching((open) => !open)}>
+            <Search className="size-5" />
+          </button>
         </div>
-        <div className="grid gap-2 sm:grid-cols-2">
-          <Select
-            value={query.sort === "oldest" ? "oldest" : "newest"}
-            onValueChange={(value) => onQuery({ ...query, sort: value === "oldest" ? "oldest" : "newest", page: 1 })}
-            options={[{ value: "newest", label: "Newest" }, { value: "oldest", label: "Oldest" }]}
-          />
-          <Select
-            value={query.type || "all"}
-            onValueChange={(value) => onQuery({ ...query, type: value === "all" ? null : (value as InboxType), page: 1 })}
-            options={[{ value: "all", label: "All types" }, ...INBOX_TYPES.map((type) => ({ value: type, label: TYPE_LABEL[type] }))]}
-          />
-          <Select
-            value={query.loopId || "all"}
-            onValueChange={(value) => onQuery({ ...query, loopId: value === "all" ? null : value, page: 1 })}
-            options={[{ value: "all", label: "All loops" }, ...loops.map((loop) => ({ value: loop.id, label: loop.name }))]}
-          />
-          <Select
-            value={query.agentId || "all"}
-            onValueChange={(value) => onQuery({ ...query, agentId: value === "all" ? null : value, page: 1 })}
-            options={[{ value: "all", label: "All assistants" }, ...agents.map((agent) => ({ value: agent.id, label: agent.name }))]}
-          />
-          <label className="text-sm">
-            <span className="mb-1 block text-xs text-muted-foreground">From</span>
-            <Input type="date" value={query.from ?? ""} onChange={(event) => onQuery({ ...query, from: event.target.value || null, page: 1 })} />
-          </label>
-          <label className="text-sm">
-            <span className="mb-1 block text-xs text-muted-foreground">To</span>
-            <Input type="date" value={query.to ?? ""} onChange={(event) => onQuery({ ...query, to: event.target.value || null, page: 1 })} />
-          </label>
+        <Input className={cn(!searching && "hidden md:flex")} value={query.q ?? ""} onChange={(event) => onQuery({ ...query, q: event.target.value, page: 1 })} placeholder="Search subject and message" aria-label="Search inbox" />
+        <div className="flex flex-wrap items-center gap-2">
+          <div role="tablist" aria-label="Inbox" className="inline-flex h-12 min-w-0 items-center rounded-full bg-muted p-1">
+            <LensButton selected={lens === "needs_action"} label="Needs action" onClick={() => onQuery(withInboxLens(query, "needs_action"))} />
+            <LensButton selected={lens === "all"} label="All" onClick={() => onQuery(withInboxLens(query, "all"))} />
+          </div>
+          <div className="ml-auto flex items-center">
+            <DropdownMenu>
+              <DropdownMenuTrigger className="inline-flex h-11 items-center gap-2 rounded-full px-3 text-sm hover:bg-accent" aria-label={narrowing ? `${inboxNarrowingLabel(narrowing)} filter` : "Filter"}>
+                <ListFilter className="size-4" />
+                {inboxNarrowingLabel(narrowing)}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56 rounded-xl p-1">
+                {INBOX_NARROWINGS.map((item) => {
+                  const Icon = NARROWING_ICON[item.id]
+                  const active = narrowing === item.id
+                  return (
+                    <DropdownMenuItem key={item.id} className="min-h-11 gap-3 rounded-lg" role="menuitemradio" aria-checked={active} onSelect={() => onQuery(withInboxNarrowing(query, item.id))}>
+                      <Icon className="size-4 shrink-0" />
+                      <span className="flex-1">{item.label}</span>
+                      {active ? <Check className="size-4" aria-hidden /> : null}
+                    </DropdownMenuItem>
+                  )
+                })}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            {narrowing ? <button type="button" className="inline-flex size-11 items-center justify-center rounded-full text-sm hover:bg-accent" aria-label="Clear filter" onClick={() => onQuery(withInboxNarrowing(query, null))}>Clear</button> : null}
+          </div>
         </div>
       </div>
       {selected.length ? (
@@ -170,8 +176,12 @@ export function InboxMailList({
   )
 }
 
-function FilterChip({ active, label, onClick }: { active: boolean; label: string; onClick: () => void }) {
-  return <button type="button" role="tab" aria-selected={active} className={cn("min-h-11 shrink-0 rounded-full border px-3 text-sm", active && "border-foreground bg-accent")} onClick={onClick}>{label}</button>
+function LensButton({ selected, label, onClick }: { selected: boolean; label: string; onClick: () => void }) {
+  return (
+    <button type="button" role="tab" aria-selected={selected} className={cn("inline-flex h-11 min-w-11 items-center justify-center rounded-full px-3 text-sm", selected && "bg-background font-medium shadow-sm")} onClick={onClick}>
+      {label}
+    </button>
+  )
 }
 
 function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {

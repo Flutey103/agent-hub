@@ -27,6 +27,11 @@ export interface MailQuery {
   folder?: "inbox" | "trash"
   unread?: boolean
   needsAction?: boolean
+  starred?: boolean
+  /** Approval and contact decisions. */
+  approvals?: boolean
+  /** A message sent by an assistant. */
+  fromAgent?: boolean
   type?: InboxType | "" | null
   loopId?: string | null
   agentId?: string | null
@@ -66,6 +71,9 @@ export function applyMailQuery(items: MailItem[], query: MailQuery = {}): { item
     if (folder === "trash" ? !item.deleted_at : Boolean(item.deleted_at)) return false
     if (query.unread && item.read_at) return false
     if (query.needsAction && !item.needs_action) return false
+    if (query.starred && !item.starred_at) return false
+    if (query.approvals && item.item_type !== "approval" && item.item_type !== "contacts") return false
+    if (query.fromAgent && !item.agent_id) return false
     if (query.type && item.item_type !== query.type) return false
     if (query.loopId && item.loop_id !== query.loopId) return false
     if (query.agentId && item.agent_id !== query.agentId) return false
