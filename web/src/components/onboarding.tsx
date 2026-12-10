@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { Link } from "react-router-dom"
 import { toast } from "sonner"
+import { SETUP_GATES, setupChecklistOpen, visibleSetupSteps } from "../../../shared/setup-checklist"
 import { WORKFLOW_TEMPLATES } from "@/config/workflows"
 import { Button } from "@/components/ui/button"
 import { useAgents, useCapabilitySnapshots, useTasks } from "@/lib/queries"
@@ -13,7 +14,7 @@ import { usePaths, useWorkspace } from "@/lib/workspace"
 const DISMISS_KEY = "agent-hub.checklist.dismissed"
 
 export function Onboarding() {
-  const { workspace, workspaceId, demo } = useWorkspace()
+  const { workspace, workspaceId, demo, userId } = useWorkspace()
   const paths = usePaths()
   const agents = useAgents()
   const catalogues = useCapabilitySnapshots()
@@ -25,31 +26,36 @@ export function Onboarding() {
   if (hidden) return null
 
   const named = !workspace.slug.startsWith("personal-") && !workspace.name.endsWith("'s workspace")
-  const connected = (agents.data?.length ?? 0) >= 1
-  const second = (agents.data?.length ?? 0) >= 2
+  const rows = agents.data ?? []
+  const mine = rows.filter((agent) => (agent.owner_user_id ?? agent.created_by) === userId)
+  const connected = rows.length >= 1
+  const second = rows.length >= 2
   const hasTask = (tasks.data?.length ?? 0) >= 1
   const handedOff = (tasks.data ?? []).some((task) => task.status === "done" && Boolean(task.result_summary))
-  const steps = [
-    { done: named, title: "Name the workspace after a business", detail: "Each business gets its own desk.", action: "Rename", to: paths.settings },
-    { done: connected, title: "Connect your first assistant", detail: "Paste the MCP URL into Claude, ChatGPT, Grok, or Grok Bot.", action: "Connect", to: paths.agents },
+  const steps = visibleSetupSteps([
+    { gate: SETUP_GATES.rename, done: named, title: "Name the workspace after a business", detail: "Each business gets its own desk.", action: "Rename", to: paths.settings },
+    { gate: SETUP_GATES.connect, done: connected, title: "Connect your first assistant", detail: "Paste the MCP URL into Claude, ChatGPT, Grok, or Grok Bot.", action: "Connect", to: paths.agents },
     {
-      done: (agents.data ?? []).some((agent) => agent.check_in_kind),
+      gate: SETUP_GATES["check-in"],
+      done: mine.some((agent) => agent.check_in_kind),
       title: "Schedule your agent's check-ins",
       detail: "A loop only moves when that assistant calls in.",
       action: "Set up",
-      to: agents.data?.[0] ? paths.checkIns(agents.data[0].id) : paths.agents,
+      to: mine[0] ? paths.checkIns(mine[0].id) : paths.agents,
     },
     {
+      gate: SETUP_GATES.capabilities,
       done: (catalogues.data ?? []).length > 0,
       title: "See what an assistant can do",
       detail: "After the first check-in, ask it to sync its apps and skills.",
       action: "Open agents",
       to: paths.agents,
     },
-    { done: second, title: "Connect a second assistant", detail: "A handoff needs two. Grok or ChatGPT uses the same URL.", action: "Add another", to: paths.agents },
-    { done: hasTask, title: "Give them a shared task", detail: "Or load the draft-and-review loop. Aim for a handoff in the first 10 minutes.", action: "New task", to: paths.newTask },
-    { done: handedOff, title: "Approve the first handoff", detail: "When a draft reaches the inbox, approve it or send it back.", action: "Open inbox", to: paths.inbox },
-  ]
+    { gate: SETUP_GATES["second-assistant"], done: second, title: "Connect a second assistant", detail: "A handoff needs two. Grok or ChatGPT uses the same URL.", action: "Add another", to: paths.agents },
+    { gate: SETUP_GATES.task, done: hasTask, title: "Give them a shared task", detail: "Or load the draft-and-review loop. Aim for a handoff in the first 10 minutes.", action: "New task", to: paths.newTask },
+    { gate: SETUP_GATES.handoff, done: handedOff, title: "Approve the first handoff", detail: "When a draft reaches the inbox, approve it or send it back.", action: "Open inbox", to: paths.inbox },
+  ], workspace.role, mine.length > 0)
+  if (!setupChecklistOpen(steps)) return null
   const finished = steps.filter((step) => step.done).length
 
   async function loadStarter() {
