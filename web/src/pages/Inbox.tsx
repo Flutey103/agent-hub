@@ -885,7 +885,7 @@ function LoopMail({
           </ul>
         )}
       </section>
-      {history ? <Link className="mt-3 inline-flex min-h-11 items-center text-sm underline" to={history}>View full output</Link> : <Link className="mt-3 inline-flex min-h-11 items-center text-sm underline" to={paths.task(task.id)}>View full output</Link>}
+      {(task.result_summary?.trim() || task.brief?.trim()) ? <Link className="mt-3 inline-flex min-h-11 items-center text-sm underline" to={paths.taskOutput(task.id)}>View full output</Link> : null}
       {task.review_mode === "read" ? (
         <div className="mt-3 grid gap-2 sm:grid-cols-2">
           <Button disabled={busy} onClick={onAccept}>Mark as read</Button>

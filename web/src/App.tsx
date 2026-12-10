@@ -28,6 +28,7 @@ import ResetPasswordPage from "@/pages/ResetPassword"
 import SettingsPage from "@/pages/Settings"
 import SignUpPage from "@/pages/SignUp"
 import TaskDetailPage from "@/pages/TaskDetail"
+import TaskOutputPage from "@/pages/TaskOutput"
 import FileViewPage from "@/pages/FileView"
 import WorkflowEditorPage from "@/pages/WorkflowEditor"
 import WorkflowsPage from "@/pages/Workflows"
@@ -62,6 +63,7 @@ function appRoutes() {
       <Route path="conversations/:id" element={<ConversationsRedirect />} />
       <Route path="conversations" element={<ConversationsRedirect />} />
       <Route path="tasks/new" element={<NewTaskPage />} />
+      <Route path="tasks/:id/output" element={<TaskOutputPage />} />
       <Route path="tasks/:id" element={<TaskDetailPage />} />
       <Route path="tasks" element={<TasksRedirect />} />
       <Route path="board" element={<BoardPage />} />

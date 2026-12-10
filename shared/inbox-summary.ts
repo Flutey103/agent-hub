@@ -171,10 +171,11 @@ function bulletLines(source: string): string[] {
     .filter(Boolean)
 }
 
-export function inboxOutputHref(input: { loopId?: string | null; runId?: string | null; taskId?: string | null }): string | null {
-  if (input.loopId && input.runId) return `/loops/${input.loopId}?run=${encodeURIComponent(input.runId)}`
-  if (input.taskId) return `/tasks/${input.taskId}`
-  return null
+/** Full step output. Never the loop editor. Null when this message has no output to open. */
+export function inboxOutputHref(input: { taskId?: string | null }): string | null {
+  const taskId = input.taskId?.trim()
+  if (!taskId) return null
+  return `/tasks/${taskId}/output`
 }
 
 /** Summary markdown, plus the link to the full output when there is one. */

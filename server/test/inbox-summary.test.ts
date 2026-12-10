@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { inboxSnippet } from "../../shared/inbox.js";
-import { displayInboxBody, inboxWordCount, renderInboxMarkdown, stripInboxMarkdown, summarizeInboxOutput } from "../../shared/inbox-summary.js";
+import { displayInboxBody, inboxOutputHref, inboxWordCount, renderInboxMarkdown, stripInboxMarkdown, summarizeInboxOutput } from "../../shared/inbox-summary.js";
 import { setDbForTests } from "../src/db.js";
 import { listInbox } from "../src/inbox-mail.js";
 import { MemoryDb } from "./memory-db.js";
@@ -21,6 +21,13 @@ Thursday at 10.
 
 ## Background
 ${Array.from({ length: 40 }, () => "This section keeps going with more detail that nobody should read in the inbox.").join(" ")}`;
+
+test("full output links to the step, and an empty step has no link", () => {
+  assert.equal(inboxOutputHref({ taskId: "step-1" }), "/tasks/step-1/output");
+  assert.equal(inboxOutputHref({ taskId: "  " }), null);
+  assert.equal(inboxOutputHref({}), null);
+  assert.equal(String(inboxOutputHref({ taskId: "step-1" })).includes("/loops/"), false);
+});
 
 test("a summary uses the TL;DR, strips headings, and stays under 80 words", () => {
   const withTldr = summarizeInboxOutput(`# Weekly
@@ -113,7 +120,8 @@ test("a loop step and its output note become one short message", async () => {
     const item = listed.items.find((row) => row.item_key === "task:step-1");
     assert.equal(item?.body.includes("###"), false);
     assert.match(item?.body ?? "", /View full output/);
-    assert.match(item?.body ?? "", /\/loops\/loop-1\?run=run-1/);
+    assert.match(item?.body ?? "", /\/tasks\/step-1\/output/);
+    assert.equal(item?.body.includes("/loops/"), false);
     assert.equal(item?.snippet.includes("###"), false);
     assert.ok(inboxWordCount(item?.body ?? "") <= 90);
   } finally {
