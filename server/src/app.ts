@@ -691,7 +691,7 @@ api.get("/workspaces/:workspaceId/loop-approvals", async (c) => {
   if (user instanceof Response) return user;
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
-    return c.json({ approvals: await listOpenApprovals(c.req.param("workspaceId")) });
+    return c.json({ approvals: await listOpenApprovals(c.req.param("workspaceId"), user.id) });
   } catch (error) {
     return toolError(c, error);
   }

@@ -21,6 +21,7 @@ interface OutputPayload {
   loop_name: string | null
   output: string
   at: string
+  can_request_rework?: boolean
 }
 
 function demoOutput(taskId: string): OutputPayload | null {
@@ -35,6 +36,7 @@ function demoOutput(taskId: string): OutputPayload | null {
     loop_name: loop?.name ?? null,
     output,
     at: task.completed_at || task.updated_at || task.created_at,
+    can_request_rework: true,
   }
 }
 
@@ -91,7 +93,7 @@ export default function TaskOutputPage() {
           <div className="mt-4">
             <InboxMarkdown source={output.output} />
           </div>
-          <form
+          {output.can_request_rework ? <form
             className="mt-6 max-w-xl rounded-lg border p-4"
             onSubmit={(event) => {
               event.preventDefault()
@@ -111,7 +113,7 @@ export default function TaskOutputPage() {
             <p className="mt-1 text-xs text-muted-foreground">The assistant does this step again. Later steps stay and are marked needs re-review.</p>
             <Textarea className="mt-3" value={note} onChange={(event) => setNote(event.target.value)} placeholder="What should change?" />
             <Button className="mt-3" type="submit" disabled={busy || !note.trim()}>Request rework</Button>
-          </form>
+          </form> : null}
         </article>
       ) : null}
     </div>

@@ -1,3 +1,4 @@
+import { canRequestRework } from "../../shared/rework.js";
 import { resolveAssignees, reviewProgress, type ReviewDecision, type ReviewProgress, type ReviewSignoff } from "../../shared/step-reviewers.js";
 import { db, HubError } from "./db.js";
 
@@ -107,6 +108,48 @@ export async function recordSignoff(input: { workspaceId: string; approvalId: st
 
 export function progressFor(assignees: string[], signoffs: ReviewSignoff[]): ReviewProgress {
   return reviewProgress(assignees, signoffs);
+}
+
+/** Whether this person may send a finished task or loop step back. Same rule the rework route enforces. */
+export async function taskReworkAllowed(userId: string, workspaceId: string, task: {
+  status?: string | null
+  created_by?: string | null
+  assignee_agent_id?: string | null
+  completed_by_agent_id?: string | null
+  loop_run_id?: string | null
+  stage_index?: number | null
+}): Promise<boolean> {
+  if (task.status !== "done" && task.status !== "failed") return false;
+  const member = await db.from("workspace_members").select("role").eq("workspace_id", workspaceId).eq("user_id", userId).maybeSingle();
+  if (member.error) throw new HubError(member.error.message, 500);
+  const role = (member.data as { role?: string } | null)?.role ?? null;
+  if (task.loop_run_id && task.stage_index != null) {
+    const run = await db.from("loop_runs").select("loop_id").eq("id", task.loop_run_id).eq("workspace_id", workspaceId).maybeSingle();
+    if (run.error) throw new HubError(run.error.message, 500);
+    const loopId = (run.data as { loop_id?: string } | null)?.loop_id;
+    if (!loopId) return false;
+    const steps = await db.from("loop_steps").select("id, position, kind, agent_id").eq("loop_id", loopId).eq("workspace_id", workspaceId);
+    if (steps.error) throw new HubError(steps.error.message, 500);
+    const stepRows = (steps.data ?? []) as StepRef[];
+    const step = stepRows.find((item) => item.position === task.stage_index && item.kind === "agent") ?? stepRows.find((item) => item.position === task.stage_index);
+    const next = stepRows.find((item) => item.position === (step?.position ?? -1) + 1);
+    const namedMap = await reviewersByStep(workspaceId, loopId);
+    const reviewerIds = [...new Set([...(step?.id ? namedMap.get(step.id) ?? [] : []), ...(next?.kind === "approval" && next.id ? namedMap.get(next.id) ?? [] : [])])];
+    const agents = await db.from("agents").select("id, owner_user_id, created_by").eq("workspace_id", workspaceId);
+    if (agents.error) throw new HubError(agents.error.message, 500);
+    const owners = new Map(((agents.data ?? []) as { id: string; owner_user_id?: string | null; created_by?: string | null }[]).map((agent) => [agent.id, agent.owner_user_id || agent.created_by || null]));
+    const agentOwnerId = (step?.agent_id ? owners.get(step.agent_id) : null) || await workspaceOwnerId(workspaceId);
+    return canRequestRework({ userId, role, reviewerIds, agentOwnerId, loopStep: true });
+  }
+  const agentId = task.assignee_agent_id || task.completed_by_agent_id;
+  let agentOwnerId: string | null = null;
+  if (agentId) {
+    const agent = await db.from("agents").select("owner_user_id, created_by").eq("id", agentId).eq("workspace_id", workspaceId).maybeSingle();
+    if (agent.error) throw new HubError(agent.error.message, 500);
+    const owner = agent.data as { owner_user_id?: string | null; created_by?: string | null } | null;
+    agentOwnerId = owner?.owner_user_id || owner?.created_by || null;
+  }
+  return canRequestRework({ userId, role, createdBy: task.created_by, agentOwnerId, loopStep: false });
 }
 
 export async function assertCanSign(userId: string, assignees: string[]): Promise<void> {

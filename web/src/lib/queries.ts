@@ -7,6 +7,7 @@ import { supabase } from "./supabase"
 import type { ServiceEvent } from "../../../shared/service-flag"
 import type { ActivityRow, Agent, Artifact, BoardTask, Fact, HandoffNote, Loop, LoopRun, Member, Task, ToolCall } from "./types"
 import type { BoardMetricEvent } from "../../../shared/board-metrics"
+import { withReworkAccess } from "./rework-access"
 import { useWorkspace } from "./workspace"
 
 async function rows<T>(q: PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<T[]> {
@@ -109,15 +110,19 @@ function demoBoardAsTasks(rows: BoardTask[]): Task[] {
 }
 
 export function useTasks() {
-  const { workspaceId, demo } = useWorkspace()
+  const { workspaceId, demo, userId, workspace } = useWorkspace()
   return useQuery({
-    queryKey: ["tasks", workspaceId, demo],
-    queryFn: () =>
-      demo
+    queryKey: ["tasks", workspaceId, demo, userId],
+    queryFn: async () => {
+      const tasks = demo
         ? inDemoWorkspace(workspaceId)
           ? [...demoTasks, ...demoBoardAsTasks(demoBoardTasks)]
           : []
-        : rows<Task>(supabase.from("tasks").select("*").eq("workspace_id", workspaceId).order("priority").order("created_at", { ascending: false }).limit(500)),
+        : await rows<Task>(supabase.from("tasks").select("*").eq("workspace_id", workspaceId).order("priority").order("created_at", { ascending: false }).limit(500))
+      if (demo) return tasks.map((task) => ({ ...task, can_request_rework: task.status === "done" || task.status === "failed" }))
+      if (!userId) return tasks
+      return withReworkAccess(workspaceId, userId, workspace.role, tasks)
+    },
   })
 }
 
@@ -202,19 +207,22 @@ export function useBoardEvents() {
 }
 
 export function useTask(id: string | undefined) {
-  const { workspaceId, demo } = useWorkspace()
+  const { workspaceId, demo, userId, workspace } = useWorkspace()
   return useQuery({
-    queryKey: ["task", workspaceId, id, demo],
+    queryKey: ["task", workspaceId, id, demo, userId],
     enabled: !!id,
     queryFn: async () => {
       if (demo) {
         const task = inDemoWorkspace(workspaceId) ? demoTasks.find((item) => item.id === id) : undefined
         if (!task) throw new Error("Task not found")
-        return task
+        return { ...task, can_request_rework: task.status === "done" || task.status === "failed" }
       }
       const { data, error } = await supabase.from("tasks").select("*").eq("workspace_id", workspaceId).eq("id", id!).single()
       if (error) throw new Error(error.message)
-      return data as Task
+      const task = data as Task
+      if (!userId) return task
+      const [annotated] = await withReworkAccess(workspaceId, userId, workspace.role, [task])
+      return annotated ?? task
     },
   })
 }

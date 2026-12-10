@@ -1,6 +1,7 @@
 /** Where a piece of work sits on the one board. Derived from its real state. */
 
 import { OUTPUT_LABEL, asKind } from "./loop-output.js"
+import { isParkedTask } from "./rework.js"
 
 export const BOARD_COLUMNS = [
   { id: "todo", label: "To do" },
@@ -44,6 +45,7 @@ export interface WorkCard {
   outputLabel: string | null
   /** Set for hub tasks the product created, such as a design-system build. */
   systemKind: string | null
+  canRequestRework?: boolean
 }
 
 /** Short label for a finished card. Failed work is not "done by" anyone. */
@@ -184,14 +186,14 @@ export interface StatusChoice {
 const HUB_OPEN = new Set(["awaiting_human", "in_review", "queued", "claimed"])
 
 /** Status menu for one card. Loop and system work stay with the assistant. */
-export function statusChoices(input: { kind: WorkKind; column: BoardColumnId; rawStatus: string }): StatusChoice[] {
+export function statusChoices(input: { kind: WorkKind; column: BoardColumnId; rawStatus: string; canRequestRework?: boolean }): StatusChoice[] {
   if (input.kind === "loop" || input.kind === "system") {
     return [{ id: "locked", label: "Only the assistant can change this", disabled: true, reason: "It moves when they check in." }]
   }
   if (input.kind === "approval") {
     return [
       { id: "approve", label: "Approve", prominent: true },
-      { id: "rework", label: "Request rework", needsNote: true },
+      ...(input.canRequestRework === false ? [] : [{ id: "rework", label: "Request rework", needsNote: true }]),
       { id: "review", label: "Review", current: true, disabled: true },
     ]
   }
@@ -232,7 +234,7 @@ export function statusChoices(input: { kind: WorkKind; column: BoardColumnId; ra
     choices.push({ id: "changes", label: "Request changes", needsNote: true })
     choices.push({ id: "cancel", label: "Cancel" })
   }
-  if (input.rawStatus === "done" && input.kind === "task") {
+  if (input.rawStatus === "done" && input.kind === "task" && input.canRequestRework) {
     choices.push({ id: "changes", label: "Request rework", needsNote: true })
   }
   if (input.rawStatus === "cancelled") choices.push({ id: "cancel", label: "Cancel", current: true, disabled: true })
@@ -261,6 +263,9 @@ export interface HubBoardTask {
   last_abandoned_by?: string | null
   archived_at?: string | null
   expected_output?: string | null
+  scheduled_for?: string | null
+  last_release_reason?: string | null
+  can_request_rework?: boolean
 }
 
 function systemLabel(kind: string | null | undefined): string | null {
@@ -276,7 +281,7 @@ function systemLabel(kind: string | null | undefined): string | null {
 export function hubWorkCards(input: {
   hub: HubBoardTask[]
   systems?: { id: string; title: string; status: string; assignee_agent_id: string | null; system_kind: string }[]
-  approvals?: { id: string; summary: string; status: string; loop_id?: string; loop_name?: string; loop_run_id?: string; step_position?: number; created_at?: string }[]
+  approvals?: { id: string; summary: string; status: string; loop_id?: string; loop_name?: string; loop_run_id?: string; step_position?: number; created_at?: string; can_request_rework?: boolean }[]
   loops: { id: string; name: string }[]
   runs: { id: string; loop_id: string }[]
   steps: { loop_id: string; position: number; title: string }[]
@@ -304,6 +309,7 @@ export function hubWorkCards(input: {
   ]
   const cards: WorkCard[] = []
   for (const task of tasks) {
+    if (isParkedTask(task)) continue
     const place = columnForHub(task)
     const kind = hubKind(task)
     const run = input.runs.find((item) => item.id === task.loop_run_id)
@@ -335,6 +341,7 @@ export function hubWorkCards(input: {
       archived: Boolean(task.archived_at),
       outputLabel: task.expected_output && task.system_kind !== "loop_delivery" ? OUTPUT_LABEL[asKind(task.expected_output)] : null,
       systemKind: task.system_kind ?? null,
+      canRequestRework: task.can_request_rework === true,
     })
   }
   const covered = new Set(cards.filter((card) => card.loopRunId).map((card) => `${card.loopRunId}:${card.stepPosition}`))
@@ -366,6 +373,7 @@ export function hubWorkCards(input: {
       archived: false,
       outputLabel: null,
       systemKind: null,
+      canRequestRework: approval.can_request_rework !== false,
     })
   }
   return cards.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))

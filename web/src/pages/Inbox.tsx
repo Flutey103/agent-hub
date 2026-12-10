@@ -953,6 +953,7 @@ function ApprovalCard({
     step_owner_user_id?: string | null
     step_title?: string | null
     review_mode?: "approval" | "read" | null
+    can_request_rework?: boolean
     review?: { approved: number; total: number; pending: string[]; label: string; complete: boolean } | null
   }
   agentName: string | null
@@ -1147,9 +1148,9 @@ function ApprovalCard({
           <Button disabled={busy || (checklist && chosen === 0)} onClick={() => void act("approve")}>
             Approve
           </Button>
-          <Button variant="outline" disabled={busy} onClick={() => void act("respond")}>
+          {approval.can_request_rework === false ? null : <Button variant="outline" disabled={busy} onClick={() => void act("respond")}>
             {checklist && chosen === 0 ? "Send back with a note" : "Request rework"}
-          </Button>
+          </Button>}
         </div>
       )}
       <CreateTaskLink href={createHref} />
