@@ -150,14 +150,14 @@ async function readSession(request: Request): Promise<SessionUser | null> {
   return { id: data.user.id, email: data.user.email ?? null };
 }
 
-async function membershipsFor(userId: string): Promise<Membership[]> {
-  await ensurePersonalWorkspace(userId);
-  const { data, error } = await db.from("workspace_members").select("role, workspaces(id, name)").eq("user_id", userId);
+async function membershipsFor(user: { id: string; email?: string | null }): Promise<Membership[]> {
+  await ensurePersonalWorkspace(user);
+  const { data, error } = await db.from("workspace_members").select("role, workspaces(id, name, archived_at)").eq("user_id", user.id);
   if (error) throw new HubError(error.message, 500);
-  const rows = (data ?? []) as { role: string; workspaces: { id: string; name: string } | { id: string; name: string }[] | null }[];
+  const rows = (data ?? []) as { role: string; workspaces: { id: string; name: string; archived_at?: string | null } | { id: string; name: string; archived_at?: string | null }[] | null }[];
   return rows.flatMap((row) => {
     const workspace = Array.isArray(row.workspaces) ? row.workspaces[0] : row.workspaces;
-    if (!workspace) return [];
+    if (!workspace || workspace.archived_at) return [];
     return [{ id: workspace.id, name: workspace.name, role: row.role }];
   });
 }
@@ -214,7 +214,7 @@ async function viewFor(
   key?: string | null,
 ): Promise<ConsentView> {
   if (!user) return { ...base, handle, mode: "login", error, sessionRejected };
-  const workspaces = await membershipsFor(user.id);
+  const workspaces = await membershipsFor(user);
   const reconnects = key ? await findReconnects(user.id, key) : [];
   const ownedIds = new Set(workspaces.map((workspace) => workspace.id));
   const visible = reconnects.filter((item) => ownedIds.has(item.workspaceId));
@@ -283,7 +283,7 @@ async function submitConsent(request: Request, oauth: OAuthHelpers): Promise<Res
 
   const { oauthRequest, details, base } = await consentContext(request, oauth);
   const key = await connectionKeyFor(oauth, oauthRequest.clientId, details, oauthRequest.redirectUri);
-  const owned = await membershipsFor(user.id);
+  const owned = await membershipsFor(user);
   const workspaceId = String(form.get("workspace_id") ?? "");
   const preset = String(form.get("preset") ?? "all");
   const agentName = String(form.get("agent_name") ?? "").trim() || prefillAgentName(details.clientName);

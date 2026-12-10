@@ -2,7 +2,18 @@ type Row = Record<string, unknown>;
 type Filter = (row: Row) => boolean;
 
 function ilike(value: unknown, pattern: string): boolean {
-  const source = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/%/g, ".*").replace(/_/g, ".");
+  let source = "";
+  for (let index = 0; index < pattern.length; index += 1) {
+    const char = pattern[index];
+    if (char === "\\" && index + 1 < pattern.length) {
+      source += pattern[index + 1].replace(/[.+^${}()|[\]\\]/g, "\\$&");
+      index += 1;
+      continue;
+    }
+    if (char === "%") source += ".*";
+    else if (char === "_") source += ".";
+    else source += char.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
   return new RegExp(`^${source}$`, "i").test(String(value ?? ""));
 }
 
@@ -189,8 +200,29 @@ export class MemoryDb {
   rpc(name: string, args: Record<string, unknown>) {
     if (name === "tasks_for_agent") return this.tasksForAgent(String(args.p_agent_id));
     if (name === "claim_task") return this.claimTask(String(args.p_task_id), String(args.p_agent_id));
-    if (name === "provision_personal_workspace") return { data: "workspace", error: null };
+    if (name === "provision_personal_workspace") return this.provisionPersonalWorkspace(String(args.p_user_id ?? ""));
     return { data: null, error: { message: `unknown rpc ${name}` } };
+  }
+
+  private provisionPersonalWorkspace(userId: string) {
+    if (!userId) return { data: null, error: { message: "user id required" } };
+    const memberships = this.rows("workspace_members").filter((row) => row.user_id === userId);
+    for (const member of memberships) {
+      const workspace = this.rows("workspaces").find((row) => row.id === member.workspace_id);
+      if (workspace && !workspace.archived_at) return { data: workspace.id, error: null };
+    }
+    const base = `personal-${userId.replace(/-/g, "").slice(0, 12)}`;
+    const taken = this.rows("workspaces").some((row) => row.slug === base);
+    const id = crypto.randomUUID();
+    this.rows("workspaces").push({
+      id,
+      name: "Personal's workspace",
+      slug: taken ? `${base}-${id.replace(/-/g, "").slice(0, 8)}` : base,
+      created_by: userId,
+      archived_at: null,
+    });
+    this.rows("workspace_members").push({ workspace_id: id, user_id: userId, role: "owner" });
+    return { data: id, error: null };
   }
 
   private tasksForAgent(agentId: string) {

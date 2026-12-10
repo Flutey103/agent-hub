@@ -43,3 +43,5 @@ export const checkEmailReset = (email: string) =>
 
 export const checkEmailConfirm = (email: string) =>
   `Check your email. We sent a confirmation link to ${email}. After you confirm, sign in.`
+
+export const signUpSubtitle = "Create an account and you'll get your own workspace."
