@@ -119,7 +119,7 @@ test("sending a checklist back after an instruction edit does not queue another 
     });
     assert.equal(revised.needs_approval, true);
 
-    const sent = await respondToLoopApproval({ userId: SAM, workspaceId: WS, approvalId: APPROVAL, response: "Try the new instructions." });
+    const sent = await respondToLoopApproval({ userId: JORDAN, workspaceId: WS, approvalId: APPROVAL, response: "Try the new instructions." });
     assert.equal(sent.needs_approval, true);
     assert.equal(sent.task_id, null);
     assert.equal(claimable(memory).length, 0);

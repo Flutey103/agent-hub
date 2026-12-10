@@ -3,6 +3,7 @@ import { applyMailQuery, inboxActionCount, trashExpired, type InboxType, type Ma
 import { inboxSnippet } from "../../shared/inbox.js";
 import { inboxMessageBody, inboxOutputHref, stripInboxMarkdown } from "../../shared/inbox-summary.js";
 import { db, HubError } from "./db.js";
+import { loadApprovalAccess } from "./step-reviewers.js";
 import { requireMembership } from "./tenant.js";
 
 const KEY = /^[\w:.-]{1,200}$/;
@@ -329,8 +330,16 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
     }
   }
 
+  const approvalAccess = await loadApprovalAccess(workspaceId);
   for (const approval of ((approvals.data ?? []) as Record<string, unknown>[]).slice(0, 1000)) {
-    if (!seesLoopApproval(audience, { agent_id: approval.agent_id ? String(approval.agent_id) : null, loop_id: approval.loop_id ? String(approval.loop_id) : null })) continue;
+    const gate = approvalAccess(userId, {
+      id: String(approval.id || ""),
+      loop_id: approval.loop_id ? String(approval.loop_id) : null,
+      step_position: approval.step_position == null ? null : Number(approval.step_position),
+      status: approval.status ? String(approval.status) : null,
+    });
+    const owns = seesLoopApproval(audience, { agent_id: approval.agent_id ? String(approval.agent_id) : null, loop_id: approval.loop_id ? String(approval.loop_id) : null });
+    if (gate.restricted ? !gate.visible : !owns) continue;
     const open = approval.status === "open";
     const contacts = taskRows.some((task) => task.id === approval.previous_task_id && task.expected_output === "contacts");
     const loopId = String(approval.loop_id || "") || null;
@@ -338,13 +347,13 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
       item_key: `approval:${approval.id}`,
       item_type: contacts ? "contacts" : "approval",
       subject: loopId ? loopName.get(loopId) || "Loop approval" : "Loop approval",
-      snippet: text(approval.summary, 240),
-      body: text(approval.summary, 8000),
+      snippet: text([approval.summary, gate.label].filter(Boolean).join(" · "), 240),
+      body: text([approval.summary, gate.label].filter(Boolean).join("\n"), 8000),
       sender_name: sender(approval.agent_id),
       agent_id: String(approval.agent_id || "") || null,
       loop_id: loopId,
       loop_name: loopId ? loopName.get(loopId) || null : null,
-      needs_action: open,
+      needs_action: gate.needsAction,
       outcome: open ? null : text(approval.status, 40),
       created_at: String(approval.created_at || approval.resolved_at || new Date().toISOString()),
       read_at: null,
