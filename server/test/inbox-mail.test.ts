@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { applyMailQuery, trashExpired, type MailItem } from "../../shared/inbox-mail.js";
+import { applyMailQuery, inboxListPlaceholder, trashExpired, type MailItem } from "../../shared/inbox-mail.js";
 import { setDbForTests } from "../src/db.js";
 import { deleteInboxItems, emptyInboxTrash, listInbox, restoreInboxItems, setInboxRead } from "../src/inbox-mail.js";
 import { MemoryDb } from "./memory-db.js";
@@ -28,6 +28,12 @@ function mail(partial: Partial<MailItem> & Pick<MailItem, "item_key" | "created_
     ...partial,
   };
 }
+
+test("a failed inbox load is an error, not an empty filter", () => {
+  assert.equal(inboxListPlaceholder(null, false), "Nothing matches.");
+  assert.equal(inboxListPlaceholder("Could not load the inbox", false), "Could not load the inbox");
+  assert.notEqual(inboxListPlaceholder("Could not load the inbox", false), "Nothing matches.");
+});
 
 test("mail sorts newest first and filters unread, type, and search", () => {
   const items = [

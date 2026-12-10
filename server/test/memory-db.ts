@@ -30,8 +30,9 @@ function orFilter(expression: string): Filter {
 
 class Query implements PromiseLike<{ data: unknown; error: { message: string } | null }> {
   private filters: Filter[] = [];
-  private op: "select" | "insert" | "update" | "delete" = "select";
+  private op: "select" | "insert" | "update" | "delete" | "upsert" = "select";
   private payload: Row | Row[] | null = null;
+  private conflict: string[] = [];
   private orders: { column: string; ascending: boolean }[] = [];
   private max: number | null = null;
   private mode: "many" | "single" | "maybe" = "many";
@@ -58,6 +59,13 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
   }
   delete(): this {
     this.op = "delete";
+    return this;
+  }
+  upsert(row: Row | Row[], options?: { onConflict?: string }): this {
+    this.op = "upsert";
+    this.payload = row;
+    this.conflict = (options?.onConflict ?? "").split(",").map((column) => column.trim()).filter(Boolean);
+    this.returning = true;
     return this;
   }
   eq(column: string, value: unknown): this {
@@ -140,12 +148,18 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
   }
 
   private execute() {
-    if (this.op === "insert") {
+    if (this.op === "insert" || this.op === "upsert") {
       const incoming = Array.isArray(this.payload) ? this.payload : [this.payload ?? {}];
+      const table = this.memory.rows(this.table);
       const stored = incoming.map((row) => {
+        const match = this.conflict.length ? table.find((existing) => this.conflict.every((column) => existing[column] === row[column])) : undefined;
+        if (match) {
+          Object.assign(match, row);
+          return match;
+        }
         const copy = { ...row };
-        if (copy.id == null) copy.id = crypto.randomUUID();
-        this.memory.rows(this.table).push(copy);
+        if (copy.id == null && this.op === "insert") copy.id = crypto.randomUUID();
+        table.push(copy);
         return copy;
       });
       return this.finish(stored);

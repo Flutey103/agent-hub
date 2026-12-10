@@ -27,10 +27,12 @@ function present(row: Row): Row {
 
 /** Enough of the Supabase query builder to run inbox sync on PGlite. */
 class PgQuery implements PromiseLike<{ data: unknown; error: { message: string } | null }> {
-  private op: "select" | "insert" | "update" | "delete" = "select";
+  private op: "select" | "insert" | "update" | "delete" | "upsert" = "select";
   private columns = "*";
   private payload: Row | null = null;
-  private filters: { column: string; value: unknown }[] = [];
+  private filters: { column: string; value: unknown; op?: "eq" | "in" }[] = [];
+  private rows: Row[] = [];
+  private conflict = "";
   private mode: "many" | "maybe" = "many";
 
   constructor(
@@ -56,8 +58,18 @@ class PgQuery implements PromiseLike<{ data: unknown; error: { message: string }
     this.op = "delete";
     return this;
   }
+  upsert(rows: Row[], options?: { onConflict?: string }): this {
+    this.op = "upsert";
+    this.rows = rows;
+    this.conflict = options?.onConflict ?? "";
+    return this;
+  }
   eq(column: string, value: unknown): this {
-    this.filters.push({ column, value });
+    this.filters.push({ column, value, op: "eq" });
+    return this;
+  }
+  in(column: string, values: unknown[]): this {
+    this.filters.push({ column, value: values, op: "in" });
     return this;
   }
   maybeSingle(): this {
@@ -76,6 +88,7 @@ class PgQuery implements PromiseLike<{ data: unknown; error: { message: string }
     const params: unknown[] = [];
     const parts = this.filters.map((filter) => {
       params.push(filter.value);
+      if (filter.op === "in") return `${ident(filter.column)} = any($${params.length})`;
       return `${ident(filter.column)} = $${params.length}`;
     });
     return { sql: ` where ${parts.join(" and ")}`, params };
@@ -83,6 +96,24 @@ class PgQuery implements PromiseLike<{ data: unknown; error: { message: string }
 
   private async execute(): Promise<{ data: unknown; error: { message: string } | null }> {
     try {
+      if (this.op === "upsert") {
+        const rows = this.rows;
+        if (!rows.length) return { data: null, error: null };
+        const keys = Object.keys(rows[0] ?? {});
+        const params: unknown[] = [];
+        const values = rows.map((row) => {
+          const slots = keys.map((key) => {
+            params.push(row[key]);
+            return `$${params.length}`;
+          });
+          return `(${slots.join(", ")})`;
+        });
+        const conflict = this.conflict.split(",").map((column) => ident(column.trim())).join(", ");
+        const assignments = keys.filter((key) => !this.conflict.split(",").map((column) => column.trim()).includes(key)).map((key) => `${ident(key)} = excluded.${ident(key)}`).join(", ");
+        const sql = `insert into public.${ident(this.table)} (${keys.map(ident).join(", ")}) values ${values.join(", ")} on conflict (${conflict}) do update set ${assignments}`;
+        await this.db.query(sql, params);
+        return { data: null, error: null };
+      }
       if (this.op === "insert") {
         const row = this.payload ?? {};
         const keys = Object.keys(row);
@@ -171,10 +202,11 @@ test("inbox sync can store an unread row on the live NOT NULL read_at column", {
       [USER, workspaceId, `opened:${index}`, READ_AT],
     );
   }
-  await db.query(
-    `insert into tasks (workspace_id, title, brief, status) values ($1, 'Weekly note', 'Three bullets.', 'done')`,
+  const task = await db.query<{ id: string }>(
+    `insert into tasks (workspace_id, title, brief, status) values ($1, 'Weekly note', 'Three bullets.', 'done') returning id`,
     [workspaceId],
   );
+  const weeklyId = task.rows[0].id;
 
   await db.exec(readFileSync(resolve(root, "supabase/migrations/20261209300000_inbox_mail.sql"), "utf8"));
   const after = await db.query<{ is_nullable: string }>(
@@ -187,6 +219,20 @@ test("inbox sync can store an unread row on the live NOT NULL read_at column", {
   );
   assert.equal(kept.rows[0].n, 10);
 
+  await db.exec(readFileSync(resolve(root, "supabase/migrations/20261210160000_inbox_read_at_default.sql"), "utf8"));
+  const dropped = await db.query<{ column_default: string | null }>(
+    "select column_default from information_schema.columns where table_schema = 'public' and table_name = 'inbox_reads' and column_name = 'read_at'",
+  );
+  assert.equal(dropped.rows[0]?.column_default, null);
+  await db.query(
+    `insert into inbox_reads (user_id, workspace_id, item_key, read_at, subject, item_type) values ($1, $2, $3, $4, '', 'message')`,
+    [USER, workspaceId, `task:${weeklyId}`, READ_AT],
+  );
+  await db.query(
+    `insert into tasks (workspace_id, title, brief, status) values ($1, 'Fresh note', 'Unread.', 'done')`,
+    [workspaceId],
+  );
+
   setDbForTests(clientFor(db) as never);
   try {
     await syncInbox(USER, workspaceId);
@@ -195,13 +241,17 @@ test("inbox sync can store an unread row on the live NOT NULL read_at column", {
   }
 
   const still = await db.query<{ n: number }>(
-    "select count(*)::int as n from inbox_reads where item_key like 'opened:%' and read_at = $1::timestamptz",
-    [READ_AT],
+    "select count(*)::int as n from inbox_reads where item_key like 'opened:%'",
   );
-  assert.equal(still.rows[0].n, 10);
-  const unread = await db.query<{ n: number; unread: number }>(
-    "select count(*)::int as n, count(*) filter (where read_at is null)::int as unread from inbox_reads where item_key like 'task:%'",
+  assert.equal(still.rows[0].n, 0);
+  const keptRead = await db.query<{ subject: string; read_at: string }>(
+    "select subject, read_at from inbox_reads where item_key = $1",
+    [`task:${weeklyId}`],
+  );
+  assert.equal(keptRead.rows[0]?.subject, "Weekly note");
+  assert.equal(new Date(keptRead.rows[0]?.read_at ?? 0).toISOString(), READ_AT);
+  const unread = await db.query<{ n: number }>(
+    "select count(*)::int as n from inbox_reads where subject = 'Fresh note' and read_at is null",
   );
   assert.equal(unread.rows[0].n, 1);
-  assert.equal(unread.rows[0].unread, 1);
 });

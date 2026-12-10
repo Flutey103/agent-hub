@@ -42,6 +42,12 @@ export function isInboxType(value: string): value is InboxType {
   return (INBOX_TYPES as readonly string[]).includes(value)
 }
 
+/** What the list shows when it has no rows. A failed load is never the empty-filter line. */
+export function inboxListPlaceholder(error: string | null | undefined, trash: boolean): string {
+  if (error) return error
+  return trash ? "Trash is empty." : "Nothing matches."
+}
+
 export function trashExpired(deletedAt: string, now = new Date()): boolean {
   const then = new Date(deletedAt).getTime()
   if (!Number.isFinite(then)) return false
