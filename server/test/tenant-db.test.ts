@@ -82,6 +82,8 @@ async function database(): Promise<PGlite> {
     "supabase/migrations/20261209300000_inbox_mail.sql",
     "supabase/migrations/20261209320000_task_response_types.sql",
     "supabase/migrations/20261210120000_workspace_billing.sql",
+    "supabase/migrations/20261210160000_inbox_read_at_default.sql",
+    "supabase/migrations/20261210180000_self_serve_workspaces.sql",
   ]) {
     await db.exec(readFileSync(resolve(root, file), "utf8"));
   }
@@ -92,15 +94,7 @@ async function database(): Promise<PGlite> {
     [USER_A, USER_B],
   );
   await db.query(`select private.provision_personal_workspace($1::uuid)`, [USER_A]);
-  await db.query(
-    `insert into workspaces (name, slug, created_by, archived_at) values ('Other', 'personal-222222222222', $1, now())`,
-    [USER_B],
-  );
-  await db.query(
-    `insert into workspace_members (workspace_id, user_id, role)
-     select id, $1, 'owner' from workspaces where created_by = $1 and archived_at is not null`,
-    [USER_B],
-  );
+  await db.query(`update workspaces set name = 'Other', archived_at = now() where created_by = $1`, [USER_B]);
   return db;
 }
 
@@ -232,7 +226,8 @@ test("RLS and hub functions refuse cross-tenant access", { timeout: 120_000 }, a
   await db.transaction(async (tx) => {
     await tx.query(`select set_config('request.jwt.claim.sub', $1, true)`, [USER_A]);
     await tx.exec("set local role authenticated");
-    await assert.rejects(() => tx.query("select ensure_personal_workspace()"));
+    const ensured = await tx.query<{ ensure_personal_workspace: string }>("select ensure_personal_workspace()");
+    assert.equal(ensured.rows[0].ensure_personal_workspace, workspaceA.id);
   });
   await db.transaction(async (tx) => {
     await tx.query(`select set_config('request.jwt.claim.sub', $1, true)`, [USER_A]);

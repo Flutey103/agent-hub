@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { User } from "@supabase/supabase-js";
 import { db } from "./db.js";
 import { readCookie, SESSION_COOKIE } from "./session-cookie.js";
-import { bootstrapWorkspace } from "./tenant.js";
+import { healOwnWorkspace } from "./tenant.js";
 import { AGENT_COLUMNS, type Agent } from "./types.js";
 
 export interface GrantProps {
@@ -131,7 +131,7 @@ export async function authenticateUser(request: Request): Promise<User | Respons
   try {
     const { data, error } = await db.auth.getUser(token);
     if (error || !data.user) return Response.json({ error: "Invalid session" }, { status: 401 });
-    await bootstrapWorkspace(data.user.id);
+    await healOwnWorkspace({ id: data.user.id, email: data.user.email });
     return data.user;
   } catch (error) {
     return dbFailure(error);

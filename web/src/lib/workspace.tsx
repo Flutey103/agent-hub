@@ -1,5 +1,6 @@
 import type { Session } from "@supabase/supabase-js"
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react"
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react"
+import { workspaceSetupPhase, type WorkspaceHealState } from "../../../shared/workspace-setup"
 import { demoEmail, demoUserId, demoWorkspaces } from "./demo-data"
 import { supabase } from "./supabase"
 
@@ -29,13 +30,12 @@ const WorkspaceContext = createContext<WorkspaceContextValue | null>(null)
 export const WORKSPACE_STORAGE_KEY = "agent-hub.workspaceId"
 const STORAGE_KEY = WORKSPACE_STORAGE_KEY
 
-export function InviteOnlyScreen({ message }: { message?: string }) {
+export function InviteOnlyScreen({ title = "Invite only", message }: { title?: string; message?: string }) {
   return (
     <div className="flex min-h-dvh items-center justify-center px-4">
       <div className="w-full max-w-md space-y-3 rounded-lg border p-6">
-        <h1 className="text-lg font-semibold">Invite only</h1>
-        <p className="text-sm text-muted-foreground">This product has one workspace. Ask an admin for an invite link. Signing up without one does not show any data.</p>
-        {message ? <p className="text-sm text-destructive">{message}</p> : null}
+        <h1 className="text-lg font-semibold">{title}</h1>
+        <p className="text-sm text-muted-foreground">{message ?? "You have an invite waiting. Open the link in that email to join the workspace."}</p>
       </div>
     </div>
   )
@@ -110,9 +110,16 @@ function LiveWorkspace({ session, children }: { session: Session | null; childre
   const [workspaces, setWorkspaces] = useState<Workspace[] | null>(null)
   const [workspaceId, setWorkspaceIdState] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [heal, setHeal] = useState<WorkspaceHealState>("idle")
+  const healing = useRef(false)
 
   useEffect(() => {
     let cancelled = false
+    healing.current = false
+    setHeal("idle")
+    setWorkspaces(null)
+    setWorkspaceIdState(null)
+    setError(null)
     void loadWorkspaces()
       .then((next) => {
         if (cancelled) return
@@ -133,6 +140,40 @@ function LiveWorkspace({ session, children }: { session: Session | null; childre
       cancelled = true
     }
   }, [session?.user.id])
+
+  useEffect(() => {
+    if (!workspaces || workspaces.length > 0 || error || healing.current) return
+    healing.current = true
+    let cancelled = false
+    setHeal("running")
+    void (async () => {
+      const { serverPost } = await import("./api")
+      const result = await serverPost<{ workspaceId: string | null; skipped: "invite" | null }>("/account/workspace", {})
+      if (cancelled) return
+      if (result.skipped === "invite" || !result.workspaceId) {
+        setHeal("invite")
+        return
+      }
+      const next = await loadWorkspaces()
+      if (cancelled) return
+      if (!next.length) {
+        setHeal("failed")
+        return
+      }
+      const stored = localStorage.getItem(STORAGE_KEY)
+      const selected = next.some((workspace) => workspace.id === stored) ? stored : next[0].id
+      setWorkspaces(next)
+      setWorkspaceIdState(selected)
+    })().catch((healError: Error) => {
+      if (!cancelled) {
+        setError(healError.message)
+        setHeal("failed")
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [workspaces, error])
 
   function setWorkspaceId(id: string) {
     setWorkspaceIdState(id)
@@ -156,12 +197,17 @@ function LiveWorkspace({ session, children }: { session: Session | null; childre
     setWorkspaces((current) => current?.map((item) => (item.id === workspaceId ? { ...item, name: saved.name } : item)) ?? current)
   }
 
-  if (error) return <InviteOnlyScreen message={error} />
-  if (workspaces && workspaces.length === 0) return <InviteOnlyScreen />
-  if (!workspaces || !workspaceId) {
+  const phase = workspaceSetupPhase({
+    loadError: error,
+    loaded: workspaces !== null,
+    workspaceCount: workspaces?.length ?? 0,
+    heal,
+  })
+  if (phase.phase === "blocked") return <InviteOnlyScreen title={phase.title} message={phase.body} />
+  if (phase.phase !== "ready" || !workspaces || !workspaceId) {
     return (
       <div className="flex min-h-dvh items-center justify-center" aria-busy="true">
-        <p className="text-sm text-muted-foreground">Loading workspace…</p>
+        <p className="text-sm text-muted-foreground">{phase.body || "Loading workspace…"}</p>
       </div>
     )
   }

@@ -4,7 +4,7 @@ import { productName } from "../../../shared/brand"
 import { cleanDisplayName, displayNameError } from "../../../shared/display-name"
 import { Button } from "@/components/ui/button"
 import { Field, Input } from "@/components/ui/input"
-import { checkEmailConfirm, signUpErrorMessage } from "@/lib/auth-copy"
+import { checkEmailConfirm, signUpErrorMessage, signUpSubtitle } from "@/lib/auth-copy"
 import { authEmailRedirect, safeNext, useAuth } from "@/lib/auth"
 import { supabase, supabaseConfigured } from "@/lib/supabase"
 import { usePageTitle } from "@/lib/utils"
@@ -82,7 +82,7 @@ function SignUpForm() {
   }
 
   return (
-    <AuthLayout title="Create an account" subtitle="Early access may be closed. If it is, the form will say so.">
+    <AuthLayout title="Create an account" subtitle={signUpSubtitle}>
       <form className="space-y-3" onSubmit={submit}>
         <Field label="Name">
           <Input autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} required maxLength={80} />

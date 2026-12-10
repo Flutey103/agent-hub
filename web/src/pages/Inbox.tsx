@@ -519,6 +519,7 @@ export default function InboxPage() {
           onEmpty={() => setConfirmEmpty(true)}
           loops={[...new Map((demo ? demoMail : mail.items).filter((item) => item.loop_id).map((item) => [item.loop_id, { id: item.loop_id as string, name: item.loop_name || "Loop" }])).values()]}
           agents={(agents.data ?? []).map((agent) => ({ id: agent.id, name: agent.name }))}
+          error={demo ? null : remote.error?.message ?? null}
         />
         <section className="mt-4 hidden min-h-64 rounded-lg border p-4 md:mt-0 md:block" aria-label="Message">
           {open ? <InboxDetail item={open} busy={busy} note={note} setNote={setNote} onApproveTask={(task) => void approve(task)} onChanges={(task) => { setChangesFor(task); setNote("") }} onDismiss={(task) => void dismissDelivery(task)} onApproveKnowledge={(id) => void approveKnowledge(id)} onDecide={(id, action) => void decideRequest(id, action)} onSeen={(id, part) => void seenRequest(id, part)} onApprovalDone={(id, status) => settle(`approval:${id}`, status)} /> : openMail ? <StoredMessage item={openMail} /> : <p className="text-sm text-muted-foreground">Select a message.</p>}
@@ -532,7 +533,7 @@ export default function InboxPage() {
           {open ? <InboxDetail item={open} busy={busy} note={note} setNote={setNote} onApproveTask={(task) => void approve(task)} onChanges={(task) => { setChangesFor(task); setNote("") }} onDismiss={(task) => void dismissDelivery(task)} onApproveKnowledge={(id) => void approveKnowledge(id)} onDecide={(id, action) => void decideRequest(id, action)} onSeen={(id, part) => void seenRequest(id, part)} onApprovalDone={(id, status) => settle(`approval:${id}`, status)} /> : openMail ? <StoredMessage item={openMail} /> : null}
         </section>
       ) : null}
-      {visible.length === 0 && tab === "all" ? <div className="mt-4"><EmptyState title="Nothing is waiting" body="When an assistant needs a decision, it lands here." action={{ label: "Open the board", to: paths.board }} /></div> : null}
+      {visible.length === 0 && tab === "all" && !remote.error ? <div className="mt-4"><EmptyState title="Nothing is waiting" body="When an assistant needs a decision, it lands here." action={{ label: "Open the board", to: paths.board }} /></div> : null}
       <ResponsiveDialog open={Boolean(confirmDelete)} onOpenChange={(next) => !next && setConfirmDelete(null)} title="Delete these messages?" description={mailItemsNeedAction(demo ? demoMail : mail.items, confirmDelete ?? []) ? "This only hides them in your inbox. It does not decline or cancel an approval. You can still decide on the Approvals page. You can restore them from Trash." : "They move to Trash. You can restore them. Empty trash removes the copies."}>
         <Button className="w-full" onClick={() => { const keys = confirmDelete ?? []; setConfirmDelete(null); void changeMail(keys, "delete") }}>Delete</Button>
       </ResponsiveDialog>
