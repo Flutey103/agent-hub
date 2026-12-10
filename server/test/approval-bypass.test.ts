@@ -153,7 +153,7 @@ test("a non-owner rework after an instruction edit waits for the owner", async (
       instructions: "Collect the week and name the source.",
       loopRunId: RUN,
     });
-    const rework = await requestRework({ userId: SAM, workspaceId: WS, loopRunId: RUN, stepPosition: 0, note: "Please use the new instructions." });
+    const rework = await requestRework({ userId: JORDAN, workspaceId: WS, loopRunId: RUN, stepPosition: 0, note: "Please use the new instructions." });
     assert.equal(rework.needs_approval, true);
     assert.equal(rework.task_id, null);
     assert.equal(claimable(memory).length, 0);

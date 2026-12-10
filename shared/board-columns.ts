@@ -232,6 +232,9 @@ export function statusChoices(input: { kind: WorkKind; column: BoardColumnId; ra
     choices.push({ id: "changes", label: "Request changes", needsNote: true })
     choices.push({ id: "cancel", label: "Cancel" })
   }
+  if (input.rawStatus === "done" && input.kind === "task") {
+    choices.push({ id: "changes", label: "Request rework", needsNote: true })
+  }
   if (input.rawStatus === "cancelled") choices.push({ id: "cancel", label: "Cancel", current: true, disabled: true })
   return choices
 }

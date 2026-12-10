@@ -4,6 +4,7 @@ import { useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
+import { STALE_LABEL, STALE_MARKER } from "../../../shared/rework"
 import { dedupeBrief } from "../../../shared/loop-output"
 import { AgentAvatar, AgentIdentity, findAgent } from "@/components/agent-avatar"
 import { DeleteIconButton } from "@/components/delete-icon-button"
@@ -59,6 +60,7 @@ export default function TaskDetailPage() {
   const inputs = (artifacts.data ?? []).filter((artifact) => task.input_artifact_ids.includes(artifact.id))
   const outputs = (artifacts.data ?? []).filter((artifact) => task.output_artifact_ids.includes(artifact.id))
   const canAct = ["awaiting_human", "in_review", "queued", "claimed"].includes(task.status)
+  const canRework = task.status === "done"
   const canDelete = workspace.role === "owner" || workspace.role === "admin" || Boolean(userId && task.created_by && task.created_by === userId)
 
   async function removeTask() {
@@ -169,6 +171,7 @@ export default function TaskDetailPage() {
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
             <StatusLabel status={task.status} />
             {task.status === "done" ? <span>Done by {named(task.completed_by_agent_id ?? null)?.name ?? "you"}</span> : null}
+            {task.last_release_reason === STALE_MARKER ? <span className="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-950 dark:bg-amber-950 dark:text-amber-100">{STALE_LABEL}</span> : null}
             <span>{PRIORITY_LABEL[task.priority]}</span>
             {task.source_loop_run_id ? <SourceRunLink runId={task.source_loop_run_id} /> : null}
             <span className="inline-flex items-center gap-1.5">
@@ -238,6 +241,14 @@ export default function TaskDetailPage() {
           ))}
         </section>
       </div>
+      {canRework ? (
+        <aside className="h-fit rounded-lg border p-4 lg:sticky lg:top-6">
+          <h2 className="text-sm font-medium">Request rework</h2>
+          <p className="mt-1 text-xs text-muted-foreground">This sends the finished work back to the assistant. Later steps stay, marked needs re-review.</p>
+          {error ? <p className="mt-2 text-sm text-destructive">{error}</p> : null}
+          <Button className="mt-3 w-full" variant="outline" disabled={busy} onClick={() => setChangesOpen(true)}>Request rework</Button>
+        </aside>
+      ) : null}
       {canAct ? (
         <aside className="h-fit rounded-lg border p-4 lg:sticky lg:top-6">
           <h2 className="text-sm font-medium">{task.is_human ? "Your decision" : "Override"}</h2>
@@ -266,7 +277,7 @@ export default function TaskDetailPage() {
           Delete task
         </Button>
       </ResponsiveDialog>
-      <ResponsiveDialog open={changesOpen} onOpenChange={setChangesOpen} title="Request changes" description="The task returns to the queue with your note.">
+      <ResponsiveDialog open={changesOpen} onOpenChange={setChangesOpen} title={canRework ? "Request rework" : "Request changes"} description={canRework ? "Tell the assistant what to change. The finished step opens again." : "The task returns to the queue with your note."}>
         <Textarea value={summary} onChange={(event) => setSummary(event.target.value)} placeholder="What should change?" />
         <Button className="mt-3 w-full" disabled={busy} onClick={() => void sendBack()}>
           Send back

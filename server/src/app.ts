@@ -373,7 +373,15 @@ api.post("/workspaces/:workspaceId/tasks/:taskId/changes", async (c) => {
   const body = await readJson(c);
   if (body instanceof Response) return body;
   try {
-    await requestHumanChanges(user.id, c.req.param("workspaceId"), c.req.param("taskId"), typeof body.note === "string" ? body.note : "");
+    const note = typeof body.note === "string" ? body.note : "";
+    const found = await db.from("tasks").select("loop_run_id, stage_index").eq("id", c.req.param("taskId")).eq("workspace_id", c.req.param("workspaceId")).maybeSingle();
+    if (found.error) throw new HubError(found.error.message, 500);
+    const loopTask = found.data as { loop_run_id?: string | null; stage_index?: number | null } | null;
+    if (loopTask?.loop_run_id && loopTask.stage_index != null) {
+      await requestRework({ userId: user.id, workspaceId: c.req.param("workspaceId"), loopRunId: loopTask.loop_run_id, stepPosition: Number(loopTask.stage_index), note });
+      return c.json({ ok: true });
+    }
+    await requestHumanChanges(user.id, c.req.param("workspaceId"), c.req.param("taskId"), note);
     const { reopenDesignDraft } = await import("./design-build.js");
     await reopenDesignDraft(c.req.param("workspaceId"), c.req.param("taskId"));
     return c.json({ ok: true });

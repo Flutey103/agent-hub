@@ -16,6 +16,7 @@ import { latestArtifactByKey, logActivity } from "./hub.js";
 import { prepareLoopStepApprovals, stepIsBlocked } from "./agent-ownership.js";
 import { assertCanSign, assigneesForStep, fallbackOwner, progressFor, recordSignoff, replaceStepReviewers, reviewersByStep, signoffsForApproval, workspaceOwnerId } from "./step-reviewers.js";
 import { needsHumanReview, resolveAssignees, reviewProgress } from "../../shared/step-reviewers.js";
+import { REWORK_MARKER, STALE_HOLD, STALE_MARKER } from "../../shared/rework.js";
 import { requireMembership, requireWorkspaceAdmin } from "./tenant.js";
 import type { Agent, Loop, LoopRun, LoopStage, Task } from "./types.js";
 
@@ -517,6 +518,10 @@ async function advanceStructured(loop: Loop, run: LoopRun, task: Task, steps: Lo
     return;
   }
   if (current && pausesForApproval(current)) {
+    await openApproval(loop, run, current, task, "approval");
+    return;
+  }
+  if (current && task.last_release_reason === REWORK_MARKER) {
     await openApproval(loop, run, current, task, "approval");
     return;
   }
@@ -1064,6 +1069,7 @@ async function openAgentStep(
         output_artifact_ids: [],
         expected_output: kind,
         output_spec: spec,
+        last_release_reason: note?.label === "Rework" ? REWORK_MARKER : null,
       })
       .select("*")
       .single(),
@@ -1225,7 +1231,7 @@ export async function listLoopDetail(input: { userId: string; workspaceId: strin
     : { data: [], error: null };
   if (files.error) throw new HubError(files.error.message, 500);
   const tasks = runIds.length
-    ? await db.from("tasks").select("id, title, status, stage_index, result_summary, assignee_agent_id, loop_run_id, completed_at, expected_output").eq("workspace_id", input.workspaceId).in("loop_run_id", runIds)
+    ? await db.from("tasks").select("id, title, status, stage_index, result_summary, assignee_agent_id, loop_run_id, completed_at, expected_output, last_release_reason").eq("workspace_id", input.workspaceId).in("loop_run_id", runIds)
     : { data: [], error: null };
   if (tasks.error) throw new HubError(tasks.error.message, 500);
   const signed = [];
@@ -1336,7 +1342,7 @@ export async function requestRework(input: { userId: string; workspaceId: string
   const note = input.note.trim();
   if (note.length < 1 || note.length > 8000) throw new HubError("Write a rework note of 1-8000 characters", 400);
   const run = (await db.from("loop_runs").select("*").eq("id", input.loopRunId).eq("workspace_id", input.workspaceId).maybeSingle()).data as LoopRun | null;
-  if (!run || run.status !== "running") throw new HubError("Not found", 404);
+  if (!run || (run.status !== "running" && run.status !== "done")) throw new HubError("Not found", 404);
   const loop = (await db.from("loops").select("*").eq("id", run.loop_id).eq("workspace_id", input.workspaceId).maybeSingle()).data as Loop | null;
   if (!loop) throw new HubError("Not found", 404);
   const steps = await stepsFor(loop.id, input.workspaceId);
@@ -1355,17 +1361,37 @@ export async function requestRework(input: { userId: string; workspaceId: string
   if (!previous) throw new HubError("That step has not been finished yet", 409);
   const agentId = previous.assignee_agent_id ?? step?.agent_id ?? null;
   if (!agentId || !step) throw new HubError("That step has no assistant to send it back to", 409);
-  const openTasks = await db.from("tasks").select("id").eq("workspace_id", input.workspaceId).eq("loop_run_id", run.id).in("status", ["queued", "claimed"]);
-  if (openTasks.error) throw new HubError(openTasks.error.message, 500);
-  for (const row of (openTasks.data ?? []) as { id: string }[]) {
-    const cancelled = await db.from("tasks").update({ status: "cancelled", claimed_by: null, lease_expires_at: null }).eq("id", row.id).eq("workspace_id", input.workspaceId);
-    if (cancelled.error) throw new HubError(cancelled.error.message, 500);
+  const next = steps.find((item) => item.position === step.position + 1);
+  const namedMap = await reviewersByStep(input.workspaceId, loop.id);
+  const named = [...new Set([...(namedMap.get(step.id) ?? []), ...(next?.kind === "approval" ? namedMap.get(next.id) ?? [] : [])])];
+  const assignees = named.length ? named : await assigneesForStep({ workspaceId: input.workspaceId, step });
+  if (!assignees.includes(input.userId)) throw new HubError("Only an assigned reviewer can request rework", 403);
+  const later = await db.from("tasks").select("id, status, stage_index").eq("workspace_id", input.workspaceId).eq("loop_run_id", run.id);
+  if (later.error) throw new HubError(later.error.message, 500);
+  for (const row of (later.data ?? []) as { id: string; status?: string; stage_index?: number | null }[]) {
+    if (row.stage_index == null || row.stage_index <= step.position || row.status === "cancelled") continue;
+    const patch: Record<string, unknown> = { last_release_reason: STALE_MARKER };
+    if (row.status === "queued" || row.status === "claimed") {
+      patch.status = "queued";
+      patch.claimed_by = null;
+      patch.lease_expires_at = null;
+      patch.scheduled_for = STALE_HOLD;
+    }
+    const marked = await db.from("tasks").update(patch).eq("id", row.id).eq("workspace_id", input.workspaceId);
+    if (marked.error) throw new HubError(marked.error.message, 500);
   }
-  const openApprovals = await db.from("loop_approvals").select("id").eq("workspace_id", input.workspaceId).eq("loop_run_id", run.id).eq("status", "open");
+  const openApprovals = await db.from("loop_approvals").select("id, step_position").eq("workspace_id", input.workspaceId).eq("loop_run_id", run.id).eq("status", "open");
   if (openApprovals.error) throw new HubError(openApprovals.error.message, 500);
-  for (const row of (openApprovals.data ?? []) as { id: string }[]) {
-    const closed = await db.from("loop_approvals").update({ status: "changes_requested", response: note, resolved_at: new Date().toISOString() }).eq("id", row.id).eq("workspace_id", input.workspaceId);
+  for (const row of (openApprovals.data ?? []) as { id: string; step_position?: number }[]) {
+    if (Number(row.step_position) < step.position) continue;
+    const closed = await db.from("loop_approvals").update({ status: "changes_requested", response: "Needs re-review", resolved_at: new Date().toISOString() }).eq("id", row.id).eq("workspace_id", input.workspaceId);
     if (closed.error) throw new HubError(closed.error.message, 500);
+  }
+  const reopened = await db.from("loop_runs").update({ status: "running", completed_at: null, current_stage: step.position, waiting_on: null, waiting_approval_id: null }).eq("id", run.id).eq("workspace_id", input.workspaceId);
+  if (reopened.error) throw new HubError(reopened.error.message, 500);
+  if (run.status === "done") {
+    const active = await db.from("loops").update({ is_active: true }).eq("id", loop.id).eq("workspace_id", input.workspaceId);
+    if (active.error) throw new HubError(active.error.message, 500);
   }
   if (stepIsBlocked(step)) {
     const waiting = await db.from("loop_runs").update({ waiting_on: "approval", waiting_approval_id: step.use_approval_id ?? null, status: "running", current_stage: step.position }).eq("id", run.id).eq("workspace_id", input.workspaceId);

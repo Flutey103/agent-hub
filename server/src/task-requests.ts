@@ -568,14 +568,31 @@ export async function cancelHumanTask(userId: string, workspaceId: string, taskI
   if (saved.error) throw new HubError(saved.error.message, 500);
 }
 
+async function assertCanReopenCompleted(userId: string, workspaceId: string, row: { created_by?: string | null; assignee_agent_id?: string | null; completed_by_agent_id?: string | null }) {
+  if (row.created_by === userId) return;
+  const member = await db.from("workspace_members").select("role").eq("workspace_id", workspaceId).eq("user_id", userId).maybeSingle();
+  if (member.error) throw new HubError(member.error.message, 500);
+  const role = (member.data as { role?: string } | null)?.role;
+  if (role === "owner" || role === "admin") return;
+  const agentId = row.assignee_agent_id || row.completed_by_agent_id;
+  if (agentId) {
+    const agent = await db.from("agents").select("owner_user_id, created_by").eq("id", agentId).eq("workspace_id", workspaceId).maybeSingle();
+    if (agent.error) throw new HubError(agent.error.message, 500);
+    const owner = (agent.data as { owner_user_id?: string | null; created_by?: string | null } | null);
+    if (owner && (owner.owner_user_id || owner.created_by) === userId) return;
+  }
+  throw new HubError("Only someone who can review this task can request rework", 403);
+}
+
 export async function requestHumanChanges(userId: string, workspaceId: string, taskId: string, note: string): Promise<void> {
   await requireMembership(userId, workspaceId);
   const summary = note.trim();
   if (!summary) throw new HubError("Add a note so the assistant knows what to change");
-  const found = await db.from("tasks").select("brief, assignee_agent_id, completed_by_agent_id").eq("id", taskId).eq("workspace_id", workspaceId).maybeSingle();
+  const found = await db.from("tasks").select("brief, status, created_by, assignee_agent_id, completed_by_agent_id").eq("id", taskId).eq("workspace_id", workspaceId).maybeSingle();
   if (found.error) throw new HubError(found.error.message, 500);
-  const row = found.data as { brief?: string; assignee_agent_id?: string | null; completed_by_agent_id?: string | null } | null;
+  const row = found.data as { brief?: string; status?: string; created_by?: string | null; assignee_agent_id?: string | null; completed_by_agent_id?: string | null } | null;
   if (!row) throw new HubError("Not found", 404);
+  if (row.status === "done" || row.status === "cancelled") await assertCanReopenCompleted(userId, workspaceId, row);
   const brief = `${row.brief ?? ""}\n\n--- Changes requested ---\n${summary}`;
   const saved = await db
     .from("tasks")

@@ -1,11 +1,16 @@
-import { useQuery } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeft } from "lucide-react"
+import { useState } from "react"
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom"
+import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
 import { InboxMarkdown } from "@/components/inbox-markdown"
+import { Button } from "@/components/ui/button"
+import { Textarea } from "@/components/ui/input"
 import { LoadingBlock } from "@/components/ui-bits"
 import { serverSend } from "@/lib/api"
 import { demoLoops, demoRuns, demoTasks } from "@/lib/demo-data"
+import { requestTaskChanges, usePreviewLock } from "@/lib/task-actions"
 import { timeAgo } from "@/lib/types"
 import { usePageTitle } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
@@ -39,6 +44,10 @@ export default function TaskOutputPage() {
   const location = useLocation()
   const paths = usePaths()
   const { workspaceId, demo } = useWorkspace()
+  const qc = useQueryClient()
+  const locked = usePreviewLock()
+  const [note, setNote] = useState("")
+  const [busy, setBusy] = useState(false)
   const query = useQuery({
     queryKey: ["task-output", workspaceId, id, demo],
     enabled: Boolean(id),
@@ -82,6 +91,27 @@ export default function TaskOutputPage() {
           <div className="mt-4">
             <InboxMarkdown source={output.output} />
           </div>
+          <form
+            className="mt-6 max-w-xl rounded-lg border p-4"
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (locked("Requesting rework") || !id) return
+              setBusy(true)
+              void requestTaskChanges(workspaceId, id, note)
+                .then(async () => {
+                  toast("Sent back to the assistant")
+                  setNote("")
+                  await qc.invalidateQueries({ queryKey: ["tasks"] })
+                })
+                .catch((reworkError: Error) => toast.error(reworkError.message))
+                .finally(() => setBusy(false))
+            }}
+          >
+            <h2 className="text-sm font-medium">Request rework</h2>
+            <p className="mt-1 text-xs text-muted-foreground">The assistant does this step again. Later steps stay and are marked needs re-review.</p>
+            <Textarea className="mt-3" value={note} onChange={(event) => setNote(event.target.value)} placeholder="What should change?" />
+            <Button className="mt-3" type="submit" disabled={busy || !note.trim()}>Request rework</Button>
+          </form>
         </article>
       ) : null}
     </div>
