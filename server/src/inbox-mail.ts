@@ -4,6 +4,8 @@ import { db, HubError } from "./db.js";
 import { requireMembership } from "./tenant.js";
 
 const KEY = /^[\w:.-]{1,200}$/;
+const UPSERT_CHUNK = 500;
+const CONTENT = ["subject", "snippet", "body", "sender_name", "item_type", "needs_action", "outcome", "agent_id", "loop_id", "loop_name", "created_at"] as const;
 
 interface Stored extends MailItem {
   user_id: string;
@@ -19,48 +21,49 @@ function text(value: unknown, max = 4000): string {
   return String(value ?? "").trim().slice(0, max);
 }
 
+function contentRow(userId: string, workspaceId: string, draft: Draft) {
+  return {
+    user_id: userId,
+    workspace_id: workspaceId,
+    item_key: draft.item_key,
+    created_at: draft.created_at,
+    subject: draft.subject,
+    snippet: draft.snippet,
+    body: draft.body,
+    sender_name: draft.sender_name,
+    item_type: draft.item_type,
+    needs_action: draft.needs_action,
+    outcome: draft.outcome,
+    agent_id: draft.agent_id,
+    loop_id: draft.loop_id,
+    loop_name: draft.loop_name,
+  };
+}
+
+function contentChanged(prior: Stored, draft: Draft): boolean {
+  const next = contentRow("", "", draft);
+  return CONTENT.some((field) => (prior[field] ?? null) !== (next[field] ?? null));
+}
+
 export async function syncInbox(userId: string, workspaceId: string): Promise<void> {
   await requireMembership(userId, workspaceId);
   const drafts = await collectInbox(userId, workspaceId);
   const existing = await db.from("inbox_reads").select("*").eq("user_id", userId).eq("workspace_id", workspaceId);
   if (existing.error) throw new HubError(existing.error.message, 500);
   const byKey = new Map(((existing.data ?? []) as Stored[]).map((row) => [row.item_key, row]));
-  for (const draft of drafts) {
+  const wanted = new Set(drafts.map((draft) => draft.item_key));
+  const stale = [...byKey.keys()].filter((key) => !wanted.has(key));
+  if (stale.length) {
+    const removed = await db.from("inbox_reads").delete().eq("user_id", userId).eq("workspace_id", workspaceId).in("item_key", stale);
+    if (removed.error) throw new HubError(removed.error.message, 500);
+  }
+  const writes = drafts.filter((draft) => {
     const prior = byKey.get(draft.item_key);
-    if (!prior) {
-      const inserted = await db.from("inbox_reads").insert({
-        user_id: userId,
-        workspace_id: workspaceId,
-        item_key: draft.item_key,
-        read_at: null,
-        created_at: draft.created_at,
-        subject: draft.subject,
-        snippet: draft.snippet,
-        body: draft.body,
-        sender_name: draft.sender_name,
-        item_type: draft.item_type,
-        needs_action: draft.needs_action,
-        outcome: draft.outcome,
-        agent_id: draft.agent_id,
-        loop_id: draft.loop_id,
-        loop_name: draft.loop_name,
-      });
-      if (inserted.error) throw new HubError(inserted.error.message, 500);
-      continue;
-    }
-    const updated = await db.from("inbox_reads").update({
-      subject: draft.subject,
-      snippet: draft.snippet,
-      body: draft.body,
-      sender_name: draft.sender_name,
-      item_type: draft.item_type,
-      needs_action: draft.needs_action,
-      outcome: draft.outcome,
-      agent_id: draft.agent_id,
-      loop_id: draft.loop_id,
-      loop_name: draft.loop_name,
-    }).eq("user_id", userId).eq("workspace_id", workspaceId).eq("item_key", draft.item_key);
-    if (updated.error) throw new HubError(updated.error.message, 500);
+    return !prior || contentChanged(prior, draft);
+  }).map((draft) => contentRow(userId, workspaceId, draft));
+  for (let index = 0; index < writes.length; index += UPSERT_CHUNK) {
+    const saved = await db.from("inbox_reads").upsert(writes.slice(index, index + UPSERT_CHUNK), { onConflict: "user_id,workspace_id,item_key" });
+    if (saved.error) throw new HubError(saved.error.message, 500);
   }
 }
 
@@ -69,15 +72,13 @@ async function rowsFor(userId: string, workspaceId: string): Promise<MailItem[]>
   if (listed.error) throw new HubError(listed.error.message, 500);
   const now = new Date();
   const rows = (listed.data ?? []) as Stored[];
-  for (const row of rows) {
-    if (row.deleted_at && trashExpired(row.deleted_at, now)) {
-      const removed = await db.from("inbox_reads").delete().eq("user_id", userId).eq("workspace_id", workspaceId).eq("item_key", row.item_key);
-      if (removed.error) throw new HubError(removed.error.message, 500);
-    }
+  const expired = rows.filter((row) => row.deleted_at && trashExpired(row.deleted_at, now)).map((row) => row.item_key);
+  if (expired.length) {
+    const removed = await db.from("inbox_reads").delete().eq("user_id", userId).eq("workspace_id", workspaceId).in("item_key", expired);
+    if (removed.error) throw new HubError(removed.error.message, 500);
   }
-  const fresh = await db.from("inbox_reads").select("*").eq("user_id", userId).eq("workspace_id", workspaceId);
-  if (fresh.error) throw new HubError(fresh.error.message, 500);
-  return ((fresh.data ?? []) as Stored[]).map(present);
+  const gone = new Set(expired);
+  return rows.filter((row) => !gone.has(row.item_key)).map(present);
 }
 
 function present(row: Stored): MailItem {
@@ -106,10 +107,12 @@ export async function listInbox(userId: string, workspaceId: string, query: Mail
   return applyMailQuery(items, query);
 }
 
+/** Badge count from stored rows. Opening the inbox is what refreshes them. */
 export async function inboxUnreadCount(userId: string, workspaceId: string): Promise<number> {
-  await syncInbox(userId, workspaceId);
-  const items = await rowsFor(userId, workspaceId);
-  return items.filter((item) => !item.deleted_at && !item.read_at).length;
+  await requireMembership(userId, workspaceId);
+  const listed = await db.from("inbox_reads").select("read_at, deleted_at").eq("user_id", userId).eq("workspace_id", workspaceId);
+  if (listed.error) throw new HubError(listed.error.message, 500);
+  return ((listed.data ?? []) as { read_at?: string | null; deleted_at?: string | null }[]).filter((row) => !row.deleted_at && !row.read_at).length;
 }
 
 async function loadOwn(userId: string, workspaceId: string, itemKey: string): Promise<Stored> {
@@ -210,7 +213,7 @@ async function collectInbox(userId: string, workspaceId: string): Promise<Draft[
   };
   const sender = (agentId: unknown) => agentName.get(String(agentId || "")) || "Assistant";
 
-  for (const task of taskRows.slice(0, 200)) {
+  for (const task of taskRows.slice(0, 1000)) {
     const delivery = task.system_kind === "loop_delivery";
     const waiting = task.status === "awaiting_human" || (task.status === "in_review" && task.requires_review);
     const stalled = Number(task.abandoned_count || 0) >= 3 && !["done", "cancelled", "failed"].includes(String(task.status));
@@ -279,7 +282,7 @@ async function collectInbox(userId: string, workspaceId: string): Promise<Draft[
     }
   }
 
-  for (const approval of ((approvals.data ?? []) as Record<string, unknown>[]).slice(0, 200)) {
+  for (const approval of ((approvals.data ?? []) as Record<string, unknown>[]).slice(0, 1000)) {
     const open = approval.status === "open";
     const contacts = taskRows.some((task) => task.id === approval.previous_task_id && task.expected_output === "contacts");
     const loopId = String(approval.loop_id || "") || null;
@@ -302,7 +305,7 @@ async function collectInbox(userId: string, workspaceId: string): Promise<Draft[
     });
   }
 
-  for (const approval of ((useApprovals.data ?? []) as Record<string, unknown>[]).slice(0, 200)) {
+  for (const approval of ((useApprovals.data ?? []) as Record<string, unknown>[]).slice(0, 1000)) {
     if (approval.owner_user_id !== userId && approval.requester_user_id !== userId) continue;
     const pending = approval.status === "pending";
     push({
@@ -324,7 +327,7 @@ async function collectInbox(userId: string, workspaceId: string): Promise<Draft[
     });
   }
 
-  for (const version of ((knowledge.data ?? []) as Record<string, unknown>[]).filter((row) => row.status === "pending" || row.status === "current" || row.status === "rejected").slice(0, 100)) {
+  for (const version of ((knowledge.data ?? []) as Record<string, unknown>[]).filter((row) => row.status === "pending" || row.status === "current" || row.status === "rejected").slice(0, 1000)) {
     push({
       item_key: `knowledge:${version.id}`,
       item_type: "knowledge",
@@ -344,7 +347,7 @@ async function collectInbox(userId: string, workspaceId: string): Promise<Draft[
     });
   }
 
-  for (const notice of ((notices.data ?? []) as Record<string, unknown>[]).slice(0, 50)) {
+  for (const notice of ((notices.data ?? []) as Record<string, unknown>[]).slice(0, 1000)) {
     push({
       item_key: `checkin:${notice.id}`,
       item_type: "message",
@@ -364,7 +367,7 @@ async function collectInbox(userId: string, workspaceId: string): Promise<Draft[
     });
   }
 
-  for (const request of ((requests.data ?? []) as Record<string, unknown>[]).slice(0, 100)) {
+  for (const request of ((requests.data ?? []) as Record<string, unknown>[]).slice(0, 1000)) {
     const mine = request.target_owner_id === userId;
     const asked = request.requester_user_id === userId;
     if (!mine && !asked) continue;
