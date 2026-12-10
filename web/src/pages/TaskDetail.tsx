@@ -60,7 +60,7 @@ export default function TaskDetailPage() {
   const inputs = (artifacts.data ?? []).filter((artifact) => task.input_artifact_ids.includes(artifact.id))
   const outputs = (artifacts.data ?? []).filter((artifact) => task.output_artifact_ids.includes(artifact.id))
   const canAct = ["awaiting_human", "in_review", "queued", "claimed"].includes(task.status)
-  const canRework = task.status === "done"
+  const canRework = (task.status === "done" || task.status === "failed") && task.can_request_rework === true
   const canDelete = workspace.role === "owner" || workspace.role === "admin" || Boolean(userId && task.created_by && task.created_by === userId)
 
   async function removeTask() {

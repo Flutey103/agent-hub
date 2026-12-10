@@ -102,6 +102,7 @@ export interface Task {
   updated_at: string;
   completed_at: string | null;
   completed_by_agent_id?: string | null;
+  can_request_rework?: boolean;
   archived_at?: string | null;
   input_document_ids?: string[];
   expected_output?: string | null;

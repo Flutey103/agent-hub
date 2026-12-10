@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { STALE_MARKER, REWORK_MARKER } from "../../shared/rework.js";
+import { STALE_HOLD, STALE_MARKER, REWORK_MARKER, SUPERSEDED_MARKER, isParkedTask } from "../../shared/rework.js";
 import { setDbForTests, HubError } from "../src/db.js";
-import { approveLoopApproval, completeHumanTask, requestRework } from "../src/loops.js";
+import { approveLoopApproval, archiveLoop, completeHumanTask, requestRework } from "../src/loops.js";
 import { listInbox } from "../src/inbox-mail.js";
 import { requestHumanChanges } from "../src/task-requests.js";
 import { MemoryDb } from "./memory-db.js";
@@ -33,6 +33,7 @@ function seed(memory: MemoryDb) {
   memory.rows("tasks").push(
     { id: "task-0", workspace_id: WS, title: "Weekly: Draft", brief: "Write it.", status: "done", assignee_agent_id: "agent-1", loop_run_id: "run-1", stage_index: 0, completed_at: "2026-12-09T00:00:00.000Z", result_summary: "The draft." },
     { id: "task-2", workspace_id: WS, title: "Weekly: Publish", brief: "Post it.", status: "done", assignee_agent_id: "agent-1", loop_run_id: "run-1", stage_index: 2, completed_at: "2026-12-10T00:00:00.000Z", result_summary: "Posted." },
+    { id: "task-parked", workspace_id: WS, title: "Weekly: Publish again", brief: "Still queued.", status: "queued", assignee_agent_id: "agent-1", loop_run_id: "run-1", stage_index: 2 },
     { id: "solo", workspace_id: WS, title: "Standalone", brief: "Do the thing.", status: "done", assignee_agent_id: "agent-1", completed_by_agent_id: "agent-1", created_by: C, result_summary: "Done." },
   );
   memory.rows("loop_approvals").push({
@@ -62,6 +63,11 @@ test("rework after the loop has finished keeps later steps and waits for every r
     const later = memory.rows("tasks").find((row) => row.id === "task-2");
     assert.equal(later?.status, "done");
     assert.equal(later?.last_release_reason, STALE_MARKER);
+    const parked = memory.rows("tasks").find((row) => row.id === "task-parked");
+    assert.equal(isParkedTask(parked ?? {}), true);
+    assert.equal(parked?.scheduled_for, STALE_HOLD);
+    const before = await listInbox(A, WS, { needsAction: true });
+    assert.equal(before.items.some((item) => item.item_key === "task:task-parked"), false);
     const reopened = memory.rows("tasks").find((row) => row.id === sent.task_id);
     assert.equal(reopened?.status, "queued");
     assert.equal(reopened?.stage_index, 0);
@@ -72,16 +78,36 @@ test("rework after the loop has finished keeps later steps and waits for every r
     assert.equal(outsider.items.some((item) => item.item_key === `task:${sent.task_id}`), false);
 
     await completeHumanTask(String(sent.task_id), "Rewritten.", { id: A });
-    assert.equal(memory.rows("tasks").filter((row) => row.stage_index === 2).length, 1);
+    assert.equal(memory.rows("tasks").filter((row) => row.stage_index === 2 && row.status === "queued" && !isParkedTask(row)).length, 0);
     const waiting = memory.rows("loop_approvals").find((row) => row.status === "open");
     assert.ok(waiting);
     const first = await approveLoopApproval({ userId: A, workspaceId: WS, approvalId: String(waiting?.id) });
     assert.equal(first.status, "pending");
-    assert.equal(memory.rows("tasks").filter((row) => row.stage_index === 2 && row.status === "queued").length, 0);
+    assert.equal(memory.rows("tasks").filter((row) => row.stage_index === 2 && row.status === "queued" && !isParkedTask(row)).length, 0);
     const second = await approveLoopApproval({ userId: B, workspaceId: WS, approvalId: String(waiting?.id) });
     assert.equal(second.status, "approved");
     assert.equal(memory.rows("tasks").filter((row) => row.stage_index === 2 && row.status === "queued").length, 1);
+    assert.equal(memory.rows("tasks").some((row) => isParkedTask(row)), false);
+    assert.equal(memory.rows("tasks").find((row) => row.id === "task-parked")?.status, "cancelled");
+    assert.equal(memory.rows("tasks").find((row) => row.id === "task-parked")?.last_release_reason, SUPERSEDED_MARKER);
     assert.equal(memory.rows("tasks").find((row) => row.id === "task-2")?.status, "done");
+  } finally {
+    setDbForTests(null);
+  }
+});
+
+test("abandoning the loop closes parked rows that were never reopened", async () => {
+  const memory = new MemoryDb();
+  setDbForTests(memory.client() as never);
+  try {
+    seed(memory);
+    await requestRework({ userId: A, workspaceId: WS, loopRunId: "run-1", stepPosition: 0, note: "Change the opening." });
+    assert.equal(isParkedTask(memory.rows("tasks").find((row) => row.id === "task-parked") ?? {}), true);
+    await archiveLoop({ userId: A, workspaceId: WS, loopId: "loop-1" });
+    const parked = memory.rows("tasks").find((row) => row.id === "task-parked");
+    assert.equal(parked?.status, "cancelled");
+    assert.equal(parked?.last_release_reason, SUPERSEDED_MARKER);
+    assert.equal(parked?.scheduled_for, null);
   } finally {
     setDbForTests(null);
   }

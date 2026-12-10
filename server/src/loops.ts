@@ -16,7 +16,7 @@ import { latestArtifactByKey, logActivity } from "./hub.js";
 import { prepareLoopStepApprovals, stepIsBlocked } from "./agent-ownership.js";
 import { assertCanSign, assigneesForStep, fallbackOwner, progressFor, recordSignoff, replaceStepReviewers, reviewersByStep, signoffsForApproval, workspaceOwnerId } from "./step-reviewers.js";
 import { needsHumanReview, resolveAssignees, reviewProgress } from "../../shared/step-reviewers.js";
-import { REWORK_MARKER, STALE_HOLD, STALE_MARKER } from "../../shared/rework.js";
+import { REWORK_MARKER, STALE_HOLD, STALE_MARKER, SUPERSEDED_MARKER, canRequestRework, isParkedTask } from "../../shared/rework.js";
 import { requireMembership, requireWorkspaceAdmin } from "./tenant.js";
 import type { Agent, Loop, LoopRun, LoopStage, Task } from "./types.js";
 
@@ -429,6 +429,9 @@ export async function archiveLoop(input: { userId: string; workspaceId: string; 
   const loop = found.data as { id: string; archived_at?: string | null } | null;
   if (!loop) throw new HubError("Not found", 404);
   if (loop.archived_at) return { id: loop.id, archived_at: loop.archived_at };
+  const runs = await db.from("loop_runs").select("id").eq("loop_id", loop.id).eq("workspace_id", input.workspaceId);
+  if (runs.error) throw new HubError(runs.error.message, 500);
+  for (const run of (runs.data ?? []) as { id: string }[]) await releaseParkedTasks(input.workspaceId, run.id);
   const archivedAt = new Date().toISOString();
   const saved = await db
     .from("loops")
@@ -588,7 +591,26 @@ async function finishHeldRead(task: Task) {
   await finishRun(loop, run, task.id);
 }
 
+/** Close parked copies of a step. A fresh task is about to open, or the run will not reach them. */
+async function releaseParkedTasks(workspaceId: string, runId: string, stageIndex?: number): Promise<void> {
+  const listed = await db.from("tasks").select("id, status, stage_index, scheduled_for, last_release_reason").eq("workspace_id", workspaceId).eq("loop_run_id", runId);
+  if (listed.error) throw new HubError(listed.error.message, 500);
+  for (const row of (listed.data ?? []) as { id: string; status?: string; stage_index?: number | null; scheduled_for?: string | null; last_release_reason?: string | null }[]) {
+    if (!isParkedTask(row)) continue;
+    if (stageIndex != null && row.stage_index !== stageIndex) continue;
+    const closed = await db.from("tasks").update({
+      status: "cancelled",
+      claimed_by: null,
+      lease_expires_at: null,
+      scheduled_for: null,
+      last_release_reason: SUPERSEDED_MARKER,
+    }).eq("id", row.id).eq("workspace_id", workspaceId);
+    if (closed.error) throw new HubError(closed.error.message, 500);
+  }
+}
+
 async function finishRun(loop: Loop, run: LoopRun, taskId: string | null, status: "done" | "failed" | "cancelled" = "done") {
+  await releaseParkedTasks(loop.workspace_id, run.id);
   await db.from("loop_runs").update({ status, completed_at: new Date().toISOString(), waiting_on: null, waiting_approval_id: null }).eq("id", run.id).eq("workspace_id", loop.workspace_id);
   if (isManualLoop(loop)) {
     await db.from("loops").update({ is_active: false }).eq("id", loop.id).eq("workspace_id", loop.workspace_id);
@@ -1043,6 +1065,7 @@ async function openAgentStep(
   else if (previous) parts.push(formatPrevious(previous));
   if (note) parts.push(`--- ${note.label} ---\n${note.text}`);
   if (notes.length) parts.push(`--- Earlier steps ---\n${notes.map((item) => `${item.title}\n${item.summary}`).join("\n\n")}`);
+  await releaseParkedTasks(loop.workspace_id, run.id, step.position);
   const blocked = stepIsBlocked(step);
   const openApprovals = await db.from("loop_approvals").select("id, step_position").eq("loop_run_id", run.id).eq("workspace_id", loop.workspace_id).eq("status", "open");
   if (openApprovals.error) throw new HubError(openApprovals.error.message, 500);
@@ -1263,9 +1286,25 @@ export async function listLoopDetail(input: { userId: string; workspaceId: strin
     : { data: [], error: null };
   if (spawned.error) throw new HubError(spawned.error.message, 500);
   const namedReviewers = await reviewersByStep(input.workspaceId, input.loopId);
+  const member = await db.from("workspace_members").select("role").eq("workspace_id", input.workspaceId).eq("user_id", input.userId).maybeSingle();
+  if (member.error) throw new HubError(member.error.message, 500);
+  const role = (member.data as { role?: string } | null)?.role ?? null;
+  const agentRows = await db.from("agents").select("id, owner_user_id, created_by").eq("workspace_id", input.workspaceId);
+  if (agentRows.error) throw new HubError(agentRows.error.message, 500);
+  const owners = new Map(((agentRows.data ?? []) as { id: string; owner_user_id?: string | null; created_by?: string | null }[]).map((agent) => [agent.id, agent.owner_user_id || agent.created_by || null]));
+  const loopOwner = await workspaceOwnerId(input.workspaceId);
   return {
     loop: loop.data,
-    steps: steps.map((step) => ({ ...step, reviewer_ids: namedReviewers.get(step.id) ?? [] })),
+    steps: steps.map((step) => {
+      const next = steps.find((item) => item.position === step.position + 1);
+      const reviewerIds = [...new Set([...(namedReviewers.get(step.id) ?? []), ...(next?.kind === "approval" ? namedReviewers.get(next.id) ?? [] : [])])];
+      const agentOwnerId = (step.agent_id ? owners.get(step.agent_id) : null) || loopOwner;
+      return {
+        ...step,
+        reviewer_ids: namedReviewers.get(step.id) ?? [],
+        can_request_rework: canRequestRework({ userId: input.userId, role, reviewerIds, agentOwnerId, loopStep: true }),
+      };
+    }),
     runs: runs.data ?? [],
     approvals: approvals.data ?? [],
     files: signed,
@@ -1365,11 +1404,19 @@ export async function requestRework(input: { userId: string; workspaceId: string
   const namedMap = await reviewersByStep(input.workspaceId, loop.id);
   const named = [...new Set([...(namedMap.get(step.id) ?? []), ...(next?.kind === "approval" ? namedMap.get(next.id) ?? [] : [])])];
   const assignees = named.length ? named : await assigneesForStep({ workspaceId: input.workspaceId, step });
-  if (!assignees.includes(input.userId)) throw new HubError("Only an assigned reviewer can request rework", 403);
+  if (!canRequestRework({ userId: input.userId, reviewerIds: named, loopStep: true, agentOwnerId: named.length ? null : assignees[0] ?? null })) {
+    throw new HubError("Only an assigned reviewer can request rework", 403);
+  }
   const later = await db.from("tasks").select("id, status, stage_index").eq("workspace_id", input.workspaceId).eq("loop_run_id", run.id);
   if (later.error) throw new HubError(later.error.message, 500);
   for (const row of (later.data ?? []) as { id: string; status?: string; stage_index?: number | null }[]) {
-    if (row.stage_index == null || row.stage_index <= step.position || row.status === "cancelled") continue;
+    if (row.stage_index == null || row.status === "cancelled") continue;
+    if (row.stage_index === step.position && (row.status === "queued" || row.status === "claimed")) {
+      const replaced = await db.from("tasks").update({ status: "cancelled", claimed_by: null, lease_expires_at: null, scheduled_for: null, last_release_reason: SUPERSEDED_MARKER }).eq("id", row.id).eq("workspace_id", input.workspaceId);
+      if (replaced.error) throw new HubError(replaced.error.message, 500);
+      continue;
+    }
+    if (row.stage_index <= step.position) continue;
     const patch: Record<string, unknown> = { last_release_reason: STALE_MARKER };
     if (row.status === "queued" || row.status === "claimed") {
       patch.status = "queued";
@@ -1437,7 +1484,7 @@ export async function requestRework(input: { userId: string; workspaceId: string
   return { task_id: task.id, agent_id: agentId, rework_count: (history.data ?? []).length };
 }
 
-export async function listOpenApprovals(workspaceId: string) {
+export async function listOpenApprovals(workspaceId: string, userId?: string) {
   const result = await db.from("loop_approvals").select("*").eq("workspace_id", workspaceId).eq("status", "open").order("created_at", { ascending: false });
   if (result.error) throw new HubError(result.error.message, 500);
   const approvals = (result.data ?? []) as LoopApprovalRow[];
@@ -1515,6 +1562,7 @@ export async function listOpenApprovals(workspaceId: string) {
       step_agent_name: reviewedAgent?.name ?? null,
       step_owner_user_id: reviewedAgent?.owner_user_id ?? reviewedAgent?.created_by ?? null,
       review: assignees.length ? { approved: progress.approved, total: progress.total, pending: progress.pending, label: progress.label, complete: progress.complete } : null,
+      can_request_rework: Boolean(userId && assignees.includes(userId)),
       expected_output: source?.expected_output ?? null,
       output_spec: source?.output_spec ?? null,
       checklist: items.filter((item) => item.round === round).map((item) => ({ ...item, images: images.get(item.id) ?? [] })),

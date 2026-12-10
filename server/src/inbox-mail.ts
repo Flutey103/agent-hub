@@ -3,7 +3,7 @@ import { applyMailQuery, inboxActionCount, trashExpired, type InboxType, type Ma
 import { inboxSnippet } from "../../shared/inbox.js";
 import { inboxMessageBody, inboxOutputHref, stripInboxMarkdown } from "../../shared/inbox-summary.js";
 import { db, HubError } from "./db.js";
-import { REWORK_MARKER, STALE_MARKER } from "../../shared/rework.js";
+import { REWORK_MARKER, STALE_MARKER, isParkedTask } from "../../shared/rework.js";
 import { loadApprovalAccess } from "./step-reviewers.js";
 import { requireMembership } from "./tenant.js";
 
@@ -214,7 +214,7 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
   const runs = await db.from("loop_runs").select("id, loop_id").eq("workspace_id", workspaceId);
   if (runs.error) throw new HubError(runs.error.message, 500);
   const runLoop = new Map(((runs.data ?? []) as { id: string; loop_id?: string }[]).map((run) => [run.id, run.loop_id || null]));
-  const tasks = await db.from("tasks").select("id, title, brief, result_summary, status, system_kind, review_mode, assignee_agent_id, completed_by_agent_id, loop_run_id, stage_index, updated_at, created_at, requires_review, archived_at, abandoned_count, expected_output, created_by, owner_scope_user_id, last_release_reason").eq("workspace_id", workspaceId);
+  const tasks = await db.from("tasks").select("id, title, brief, result_summary, status, system_kind, review_mode, assignee_agent_id, completed_by_agent_id, loop_run_id, stage_index, updated_at, created_at, requires_review, archived_at, abandoned_count, expected_output, created_by, owner_scope_user_id, last_release_reason, scheduled_for").eq("workspace_id", workspaceId);
   if (tasks.error) throw new HubError(tasks.error.message, 500);
   const taskRows = ((tasks.data ?? []) as Record<string, unknown>[]).filter((task) => !task.archived_at);
   const approvals = await db.from("loop_approvals").select("id, loop_id, status, summary, created_at, resolved_at, agent_id, previous_task_id").eq("workspace_id", workspaceId);
@@ -253,6 +253,7 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
   const access = await loadApprovalAccess(workspaceId);
   for (const task of taskRows.slice(0, 1000)) {
     const loopIdForTask = runLoop.get(String(task.loop_run_id || "")) || null;
+    if (isParkedTask({ status: String(task.status || ""), scheduled_for: task.scheduled_for ? String(task.scheduled_for) : null, last_release_reason: task.last_release_reason ? String(task.last_release_reason) : null })) continue;
     const reopened = task.last_release_reason === REWORK_MARKER && (task.status === "queued" || task.status === "claimed");
     const mine = seesTask(audience, {
       assignee_agent_id: task.assignee_agent_id ? String(task.assignee_agent_id) : null,

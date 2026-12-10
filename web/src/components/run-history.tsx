@@ -26,6 +26,7 @@ export interface HistoryStep {
   title: string
   kind: "agent" | "approval"
   agent_id: string
+  canRequestRework?: boolean
 }
 
 export interface HistoryTask {
@@ -209,7 +210,7 @@ function StepBody({ item, loopId, taskPath, filePath, onRework, runId }: { item:
       ) : null}
       {item.approval?.response ? <p className="mt-1 text-xs text-muted-foreground">Response: {item.approval.response}</p> : null}
       {item.notes.map((note) => <p key={note.id} className="mt-1 text-xs text-muted-foreground">Rework: {note.note}</p>)}
-      {item.state === "done" && item.step.kind === "agent" ? (
+      {item.state === "done" && item.step.kind === "agent" && item.step.canRequestRework ? (
         <Button variant="outline" className="mt-2" onClick={() => onRework(runId, item.stepIndex)}>Request rework</Button>
       ) : null}
     </div>

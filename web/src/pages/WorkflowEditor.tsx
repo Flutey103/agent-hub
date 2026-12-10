@@ -42,6 +42,7 @@ interface DraftStep {
   use_approval_id?: string | null
   completion_mode?: CompletionMode
   reviewer_ids?: string[]
+  can_request_rework?: boolean
 }
 
 interface DetailFile {
@@ -170,7 +171,7 @@ export default function WorkflowEditorPage() {
   useEffect(() => {
     if (loaded || creating) return
     if (sample) {
-      setSteps(demoLoopSteps.filter((step) => step.loop_id === id).map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions, agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), completion_mode: completionMode((step as { completion_mode?: string }).completion_mode) })))
+      setSteps(demoLoopSteps.filter((step) => step.loop_id === id).map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions, agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), completion_mode: completionMode((step as { completion_mode?: string }).completion_mode), can_request_rework: true })))
       setName(sampleLoop?.name ?? "")
       setLoaded(true)
       return
@@ -185,7 +186,7 @@ export default function WorkflowEditorPage() {
           { kind: "agent", title: PROSPECT_LOOP.steps[2].title, instructions: PROSPECT_LOOP.steps[2].instructions, agent_id: agentId, expected_output: "brief", output_spec: {}, completion_mode: "read" },
         ])
       } else {
-        setSteps(detail.data.steps.map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions ?? "", agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), use_approval_status: step.use_approval_status ?? null, use_approval_id: (step as { use_approval_id?: string | null }).use_approval_id ?? null, completion_mode: completionMode(step.completion_mode), reviewer_ids: step.reviewer_ids ?? [] })))
+        setSteps(detail.data.steps.map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions ?? "", agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), use_approval_status: step.use_approval_status ?? null, use_approval_id: (step as { use_approval_id?: string | null }).use_approval_id ?? null, completion_mode: completionMode(step.completion_mode), reviewer_ids: step.reviewer_ids ?? [], can_request_rework: step.can_request_rework === true })))
       }
       setLoaded(true)
     }
@@ -699,7 +700,7 @@ export default function WorkflowEditorPage() {
         <p className="mt-1 text-xs text-muted-foreground">Each run opens into the steps. A step still links to its task, files, and rework note.</p>
         <RunHistory
           runs={historyRuns}
-          steps={steps.map((step) => ({ title: step.title, kind: step.kind, agent_id: step.agent_id }))}
+          steps={steps.map((step) => ({ title: step.title, kind: step.kind, agent_id: step.agent_id, canRequestRework: step.can_request_rework }))}
           tasks={tasks}
           approvals={approvals}
           files={files}
