@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { applyMailQuery, inboxListPlaceholder, trashExpired, type MailItem } from "../../shared/inbox-mail.js";
 import { setDbForTests } from "../src/db.js";
-import { deleteInboxItems, emptyInboxTrash, listInbox, restoreInboxItems, setInboxRead } from "../src/inbox-mail.js";
+import { deleteInboxItems, emptyInboxTrash, inboxUnreadCount, listInbox, restoreInboxItems, setInboxRead } from "../src/inbox-mail.js";
 import { MemoryDb } from "./memory-db.js";
 
 const WS = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -60,8 +60,12 @@ test("inbox keeps an actioned item, and deleting it does not decide the approval
   setDbForTests(memory.client() as never);
   try {
     memory.rows("workspace_members").push({ workspace_id: WS, user_id: USER, role: "owner" }, { workspace_id: WS, user_id: OTHER, role: "member" });
-    memory.rows("agents").push({ id: "agent-1", workspace_id: WS, name: "Claude", owner_user_id: USER });
-    memory.rows("loops").push({ id: "loop-1", workspace_id: WS, name: "Weekly" });
+    memory.rows("agents").push(
+      { id: "agent-1", workspace_id: WS, name: "Claude", owner_user_id: USER },
+      { id: "agent-2", workspace_id: WS, name: "Sam", owner_user_id: OTHER },
+    );
+    memory.rows("loops").push({ id: "loop-1", workspace_id: WS, name: "Weekly" }, { id: "loop-2", workspace_id: WS, name: "Sam's weekly" });
+    memory.rows("loop_steps").push({ id: "step-2", workspace_id: WS, loop_id: "loop-2", agent_id: "agent-2" });
     memory.rows("loop_runs").push({ id: "run-1", workspace_id: WS, loop_id: "loop-1" });
     memory.rows("tasks").push({
       id: "task-1",
@@ -77,15 +81,26 @@ test("inbox keeps an actioned item, and deleting it does not decide the approval
       updated_at: "2026-12-09T12:00:00.000Z",
       created_at: "2026-12-09T12:00:00.000Z",
     });
-    memory.rows("loop_approvals").push({
-      id: "appr-1",
-      workspace_id: WS,
-      loop_id: "loop-1",
-      status: "open",
-      summary: "Please approve the brief.",
-      created_at: "2026-12-08T12:00:00.000Z",
-      agent_id: "agent-1",
-    });
+    memory.rows("loop_approvals").push(
+      {
+        id: "appr-1",
+        workspace_id: WS,
+        loop_id: "loop-1",
+        status: "open",
+        summary: "Please approve the brief.",
+        created_at: "2026-12-08T12:00:00.000Z",
+        agent_id: "agent-1",
+      },
+      {
+        id: "appr-2",
+        workspace_id: WS,
+        loop_id: "loop-2",
+        status: "open",
+        summary: "Sam needs this.",
+        created_at: "2026-12-08T13:00:00.000Z",
+        agent_id: "agent-2",
+      },
+    );
     memory.rows("agent_use_approvals").push({
       id: "use-1",
       workspace_id: WS,
@@ -99,7 +114,11 @@ test("inbox keeps an actioned item, and deleting it does not decide the approval
     const first = await listInbox(USER, WS, { sort: "newest" });
     assert.equal(first.items.some((item) => item.item_key === "delivery:task-1" && item.item_type === "loop_result"), true);
     assert.equal(first.items.some((item) => item.item_key === "approval:appr-1" && item.needs_action), true);
+    assert.equal(first.items.some((item) => item.item_key === "approval:appr-2"), false);
     assert.equal(first.unread >= 2, true);
+    const needs = await listInbox(USER, WS, { needsAction: true });
+    assert.equal(needs.total, first.actionable);
+    assert.equal(await inboxUnreadCount(USER, WS), first.actionable);
     memory.rows("loop_approvals")[0]!.status = "approved";
     const again = await listInbox(USER, WS, {});
     const kept = again.items.find((item) => item.item_key === "approval:appr-1");
@@ -119,9 +138,16 @@ test("inbox keeps an actioned item, and deleting it does not decide the approval
     await deleteInboxItems(USER, WS, ["delivery:task-1"]);
     const emptied = await emptyInboxTrash(USER, WS);
     assert.equal(emptied.removed >= 1, true);
-    await listInbox(OTHER, WS, {});
-    assert.equal(memory.rows("inbox_reads").filter((row) => row.user_id === OTHER && row.item_key === "delivery:task-1").length, 1);
-    assert.equal(memory.rows("inbox_reads").filter((row) => row.user_id === USER && row.item_key === "delivery:task-1").length, 0);
+    const afterEmpty = await listInbox(USER, WS, {});
+    assert.equal(afterEmpty.items.some((item) => item.item_key === "delivery:task-1"), false);
+    assert.equal((await listInbox(USER, WS, { folder: "trash" })).items.some((item) => item.item_key === "delivery:task-1"), false);
+    const tombstone = memory.rows("inbox_reads").find((row) => row.user_id === USER && row.item_key === "delivery:task-1");
+    assert.equal(Boolean(tombstone?.deleted_at), true);
+    const other = await listInbox(OTHER, WS, {});
+    assert.equal(other.items.some((item) => item.item_key === "delivery:task-1" || item.item_key === "approval:appr-1"), false);
+    assert.equal(other.items.some((item) => item.item_key === "approval:appr-2" && item.needs_action), true);
+    assert.equal(await inboxUnreadCount(OTHER, WS), other.actionable);
+    assert.equal(other.actionable, 1);
   } finally {
     setDbForTests(null);
   }

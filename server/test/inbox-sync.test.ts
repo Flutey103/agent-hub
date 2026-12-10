@@ -43,10 +43,11 @@ async function budget(count: number) {
     const listed = await listInbox(USER, WS, {});
     const listCalls = db.count();
     assert.equal(listed.total, count);
+    assert.equal(listed.actionable, 0);
     db.reset();
     const unread = await inboxUnreadCount(USER, WS);
     const summaryCalls = db.count();
-    assert.equal(unread, count);
+    assert.equal(unread, listed.actionable);
     return { listCalls, summaryCalls };
   } finally {
     setDbForTests(null);
