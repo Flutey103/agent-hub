@@ -58,6 +58,7 @@ function appRoutes() {
     <>
       <Route path="home" element={<HomePage />} />
       <Route path="inbox" element={<InboxPage />} />
+      <Route path="inbox/:messageId" element={<InboxPage />} />
       <Route path="conversations/:id" element={<ConversationsRedirect />} />
       <Route path="conversations" element={<ConversationsRedirect />} />
       <Route path="tasks/new" element={<NewTaskPage />} />

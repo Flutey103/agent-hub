@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeft, FileImage, FileText, FileType } from "lucide-react"
-import { useEffect, useMemo, useState } from "react"
-import { Link, useSearchParams } from "react-router-dom"
+import { useEffect, useLayoutEffect, useMemo, useState } from "react"
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
 import { taskFromLoopOutput } from "../../../shared/loop-result"
@@ -18,6 +18,7 @@ import { ContactReview, type ReviewContact } from "@/components/contact-review"
 import { InboxMarkdown } from "@/components/inbox-markdown"
 import { MarkdownView } from "@/components/markdown-view"
 import { displayInboxBody } from "../../../shared/inbox-summary"
+import { inboxBackAction, inboxMessageKey, inboxMessagePath, inboxOpenMode } from "../../../shared/inbox-route"
 import { lineDiff } from "../../../shared/knowledge"
 import { useAgents, useOpenApprovals, usePendingKnowledge, useServiceNotices, useTasks } from "@/lib/queries"
 import { serverPost, serverSend } from "@/lib/api"
@@ -32,6 +33,19 @@ import { usePaths, useWorkspace } from "@/lib/workspace"
 const READ_KEY = "agent-hub.inbox-reads"
 const MAIL_KEY = "agent-hub.inbox-mail"
 const VIEW_KEY = "agent-hub.inbox-view"
+const SCROLL_KEY = "agent-hub.inbox-scroll"
+
+function rememberInboxScroll() {
+  sessionStorage.setItem(SCROLL_KEY, String(window.scrollY))
+}
+
+function restoreInboxScroll() {
+  const raw = sessionStorage.getItem(SCROLL_KEY)
+  if (raw == null) return
+  const y = Number(raw)
+  if (!Number.isFinite(y)) return
+  requestAnimationFrame(() => window.scrollTo(0, y))
+}
 
 function savedView(): MailQuery {
   try {
@@ -145,7 +159,10 @@ export default function InboxPage() {
   const paths = usePaths()
   const desktop = useIsDesktop()
   const { workspaceId, demo } = useWorkspace()
-  const [params, setParams] = useSearchParams()
+  const [params] = useSearchParams()
+  const routeKey = inboxMessageKey(useParams().messageId)
+  const navigate = useNavigate()
+  const location = useLocation()
   const qc = useQueryClient()
   const locked = usePreviewLock()
   const tasksQuery = useTasks()
@@ -226,7 +243,7 @@ export default function InboxPage() {
   }, [kept, liveRows, reads, statuses])
   const counts = inboxCounts(rows)
   const visible = filterInbox(rows, tab)
-  const openId = params.get("item")
+  const openId = routeKey
   const open = rows.find((item) => item.id === openId) ?? null
   const [mailQuery, setMailQuery] = useState<MailQuery>(savedView)
   const [selected, setSelected] = useState<string[]>([])
@@ -264,9 +281,10 @@ export default function InboxPage() {
       return merged
     })
   }, [demo, liveKey, liveRows])
+  const messageOnly = Boolean(openId) && !desktop
   const remote = useQuery({
     queryKey: ["inbox-mail", workspaceId, mailQuery],
-    enabled: !demo,
+    enabled: !demo && !messageOnly,
     queryFn: () => {
       const search = new URLSearchParams()
       if (mailQuery.folder === "trash") search.set("folder", "trash")
@@ -285,7 +303,13 @@ export default function InboxPage() {
   })
   const localMail = applyMailQuery(demoMail, mailQuery)
   const mail = demo ? localMail : remote.data ?? { items: [] as MailItem[], total: 0, unread: 0, page: 1, pages: 1 }
-  const openMail = demoMail.find((item) => item.item_key === openId) ?? mail.items.find((item) => item.item_key === openId) ?? null
+  const listedMail = demoMail.find((item) => item.item_key === openId) ?? mail.items.find((item) => item.item_key === openId) ?? null
+  const focus = useQuery({
+    queryKey: ["inbox-mail-one", workspaceId, openId],
+    enabled: !demo && Boolean(openId) && !listedMail && !remote.isLoading,
+    queryFn: () => serverSend<{ items: MailItem[] }>("GET", `/workspaces/${workspaceId}/inbox?key=${encodeURIComponent(openId ?? "")}`),
+  })
+  const openMail = listedMail ?? focus.data?.items.find((item) => item.item_key === openId) ?? null
 
   function rememberDemo(next: MailItem[]) {
     localStorage.setItem(MAIL_KEY, JSON.stringify(next))
@@ -322,13 +346,38 @@ export default function InboxPage() {
     void mark(openId)
   }, [openId])
 
-  function show(next: { item?: string | null; tab?: InboxFilter }) {
-    const following = next.tab ?? tab
-    const item = next.item === undefined ? openId : next.item
+  const legacyItem = params.get("item")
+  useEffect(() => {
+    if (routeKey || !legacyItem || !inboxMessageKey(legacyItem)) return
+    navigate(inboxMessagePath(paths.inbox, legacyItem), { replace: true })
+  }, [legacyItem, routeKey, paths.inbox, navigate])
+
+  useLayoutEffect(() => {
+    if (openId) return
+    restoreInboxScroll()
+  }, [openId])
+
+  function inboxLocation(item: string | null, following = tab) {
     const search = new URLSearchParams()
     if (following !== "all") search.set("tab", following)
-    if (item) search.set("item", item)
-    setParams(search, { replace: true })
+    const suffix = search.toString() ? `?${search}` : ""
+    return item ? `${inboxMessagePath(paths.inbox, item)}${suffix}` : `${paths.inbox}${suffix}`
+  }
+
+  function show(next: { item?: string | null; tab?: InboxFilter }) {
+    const item = next.item === undefined ? openId : next.item
+    navigate(inboxLocation(item, next.tab ?? tab), { replace: true })
+  }
+
+  function openFromList(key: string) {
+    const mode = inboxOpenMode(desktop)
+    if (mode === "push") rememberInboxScroll()
+    navigate(inboxLocation(key), { replace: mode === "replace", state: mode === "push" ? { fromInbox: true } : null })
+  }
+
+  function backToInbox() {
+    if (inboxBackAction(Boolean((location.state as { fromInbox?: boolean } | null)?.fromInbox)) === "back") navigate(-1)
+    else navigate(paths.inbox, { replace: true })
   }
 
   function settle(id: string, status: string) {
@@ -491,10 +540,33 @@ export default function InboxPage() {
   if (tasksQuery.isLoading) return <LoadingBlock />
   if (tasksQuery.error) return <ErrorText message={tasksQuery.error.message} />
 
+  function messageBody() {
+    if (!openId) return <p className="text-sm text-muted-foreground">Select a message.</p>
+    if (!open && !openMail && (focus.isLoading || remote.isLoading)) return <p className="text-sm text-muted-foreground">Loading message…</p>
+    if (!open && !openMail) {
+      return (
+        <div className="rounded-lg border border-dashed px-4 py-8">
+          <h2 className="text-sm font-medium">This message is not in your inbox</h2>
+          <p className="mt-1 text-sm text-muted-foreground">It may have been deleted, or the link is for another workspace.</p>
+          <Link className="mt-3 inline-flex min-h-11 items-center text-sm underline" to={paths.inbox}>Back to inbox</Link>
+        </div>
+      )
+    }
+    return open ? <InboxDetail item={open} busy={busy} note={note} setNote={setNote} onApproveTask={(task) => void approve(task)} onChanges={(task) => { setChangesFor(task); setNote("") }} onDismiss={(task) => void dismissDelivery(task)} onApproveKnowledge={(id) => void approveKnowledge(id)} onDecide={(id, action) => void decideRequest(id, action)} onSeen={(id, part) => void seenRequest(id, part)} onApprovalDone={(id, status) => settle(`approval:${id}`, status)} /> : <StoredMessage item={openMail as MailItem} />
+  }
+
   return (
     <div className="md:flex md:h-[calc(100dvh-3rem)] md:flex-col md:overflow-hidden">
-      <PageHeader title="Inbox" description="Messages stay here after you act on them. Newest first. J and K move, A approves a task, R asks for changes." />
-      <div className={cn("md:grid md:min-h-0 md:flex-1 md:grid-cols-[minmax(18rem,28rem)_minmax(0,1fr)] md:gap-4 md:overflow-hidden", open && !desktop && "hidden")}>
+      {messageOnly ? null : <PageHeader title="Inbox" description="Messages stay here after you act on them. Newest first. J and K move, A approves a task, R asks for changes." />}
+      {messageOnly ? (
+        <div>
+          <button type="button" className="mb-3 inline-flex min-h-11 items-center gap-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={backToInbox}>
+            <ArrowLeft className="size-4" /> Inbox
+          </button>
+          {messageBody()}
+        </div>
+      ) : null}
+      <div className={cn("md:grid md:min-h-0 md:flex-1 md:grid-cols-[minmax(18rem,28rem)_minmax(0,1fr)] md:gap-4 md:overflow-hidden", messageOnly && "hidden")}>
         <div className="md:min-h-0 md:overflow-y-auto md:overscroll-contain">
         <InboxMailList
           items={mail.items}
@@ -511,7 +583,7 @@ export default function InboxPage() {
             setSelected(all ? selected.filter((id) => !ids.includes(id)) : [...new Set([...selected, ...ids])])
           }}
           onOpen={(key) => {
-            show({ item: key })
+            openFromList(key)
             const item = (demo ? demoMail : mail.items).find((row) => row.item_key === key)
             if (item && !item.read_at) void changeMail([key], "read")
           }}
@@ -526,17 +598,9 @@ export default function InboxPage() {
         />
         </div>
         <section className="mt-4 hidden min-h-64 rounded-lg border p-4 md:mt-0 md:block md:min-h-0 md:overflow-y-auto md:overscroll-contain" aria-label="Message">
-          {open ? <InboxDetail item={open} busy={busy} note={note} setNote={setNote} onApproveTask={(task) => void approve(task)} onChanges={(task) => { setChangesFor(task); setNote("") }} onDismiss={(task) => void dismissDelivery(task)} onApproveKnowledge={(id) => void approveKnowledge(id)} onDecide={(id, action) => void decideRequest(id, action)} onSeen={(id, part) => void seenRequest(id, part)} onApprovalDone={(id, status) => settle(`approval:${id}`, status)} /> : openMail ? <StoredMessage item={openMail} /> : <p className="text-sm text-muted-foreground">Select a message.</p>}
+          {messageBody()}
         </section>
       </div>
-      {(open || openMail) && !desktop ? (
-        <section aria-label="Message">
-          <button type="button" className="mb-3 inline-flex min-h-11 items-center gap-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => show({ item: null })}>
-            <ArrowLeft className="size-4" /> Back
-          </button>
-          {open ? <InboxDetail item={open} busy={busy} note={note} setNote={setNote} onApproveTask={(task) => void approve(task)} onChanges={(task) => { setChangesFor(task); setNote("") }} onDismiss={(task) => void dismissDelivery(task)} onApproveKnowledge={(id) => void approveKnowledge(id)} onDecide={(id, action) => void decideRequest(id, action)} onSeen={(id, part) => void seenRequest(id, part)} onApprovalDone={(id, status) => settle(`approval:${id}`, status)} /> : openMail ? <StoredMessage item={openMail} /> : null}
-        </section>
-      ) : null}
       {visible.length === 0 && tab === "all" && !remote.error ? <div className="mt-4"><EmptyState title="Nothing is waiting" body="When an assistant needs a decision, it lands here." action={{ label: "Open the board", to: paths.board }} /></div> : null}
       <ResponsiveDialog open={Boolean(confirmDelete)} onOpenChange={(next) => !next && setConfirmDelete(null)} title="Delete these messages?" description={mailItemsNeedAction(demo ? demoMail : mail.items, confirmDelete ?? []) ? "This only hides them in your inbox. It does not decline or cancel an approval. You can still decide on the Approvals page. You can restore them from Trash." : "They move to Trash. You can restore them. Empty trash removes the copies."}>
         <Button className="w-full" onClick={() => { const keys = confirmDelete ?? []; setConfirmDelete(null); void changeMail(keys, "delete") }}>Delete</Button>
