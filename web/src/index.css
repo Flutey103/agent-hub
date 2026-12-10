@@ -120,9 +120,15 @@ html body[data-scroll-locked] {
 .markdown ul {
   margin: 0.35rem 0;
 }
-.markdown ul {
+.markdown ul,
+.markdown ol {
   padding-left: 1.15rem;
+}
+.markdown ul {
   list-style: disc;
+}
+.markdown ol {
+  list-style: decimal;
 }
 .overflow-wrap-anywhere {
   overflow-wrap: anywhere;

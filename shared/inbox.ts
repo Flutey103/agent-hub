@@ -1,3 +1,5 @@
+import { stripInboxMarkdown } from "./inbox-summary.js"
+
 /** Compact inbox list. Pending approvals stay above everything else. */
 
 export type InboxFilter = "all" | "approvals" | "messages" | "unread"
@@ -15,7 +17,7 @@ export interface InboxEntry {
 }
 
 export function inboxSnippet(text: string, max = 88): string {
-  const line = text.replace(/\s+/g, " ").trim()
+  const line = stripInboxMarkdown(text).replace(/\s+/g, " ").trim()
   if (line.length <= max) return line
   return `${line.slice(0, max - 1).trimEnd()}…`
 }
