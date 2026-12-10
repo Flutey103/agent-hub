@@ -1,10 +1,14 @@
+import { useState } from "react"
 import { CONNECTOR_CARDS, groupConnectors } from "../../../shared/connectors"
+import { hasCheckedIn, ownsConnectedAgent } from "../../../shared/check-in-guide"
 import { AgentAvatar } from "@/components/agent-avatar"
+import { CheckInSetupModal } from "@/components/check-in-setup-modal"
 import { Button } from "@/components/ui/button"
 import { LAST_ACTIVITY_HINT, LAST_CHECK_IN_HINT, lastActivityLabel, lastCheckInLabel } from "@/lib/check-in"
 import { Tooltip } from "@/components/ui/menu"
 import type { Agent } from "@/lib/types"
 import { useCapabilitySnapshots } from "@/lib/queries"
+import { useWorkspace } from "@/lib/workspace"
 
 export function ConnectorCards({ agents, onOpen }: { agents: Agent[]; onOpen: (agent: Agent) => void }) {
   const snapshots = useCapabilitySnapshots()
@@ -73,6 +77,10 @@ function ClientCard({
 }
 
 function CompactAgent({ agent, onOpen, plain = false }: { agent: Agent; onOpen: (agent: Agent) => void; plain?: boolean }) {
+  const { userId } = useWorkspace()
+  const [open, setOpen] = useState(false)
+  const offer = ownsConnectedAgent(agent, userId)
+  const checked = hasCheckedIn(agent)
   return (
     <div className={plain ? "" : "rounded-md border p-3"}>
       <div className="flex items-center gap-2">
@@ -95,6 +103,12 @@ function CompactAgent({ agent, onOpen, plain = false }: { agent: Agent; onOpen: 
       <Button type="button" variant="outline" className="mt-2 w-full" onClick={() => onOpen(agent)}>
         Agent profile
       </Button>
+      {offer ? (
+        <Button type="button" variant="outline" className="mt-2 w-full" onClick={() => setOpen(true)}>
+          {checked ? "Checked in" : "Set up check-in"}
+        </Button>
+      ) : null}
+      {offer ? <CheckInSetupModal agent={agent} open={open} onOpenChange={setOpen} /> : null}
     </div>
   )
 }
