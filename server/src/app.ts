@@ -54,6 +54,7 @@ import {
 } from "./knowledge.js";
 import type { SelfTaskId } from "../../shared/capability-report.js";
 import { billingView, receiveStripeWebhook, startCheckout, startPortal } from "./billing.js";
+import { readTaskOutput } from "./task-output.js";
 import { healOwnWorkspace, requireMembership } from "./tenant.js";
 import { getWorkspaceFile, listBoardTaskFiles } from "./workspace-files.js";
 import { jsonSchemaFor, runTool, toolByName, tools } from "./tools.js";
@@ -725,6 +726,16 @@ api.post("/workspaces/:workspaceId/loops/:loopId/steps", async (c) => {
       }),
     });
     return c.json(saved);
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/tasks/:taskId/output", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await readTaskOutput(user.id, c.req.param("workspaceId"), c.req.param("taskId")));
   } catch (error) {
     return toolError(c, error);
   }

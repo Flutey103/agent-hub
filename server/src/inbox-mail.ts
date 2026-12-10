@@ -226,10 +226,9 @@ async function collectInbox(userId: string, workspaceId: string): Promise<Draft[
   const stepStages = new Set(taskRows.filter((task) => task.system_kind !== "loop_delivery" && stageKey(task) && (task.status === "done" || task.status === "awaiting_human" || (task.status === "in_review" && task.requires_review))).map((task) => stageKey(task) as string));
   const copyFor = (task: Record<string, unknown>) => {
     const loopId = runLoop.get(String(task.loop_run_id || "")) || null;
-    const source = String(task.result_summary || task.brief || "");
-    const linked = Boolean(task.loop_run_id) || task.system_kind === "loop_delivery";
-    const href = inboxOutputHref({ loopId, runId: task.loop_run_id ? String(task.loop_run_id) : null, taskId: String(task.id || "") });
-    return { loopId, body: inboxMessageBody(source, href, { link: linked }) };
+    const source = String(task.result_summary || task.brief || "").trim();
+    const href = source ? inboxOutputHref({ taskId: String(task.id || "") }) : null;
+    return { loopId, body: inboxMessageBody(source, href, { link: Boolean(href) }) };
   };
 
   for (const task of taskRows.slice(0, 1000)) {

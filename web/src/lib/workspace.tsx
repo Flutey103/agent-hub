@@ -267,6 +267,7 @@ export function usePaths() {
     board: `${basePath}/board`,
     newTask: `${basePath}/tasks/new`,
     task: (id: string) => `${basePath}/tasks/${id}`,
+    taskOutput: (id: string) => `${basePath}/tasks/${id}/output`,
     loops: `${basePath}/loops`,
     newLoop: `${basePath}/loops/new`,
     loop: (id: string) => `${basePath}/loops/${id}`,
