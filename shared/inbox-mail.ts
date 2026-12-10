@@ -55,15 +55,21 @@ export function inboxListPlaceholder(error: string | null | undefined, trash: bo
   return trash ? "Trash is empty." : "Nothing matches."
 }
 
+/** Items still waiting on this person. Trash and handled mail are not included. */
+export function inboxActionCount(items: { needs_action?: boolean; deleted_at?: string | null }[]): number {
+  return items.filter((item) => item.needs_action && !item.deleted_at).length
+}
+
 export function trashExpired(deletedAt: string, now = new Date()): boolean {
   const then = new Date(deletedAt).getTime()
   if (!Number.isFinite(then)) return false
   return now.getTime() - then >= TRASH_DAYS * 24 * 60 * 60 * 1000
 }
 
-export function applyMailQuery(items: MailItem[], query: MailQuery = {}): { items: MailItem[]; total: number; unread: number; page: number; pages: number } {
+export function applyMailQuery(items: MailItem[], query: MailQuery = {}): { items: MailItem[]; total: number; unread: number; actionable: number; page: number; pages: number } {
   const folder = query.folder === "trash" ? "trash" : "inbox"
   const unread = items.filter((item) => !item.deleted_at && !item.read_at).length
+  const actionable = inboxActionCount(items)
   const needle = query.q?.trim().toLowerCase() ?? ""
   const from = query.from ? new Date(query.from).getTime() : null
   const to = query.to ? new Date(query.to).getTime() : null
@@ -92,5 +98,5 @@ export function applyMailQuery(items: MailItem[], query: MailQuery = {}): { item
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize))
   const page = Math.min(pages, Math.max(1, query.page ?? 1))
   const start = (page - 1) * pageSize
-  return { items: filtered.slice(start, start + pageSize), total: filtered.length, unread, page, pages }
+  return { items: filtered.slice(start, start + pageSize), total: filtered.length, unread, actionable, page, pages }
 }

@@ -51,7 +51,7 @@ function savedView(): MailQuery {
   try {
     const raw = localStorage.getItem(VIEW_KEY)
     const parsed = raw ? (JSON.parse(raw) as MailQuery) : {}
-    return { sort: "newest", page: 1, folder: "inbox", ...parsed, pageSize: 8 }
+    return { sort: "newest", page: 1, folder: "inbox", needsAction: true, ...parsed, pageSize: 8 }
   } catch {
     return { sort: "newest", page: 1, pageSize: 8, folder: "inbox" }
   }
