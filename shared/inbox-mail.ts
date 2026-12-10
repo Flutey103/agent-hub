@@ -36,6 +36,8 @@ export interface MailQuery {
   sort?: "newest" | "oldest"
   page?: number
   pageSize?: number
+  /** One message from the same list response. Does not add a query. */
+  itemKey?: string | null
 }
 
 export function isInboxType(value: string): value is InboxType {

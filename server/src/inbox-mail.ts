@@ -105,6 +105,11 @@ function present(row: Stored): MailItem {
 export async function listInbox(userId: string, workspaceId: string, query: MailQuery) {
   await syncInbox(userId, workspaceId);
   const items = await rowsFor(userId, workspaceId);
+  if (query.itemKey) {
+    const item = items.find((row) => row.item_key === query.itemKey) ?? null;
+    const unread = items.filter((row) => !row.deleted_at && !row.read_at).length;
+    return { items: item ? [item] : [], total: item ? 1 : 0, unread, page: 1, pages: 1 };
+  }
   return applyMailQuery(items, query);
 }
 

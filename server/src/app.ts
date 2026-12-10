@@ -600,6 +600,7 @@ function mailQuery(url: URL): MailQuery {
     q: url.searchParams.get("q") || "",
     sort: url.searchParams.get("sort") === "oldest" ? "oldest" : "newest",
     page: Number(url.searchParams.get("page") || "1"),
+    itemKey: url.searchParams.get("key") || null,
   };
 }
 
