@@ -37,6 +37,7 @@
   "vars": {
     "PUBLIC_URL": "https://agent-hub.flutey103.workers.dev",
     "DEFAULT_LEASE_MINUTES": "30",
-    "RUNNER_ENABLED": "true"
+    "RUNNER_ENABLED": "true",
+    "STRIPE_PRICE_ID": "price_1Ul3LCRsy1JfWtHyzirH5c2G"
   }
 }
