@@ -953,6 +953,7 @@ function ApprovalCard({
     step_owner_user_id?: string | null
     step_title?: string | null
     review_mode?: "approval" | "read" | null
+    review?: { approved: number; total: number; pending: string[]; label: string; complete: boolean } | null
   }
   agentName: string | null
   avatarUrl?: string | null
@@ -999,9 +1000,16 @@ function ApprovalCard({
         })
       }
       if (kind === "approve") {
-        await serverPost(`/workspaces/${workspaceId}/loop-approvals/${approval.id}/approve`, {
+        const result = await serverPost<{ status?: string; label?: string }>(`/workspaces/${workspaceId}/loop-approvals/${approval.id}/approve`, {
           items: picks.map((item) => ({ id: item.agent_item_id || item.id, selected: Boolean(item.selected), note: item.note, edited_title: item.edited_title, edited_body: item.edited_body })),
         })
+        if (result.status === "pending") {
+          await qc.invalidateQueries({ queryKey: ["loop-approvals"] })
+          await qc.invalidateQueries({ queryKey: ["inbox-mail"] })
+          toast(result.label ?? "Recorded. Waiting on the other reviewers.")
+          onDone?.("Signed off")
+          return
+        }
       } else if (checklist) {
         const sent = await serverPost<{ needs_approval?: boolean }>(`/workspaces/${workspaceId}/loop-approvals/${approval.id}/respond`, { response: response.trim() })
         if (sent.needs_approval) {
@@ -1035,6 +1043,7 @@ function ApprovalCard({
   return (
     <article className="rounded-lg border p-3">
       <div className="text-sm font-medium">{approval.loop_name ?? "Loop approval"}</div>
+      {approval.review && approval.review.total > 1 ? <p className="mt-1 text-sm font-medium">{approval.review.label}. {approval.review.pending.length} still to sign off.</p> : null}
       <p className="mt-2 text-sm whitespace-pre-wrap">{approval.summary}</p>
       {contactsReview ? (
         <div className="mt-3">
@@ -1053,8 +1062,13 @@ function ApprovalCard({
               }
               setBusy(true)
               void serverPost(`/workspaces/${workspaceId}/tasks/${approval.previous_task_id}/contacts`, { decisions: [], continue: true })
-                .then(() => serverPost(`/workspaces/${workspaceId}/loop-approvals/${approval.id}/approve`, {}))
-                .then(() => {
+                .then(() => serverPost<{ status?: string; label?: string }>(`/workspaces/${workspaceId}/loop-approvals/${approval.id}/approve`, {}))
+                .then((result) => {
+                  if (result.status === "pending") {
+                    toast(result.label ?? "Recorded. Waiting on the other reviewers.")
+                    onDone?.("Signed off")
+                    return
+                  }
                   toast("Approved")
                   onDone?.("Approved")
                 })

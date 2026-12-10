@@ -20,13 +20,15 @@ import { Select } from "@/components/ui/menu"
 import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverPost, serverSend } from "@/lib/api"
 import { RunHistory } from "@/components/run-history"
-import { useAgentDirectory, useAgentUseApprovals, useLoopSteps, useLoops } from "@/lib/queries"
+import { useAgentDirectory, useAgentUseApprovals, useLoopSteps, useLoops, useMembers } from "@/lib/queries"
+import { supabase } from "@/lib/supabase"
 import { usePreviewLock } from "@/lib/task-actions"
 import { cn, usePageTitle } from "@/lib/utils"
 import { loadMismatch } from "../../../shared/analytics"
 import { checkInSummary, hasCheckInSchedule } from "@/lib/check-in"
 import { useCanAdmin, usePaths, useWorkspace } from "@/lib/workspace"
 import { completionMode, type CompletionMode } from "../../../shared/loop-result"
+import { needsHumanReview } from "../../../shared/step-reviewers"
 import { PROSPECT_LOOP } from "@/config/workflows"
 
 interface DraftStep {
@@ -39,6 +41,7 @@ interface DraftStep {
   use_approval_status?: "pending" | "approved" | "declined" | "revoked" | null
   use_approval_id?: string | null
   completion_mode?: CompletionMode
+  reviewer_ids?: string[]
 }
 
 interface DetailFile {
@@ -120,6 +123,16 @@ export default function WorkflowEditorPage() {
   const loopList = useLoops()
   const stepList = useLoopSteps()
   const useApprovals = useAgentUseApprovals()
+  const members = useMembers()
+  const memberNames = useQuery({
+    queryKey: ["member-names", workspaceId, demo],
+    enabled: !demo,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("profiles").select("user_id, display_name")
+      if (error) return [] as { user_id: string; display_name: string | null }[]
+      return (data ?? []) as { user_id: string; display_name: string | null }[]
+    },
+  })
   const [name, setName] = useState(() => (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("template") === "prospect" ? PROSPECT_LOOP.name : ""))
   const [steps, setSteps] = useState<DraftStep[]>([])
   const [searchParams] = useSearchParams()
@@ -172,7 +185,7 @@ export default function WorkflowEditorPage() {
           { kind: "agent", title: PROSPECT_LOOP.steps[2].title, instructions: PROSPECT_LOOP.steps[2].instructions, agent_id: agentId, expected_output: "brief", output_spec: {}, completion_mode: "read" },
         ])
       } else {
-        setSteps(detail.data.steps.map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions ?? "", agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), use_approval_status: step.use_approval_status ?? null, use_approval_id: (step as { use_approval_id?: string | null }).use_approval_id ?? null, completion_mode: completionMode(step.completion_mode) })))
+        setSteps(detail.data.steps.map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions ?? "", agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), use_approval_status: step.use_approval_status ?? null, use_approval_id: (step as { use_approval_id?: string | null }).use_approval_id ?? null, completion_mode: completionMode(step.completion_mode), reviewer_ids: step.reviewer_ids ?? [] })))
       }
       setLoaded(true)
     }
@@ -330,6 +343,7 @@ export default function WorkflowEditorPage() {
           expected_output: step.kind === "agent" ? step.expected_output : "brief",
           output_spec: step.kind === "agent" ? step.output_spec : {},
           completion_mode: completionMode(step.completion_mode),
+          reviewer_ids: step.reviewer_ids ?? [],
         })),
       })
       toast("Steps saved")
@@ -626,6 +640,30 @@ export default function WorkflowEditorPage() {
                 ) : (
                   <p className="text-sm text-muted-foreground">When this opens, the previous assistant's summary and files land in your inbox.</p>
                 )}
+                {needsHumanReview(step) ? (
+                  <div>
+                    <div className="mb-1.5 text-sm font-medium">Reviewers</div>
+                    <p className="mb-2 text-xs text-muted-foreground">Everyone selected has to approve before the loop continues. One rejection sends the step back. With nobody selected, the loop owner signs off.</p>
+                    <div className="flex flex-wrap gap-2">
+                      {(members.data ?? []).map((member) => {
+                        const selected = (step.reviewer_ids ?? []).includes(member.user_id)
+                        const named = memberNames.data?.find((profile) => profile.user_id === member.user_id)?.display_name?.trim()
+                        const label = member.user_id === userId ? "You" : named || (member.role === "owner" ? "Owner" : member.role === "admin" ? "Admin" : "Member")
+                        return (
+                          <button
+                            key={member.user_id}
+                            type="button"
+                            aria-pressed={selected}
+                            className={cn("inline-flex min-h-11 items-center rounded-md border px-3 text-sm", selected && "border-foreground bg-accent")}
+                            onClick={() => update(index, { reviewer_ids: selected ? (step.reviewer_ids ?? []).filter((id) => id !== member.user_id) : [...(step.reviewer_ids ?? []), member.user_id] })}
+                          >
+                            {label}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                ) : null}
                 {(() => {
                   const stepId = sample ? demoLoopSteps.find((item) => item.loop_id === id && item.position === index)?.id : (detail.data?.steps?.[index] as { id?: string } | undefined)?.id
                   return stepId ? <div className="pt-2"><KnowledgeLinks entityType="loop_step" entityId={stepId} title="Knowledge for this step" /></div> : null
