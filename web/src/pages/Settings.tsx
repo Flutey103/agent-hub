@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react"
+import { useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
 import { cleanDisplayName, displayNameError, nameFromEmail } from "../../../shared/display-name"
-import { pricingEyebrow } from "@/config/pricing"
 import { Button } from "@/components/ui/button"
 import { Field, Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/menu"
@@ -108,12 +108,7 @@ export default function SettingsPage() {
         </div>
       </section>
       <MyReports />
-      <section className="space-y-2 rounded-lg border p-4">
-        <h2 className="font-medium">Billing</h2>
-        <p className="text-sm text-muted-foreground">
-          {pricingEyebrow}. Billing is not connected yet, so this workspace is not charged. Plans are listed on the public site and can change.
-        </p>
-      </section>
+      <BillingPanel />
     </div>
   )
 }
@@ -126,6 +121,62 @@ const STATUS_LABEL: Record<string, string> = {
   fixed: "Fixed",
   wont_fix: "Won't fix",
   duplicate: "Duplicate",
+}
+
+function BillingPanel() {
+  const { workspace, workspaceId, demo } = useWorkspace()
+  const [params] = useSearchParams()
+  const canAdmin = workspace.role === "owner" || workspace.role === "admin"
+  const [busy, setBusy] = useState<"checkout" | "portal" | null>(null)
+  const billing = useQuery({
+    queryKey: ["billing", workspaceId, demo],
+    enabled: canAdmin && !demo,
+    queryFn: () => serverSend<{ testMode: boolean; plan: string; status: string; currentPeriodEnd: string | null; cancelAtPeriodEnd: boolean; canManage: boolean }>("GET", `/workspaces/${workspaceId}/billing`),
+  })
+  if (!canAdmin) return null
+  const notice = params.get("billing") === "success" ? "Stripe is confirming the payment. The plan updates when that lands." : params.get("billing") === "cancel" ? "Checkout was cancelled." : null
+  const view = demo
+    ? { testMode: true, plan: "free", status: "none", currentPeriodEnd: null, cancelAtPeriodEnd: false, canManage: false }
+    : billing.data
+
+  async function open(kind: "checkout" | "portal") {
+    if (demo) {
+      toast("Billing is preview only")
+      return
+    }
+    setBusy(kind)
+    try {
+      const result = await serverSend<{ url: string }>("POST", `/workspaces/${workspaceId}/billing/${kind}`)
+      window.location.assign(result.url)
+    } catch (error) {
+      toast.error((error as Error).message)
+      setBusy(null)
+    }
+  }
+
+  const status = view?.status === "past_due" ? "Payment failed" : view?.status === "active" ? "Active" : view?.status === "trialing" ? "Trial" : view?.status === "canceled" ? "Canceled" : "No subscription"
+  return (
+    <section className="space-y-3 rounded-lg border p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="font-medium">Billing</h2>
+        {view?.testMode ? <span className="rounded-full border px-2 py-0.5 text-xs">Test mode</span> : null}
+      </div>
+      <p className="text-sm text-muted-foreground">Pro is billed per workspace. Nothing else in the app is locked to Pro.</p>
+      {notice ? <p className="text-sm">{notice}</p> : null}
+      {!demo && billing.isLoading ? <p className="text-sm text-muted-foreground">Loading billing…</p> : null}
+      {!demo && billing.error ? <p className="text-sm text-destructive">{billing.error.message}</p> : null}
+      {view ? (
+        <>
+          <p className="text-sm">{view.plan === "pro" ? "Pro" : "Free"} · {status}{view.cancelAtPeriodEnd ? " · Cancels at period end" : ""}</p>
+          {view.currentPeriodEnd ? <p className="text-xs text-muted-foreground">Current period ends {new Date(view.currentPeriodEnd).toLocaleDateString()}</p> : null}
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Button className="w-full" disabled={busy !== null} onClick={() => void open("checkout")}>{busy === "checkout" ? "Opening…" : "Upgrade to Pro"}</Button>
+            <Button variant="outline" className="w-full" disabled={busy !== null || !view.canManage} onClick={() => void open("portal")}>{busy === "portal" ? "Opening…" : "Manage billing"}</Button>
+          </div>
+        </>
+      ) : null}
+    </section>
+  )
 }
 
 function MyReports() {

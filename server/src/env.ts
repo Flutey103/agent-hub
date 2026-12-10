@@ -15,10 +15,13 @@ declare global {
     ANTHROPIC_API_KEY?: string;
     OPENAI_API_KEY?: string;
     XAI_API_KEY?: string;
+    STRIPE_SECRET_KEY?: string;
+    STRIPE_WEBHOOK_SECRET?: string;
+    STRIPE_PRICE_ID?: string;
   }
 }
 
-type EnvName = keyof Env | "PUBLIC_URL" | "DEFAULT_LEASE_MINUTES" | "RUNNER_ENABLED";
+type EnvName = keyof Env | "PUBLIC_URL" | "DEFAULT_LEASE_MINUTES" | "RUNNER_ENABLED" | "STRIPE_PRICE_ID" | "STRIPE_SECRET_KEY" | "STRIPE_WEBHOOK_SECRET";
 
 /** Thrown when a required Worker secret or var is unset. `binding` is the name, never a value. */
 export class ConfigError extends Error {
@@ -71,5 +74,14 @@ export const env = {
   },
   get xaiApiKey() {
     return read("XAI_API_KEY") ?? "";
+  },
+  get stripeSecretKey() {
+    return read("STRIPE_SECRET_KEY") ?? "";
+  },
+  get stripeWebhookSecret() {
+    return read("STRIPE_WEBHOOK_SECRET") ?? "";
+  },
+  get stripePriceId() {
+    return read("STRIPE_PRICE_ID") ?? "";
   },
 };

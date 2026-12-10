@@ -53,6 +53,7 @@ import {
   uploadKnowledge,
 } from "./knowledge.js";
 import type { SelfTaskId } from "../../shared/capability-report.js";
+import { billingView, receiveStripeWebhook, startCheckout, startPortal } from "./billing.js";
 import { requireMembership } from "./tenant.js";
 import { getWorkspaceFile, listBoardTaskFiles } from "./workspace-files.js";
 import { jsonSchemaFor, runTool, toolByName, tools } from "./tools.js";
@@ -1994,6 +1995,45 @@ api.get("/issues", async (c) => {
   try {
     const reports = await listMyIssues(user.id, c.req.query("workspace") ?? "");
     return c.json({ reports });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/billing", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await billingView(user.id, c.req.param("workspaceId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/billing/checkout", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await startCheckout(user.id, c.req.param("workspaceId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/billing/portal", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await startPortal(user.id, c.req.param("workspaceId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/stripe/webhook", async (c) => {
+  try {
+    const payload = await c.req.text();
+    return c.json(await receiveStripeWebhook(payload, c.req.header("stripe-signature")));
   } catch (error) {
     return toolError(c, error);
   }
