@@ -2,6 +2,7 @@ import { BarChart3, Bot, ClipboardList, Home, Inbox, Library, LogOut, Menu, Moon
 import { useEffect, useState, type ReactNode } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { productName } from "../../../shared/brand"
+import { isReadOnlyLoopNote } from "../../../shared/loop-result"
 import { nameFromEmail } from "../../../shared/display-name"
 import { ApprovalNavMenu } from "@/components/approval-card"
 import { CommandPalette } from "@/components/command-palette"
@@ -51,7 +52,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     queryFn: () => serverSend<{ unread: number }>("GET", `/workspaces/${workspaceId}/inbox/summary`),
   })
   const waitingCount =
-    (tasks?.filter((task) => !task.archived_at && (task.status === "awaiting_human" || (task.status === "in_review" && task.requires_review) || ((task.abandoned_count ?? 0) >= 3 && !["done", "cancelled", "failed"].includes(task.status)))).length ?? 0) +
+    (tasks?.filter((task) => !task.archived_at && !isReadOnlyLoopNote(task) && (task.status === "awaiting_human" || (task.status === "in_review" && task.requires_review) || ((task.abandoned_count ?? 0) >= 3 && !["done", "cancelled", "failed"].includes(task.status)))).length ?? 0) +
     (approvals.data?.length ?? 0)
   const needsYou = demo ? waitingCount : summary.data?.unread ?? 0
   const pathFor = (id: string) => paths[id as keyof typeof paths] as string

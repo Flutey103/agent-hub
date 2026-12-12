@@ -112,7 +112,7 @@ test("inbox keeps an actioned item, and deleting it does not decide the approval
       created_at: "2026-12-07T12:00:00.000Z",
     });
     const first = await listInbox(USER, WS, { sort: "newest" });
-    assert.equal(first.items.some((item) => item.item_key === "delivery:task-1" && item.item_type === "loop_result"), true);
+    assert.equal(first.items.some((item) => item.item_key === "delivery:task-1" && item.item_type === "loop_result" && item.needs_action === false), true);
     assert.equal(first.items.some((item) => item.item_key === "approval:appr-1" && item.needs_action), true);
     assert.equal(first.items.some((item) => item.item_key === "approval:appr-2"), false);
     assert.equal(first.unread >= 2, true);

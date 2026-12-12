@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom"
 import { productName } from "../../../shared/brand"
+import { isReadOnlyLoopNote } from "../../../shared/loop-result"
 import { Onboarding } from "@/components/onboarding"
 import { EmptyState, ErrorText, LoadingBlock, PageHeader, StatusLabel } from "@/components/ui-bits"
 import { AgentAvatar, AgentIdentity, taskActor } from "@/components/agent-avatar"
@@ -25,7 +26,7 @@ export default function HomePage() {
   if (tasks.error) return <ErrorText message={tasks.error.message} />
   const all = tasks.data ?? []
   const visible = all.filter((task) => !task.archived_at)
-  const needs = visible.filter((task) => task.status === "awaiting_human")
+  const needs = visible.filter((task) => task.status === "awaiting_human" && !isReadOnlyLoopNote(task))
   const running = visible.filter((task) => task.status === "claimed" || task.status === "in_review")
   const done = visible.filter((task) => task.status === "done" && isToday(task.completed_at))
   const agentRows = agents.data ?? []

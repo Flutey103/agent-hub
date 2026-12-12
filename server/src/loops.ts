@@ -533,7 +533,6 @@ async function advanceStructured(loop: Loop, run: LoopRun, task: Task, steps: Lo
     await finishRun(loop, run, task.id);
     return;
   }
-  await leaveReadNote(loop, run, task, current ?? null);
   await openStep(loop, run, steps, next, task);
 }
 
@@ -551,36 +550,6 @@ async function acceptUnreadChecklist(workspaceId: string, taskId: string) {
     const saved = await db.from("loop_checklist_items").update({ selected: true }).eq("id", item.id).eq("workspace_id", workspaceId);
     if (saved.error) throw new HubError(saved.error.message, 500);
   }
-}
-
-async function leaveReadNote(loop: Loop, run: LoopRun, task: Task, step: LoopStepRow | null) {
-  const stage = task.stage_index ?? step?.position ?? 0;
-  const existing = await db.from("tasks").select("id").eq("workspace_id", loop.workspace_id).eq("loop_run_id", run.id).eq("system_kind", "loop_delivery").eq("stage_index", stage);
-  if (existing.error) throw new HubError(existing.error.message, 500);
-  if ((existing.data ?? []).length) return;
-  const summary = task.result_summary?.trim() || "This step did not leave a written summary.";
-  const agentId = task.assignee_agent_id ?? task.claimed_by ?? step?.agent_id ?? null;
-  const now = new Date().toISOString();
-  const inserted = await db.from("tasks").insert({
-    workspace_id: loop.workspace_id,
-    title: `${loop.name}: ${step?.title?.trim() || "Step"}`,
-    brief: summary,
-    status: "awaiting_human",
-    priority: 2,
-    assignee_agent_id: agentId,
-    is_human: true,
-    system_kind: "loop_delivery",
-    review_mode: "read",
-    loop_run_id: run.id,
-    stage_index: stage,
-    result_summary: summary,
-    completed_by_agent_id: agentId,
-    input_artifact_ids: [],
-    output_artifact_ids: [],
-    created_at: now,
-    updated_at: now,
-  }).select("id");
-  if (inserted.error) throw new HubError(inserted.error.message, 500);
 }
 
 async function finishHeldRead(task: Task) {
@@ -619,7 +588,7 @@ async function finishRun(loop: Loop, run: LoopRun, taskId: string | null, status
   if (status === "done" || status === "failed") await deliverFinishedRun(loop, { ...run, status }, taskId, status, status === "failed" ? "approval" : undefined);
 }
 
-/** One inbox note per finished run. Step approvals stay separate. A cancelled run does not write one. */
+/** One inbox note per finished run that still needs a person. A read result does not write one. Step approvals stay separate. A cancelled run does not write one. */
 export async function deliverFinishedRun(loop: Loop, run: LoopRun, taskId: string | null, status: "done" | "failed", requested?: CompletionMode) {
   const steps = await stepsFor(loop.id, loop.workspace_id);
   const last = steps.length ? steps[steps.length - 1] : null;
@@ -631,6 +600,7 @@ export async function deliverFinishedRun(loop: Loop, run: LoopRun, taskId: strin
   const approvedAgent = status === "done" && producing != null && pausesForApproval(producing);
   if ((explicitGate || approvedAgent) && requested !== "read") return { created: false as const };
   const mode: CompletionMode = requested ?? (status === "failed" ? "approval" : "read");
+  if (mode === "read") return { created: false as const };
   const stage = finished?.stage_index ?? last?.position ?? run.current_stage;
   const prior = await db.from("tasks").select("id, stage_index").eq("workspace_id", loop.workspace_id).eq("loop_run_id", run.id).eq("system_kind", "loop_delivery");
   if (prior.error) throw new HubError(prior.error.message, 500);
@@ -659,7 +629,7 @@ export async function deliverFinishedRun(loop: Loop, run: LoopRun, taskId: strin
       assignee_agent_id: agentId,
       is_human: true,
       system_kind: "loop_delivery",
-      review_mode: mode === "read" ? "read" : null,
+      review_mode: null,
       loop_run_id: run.id,
       stage_index: finished?.stage_index ?? last?.position ?? run.current_stage,
       result_summary: summary,
@@ -747,7 +717,6 @@ async function openStep(loop: Loop, run: LoopRun, steps: LoopStepRow[], step: Lo
       return { task_id: null as string | null, approval_id: approvalId };
     }
     if (from && asKind(from.expected_output) === "checklist") await acceptUnreadChecklist(from.workspace_id, from.id);
-    if (from) await leaveReadNote(loop, run, from, previous ?? null);
     const after = steps.find((item) => item.position === step.position + 1);
     if (!after) {
       await finishRun(loop, run, from?.id ?? null);
