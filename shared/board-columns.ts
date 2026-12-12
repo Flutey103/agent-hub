@@ -1,6 +1,7 @@
 /** Where a piece of work sits on the one board. Derived from its real state. */
 
 import { OUTPUT_LABEL, asKind } from "./loop-output.js"
+import { isReadOnlyLoopNote } from "./loop-result.js"
 import { isParkedTask } from "./rework.js"
 
 export const BOARD_COLUMNS = [
@@ -97,7 +98,12 @@ export function columnForHub(task: {
   pending_agent_id?: string | null
   use_approval_status?: string | null
   claimed_by?: string | null
+  system_kind?: string | null
+  review_mode?: string | null
 }): { column: BoardColumnId; assignee: string } {
+  if (isReadOnlyLoopNote(task)) {
+    return { column: "done", assignee: task.claimed_by || task.assignee_agent_id || "unassigned" }
+  }
   if (task.use_approval_status === "pending" || task.use_approval_status === "declined") {
     return { column: "todo", assignee: task.pending_agent_id || "unassigned" }
   }
@@ -253,6 +259,7 @@ export interface HubBoardTask {
   is_human?: boolean
   claimed_by?: string | null
   system_kind?: string | null
+  review_mode?: string | null
   loop_run_id?: string | null
   stage_index?: number | null
   due_at?: string | null
@@ -309,7 +316,7 @@ export function hubWorkCards(input: {
   ]
   const cards: WorkCard[] = []
   for (const task of tasks) {
-    if (isParkedTask(task)) continue
+    if (isParkedTask(task) || isReadOnlyLoopNote(task)) continue
     const place = columnForHub(task)
     const kind = hubKind(task)
     const run = input.runs.find((item) => item.id === task.loop_run_id)

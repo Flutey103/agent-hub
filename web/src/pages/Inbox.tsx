@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useState } from "react"
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
-import { taskFromLoopOutput } from "../../../shared/loop-result"
+import { isReadOnlyLoopNote, taskFromLoopOutput } from "../../../shared/loop-result"
 import { filterInbox, inboxCounts, inboxSnippet, nextInboxId, sortInbox, type InboxEntry, type InboxFilter } from "../../../shared/inbox"
 import { applyMailQuery, type InboxType, type MailItem, type MailQuery } from "../../../shared/inbox-mail"
 import { InboxMailList } from "@/components/inbox-mail-list"
@@ -194,7 +194,7 @@ export default function InboxPage() {
     }
     for (const task of deliveries) {
       const who = person(task.completed_by_agent_id ?? task.assignee_agent_id, "Your assistant")
-      rows.push(row(`delivery:${task.id}`, "approval", task.title, who, task.result_summary || task.brief, task.updated_at, true, task.brief))
+      rows.push(row(`delivery:${task.id}`, "approval", task.title, who, task.result_summary || task.brief, task.updated_at, !isReadOnlyLoopNote(task), task.brief))
     }
     for (const task of reviewTasks) {
       const who = approvalAgent(task, tasksQuery.data ?? [], agents.data)

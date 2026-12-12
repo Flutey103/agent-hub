@@ -286,7 +286,7 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
         agent_id: agentId,
         loop_id: loopId,
         loop_name: loopId ? loopName.get(loopId) || null : null,
-        needs_action: task.status === "awaiting_human" && !readOnly,
+        needs_action: readOnly ? false : task.status === "awaiting_human",
         outcome: task.status === "awaiting_human" ? null : text(task.status, 40),
         created_at: when,
         read_at: null,

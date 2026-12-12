@@ -1,5 +1,10 @@
 export type CompletionMode = "approval" | "read"
 
+/** A read-mode loop note is not work for a person. Existing rows may still be awaiting_human. */
+export function isReadOnlyLoopNote(task: { system_kind?: string | null; review_mode?: string | null }): boolean {
+  return task.system_kind === "loop_delivery" && task.review_mode === "read"
+}
+
 /** Only an explicit "Needs approval" pauses. Everything else is just read. */
 export function completionMode(value: unknown): CompletionMode {
   return value === "approval" ? "approval" : "read"

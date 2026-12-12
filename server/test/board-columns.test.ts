@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { EMPTY_FILTERS, activeFilterKeys, columnForBoard, columnForHub, doneByLabel, filtersFromSearch, hiddenByFilters, hubKind, hubWorkCards, matchesFilters, searchParamsForFilters, statusChoices, type WorkCard } from "../../shared/board-columns.js"
+import { isReadOnlyLoopNote } from "../../shared/loop-result.js"
 
 test("board and hub work land in columns from their real state", () => {
   assert.equal(columnForBoard({ status: "inbox" }).column, "todo")
@@ -12,6 +13,11 @@ test("board and hub work land in columns from their real state", () => {
   assert.equal(columnForBoard({ status: "dismissed" }).column, "dismissed")
 
   assert.equal(columnForHub({ status: "awaiting_human", is_human: true }).column, "todo")
+  assert.equal(columnForHub({ status: "awaiting_human", is_human: true, system_kind: "loop_delivery", review_mode: "read" }).column, "done")
+  assert.equal(hubWorkCards({ hub: [{ id: "note", title: "Sales Report: Draft", status: "awaiting_human", is_human: true, system_kind: "loop_delivery", review_mode: "read", updated_at: "2026-12-03T12:00:00.000Z" }], loops: [], runs: [], steps: [] }).length, 0)
+  const readNote = { status: "awaiting_human", system_kind: "loop_delivery", review_mode: "read" }
+  assert.equal(readNote.status === "awaiting_human" && !isReadOnlyLoopNote(readNote), false)
+  assert.equal({ status: "awaiting_human" }.status === "awaiting_human" && !isReadOnlyLoopNote({}), true)
   assert.equal(columnForHub({ status: "queued", assignee_agent_id: "claude" }).column, "queued")
   assert.equal(columnForHub({ status: "queued" }).assignee, "unassigned")
   assert.equal(columnForHub({ status: "claimed", claimed_by: "grok" }).column, "progress")

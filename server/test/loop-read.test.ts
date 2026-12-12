@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { completionMode, taskFromLoopOutput } from "../../shared/loop-result.js";
 import { readFileSync } from "node:fs";
 import { setDbForTests } from "../src/db.js";
-import { advanceLoop, approveLoopApproval, completeHumanTask, reviseLoopStepInstructions, saveLoopSteps } from "../src/loops.js";
+import { advanceLoop, approveLoopApproval, reviseLoopStepInstructions, saveLoopSteps } from "../src/loops.js";
+import { listInbox } from "../src/inbox-mail.js";
 import { approveTaskRequest, createHumanTask } from "../src/task-requests.js";
 import type { Task } from "../src/types.js";
 import { MemoryDb } from "./memory-db.js";
@@ -85,13 +86,8 @@ test("an existing final step no longer asks for approval", async () => {
     const run = memory.rows("loop_runs").find((row) => row.id === RUN);
     assert.equal(run?.status, "done");
     assert.equal(run?.waiting_on ?? null, null);
-    const notes = memory.rows("tasks").filter((row) => row.system_kind === "loop_delivery");
-    assert.equal(notes.length, 1);
-    assert.equal(notes[0]?.review_mode, "read");
-    assert.equal(notes[0]?.status, "awaiting_human");
-    await completeHumanTask(String(notes[0]?.id), "Marked read", { id: JORDAN });
-    assert.equal(memory.rows("loop_runs").find((row) => row.id === RUN)?.status, "done");
-    assert.equal(memory.rows("tasks").find((row) => row.id === notes[0]?.id)?.status, "done");
+    assert.equal(memory.rows("tasks").some((row) => row.system_kind === "loop_delivery" || row.is_human === true), false);
+    assert.equal(memory.rows("tasks").find((row) => row.id === TASK)?.result_summary, "The vendor asked for the price list.");
   } finally {
     setDbForTests(null);
   }
@@ -116,6 +112,54 @@ test("a step marked as needing approval still pauses", async () => {
   }
 });
 
+test("an approval goes to the named reviewers' inbox and not to anyone else", async () => {
+  const memory = new MemoryDb();
+  setDbForTests(memory.client() as never);
+  try {
+    seed(memory);
+    const other = "55555555-5555-4555-8555-555555555555";
+    memory.rows("workspace_members").push({ workspace_id: WS, user_id: other, role: "member" });
+    memory.rows("loop_steps").push({ id: "step-0", workspace_id: WS, loop_id: LOOP, position: 0, kind: "agent", title: "Draft", instructions: "Write the note.", agent_id: AGENT, expected_output: "brief", completion_mode: "approval" });
+    memory.rows("loop_step_reviewers").push({ workspace_id: WS, loop_id: LOOP, loop_step_id: "step-0", user_id: SAM });
+    memory.rows("tasks").push({ ...doneTask() });
+    await advanceLoop(doneTask());
+    assert.equal(memory.rows("tasks").some((row) => row.is_human === true || row.system_kind === "loop_delivery"), false);
+    const approval = memory.rows("loop_approvals").find((row) => row.status === "open");
+    assert.ok(approval);
+    const reviewer = await listInbox(SAM, WS, { needsAction: true });
+    const owner = await listInbox(JORDAN, WS, { needsAction: true });
+    const stranger = await listInbox(other, WS, {});
+    assert.equal(reviewer.items.some((item) => item.item_key === `approval:${approval?.id}` && item.needs_action), true);
+    assert.equal(owner.items.some((item) => item.item_key === `approval:${approval?.id}`), false);
+    assert.equal(stranger.items.some((item) => item.item_key === `approval:${approval?.id}`), false);
+    const readNote = await listInbox(JORDAN, WS, {});
+    const original = readNote.items.find((item) => item.item_key === `task:${TASK}`);
+    assert.equal(original?.needs_action, false);
+  } finally {
+    setDbForTests(null);
+  }
+});
+
+test("an approval with no named reviewers goes to the loop owner", async () => {
+  const memory = new MemoryDb();
+  setDbForTests(memory.client() as never);
+  try {
+    seed(memory);
+    memory.rows("loop_steps").push({ id: "step-0", workspace_id: WS, loop_id: LOOP, position: 0, kind: "agent", title: "Draft", instructions: "Write the note.", agent_id: AGENT, expected_output: "brief", completion_mode: "approval" });
+    memory.rows("tasks").push({ ...doneTask() });
+    await advanceLoop(doneTask());
+    const approval = memory.rows("loop_approvals").find((row) => row.status === "open");
+    assert.ok(approval);
+    const owner = await listInbox(JORDAN, WS, { needsAction: true });
+    const member = await listInbox(SAM, WS, {});
+    assert.equal(owner.items.some((item) => item.item_key === `approval:${approval?.id}` && item.needs_action), true);
+    assert.equal(member.items.some((item) => item.item_key === `approval:${approval?.id}`), false);
+    assert.equal(memory.rows("tasks").some((row) => row.system_kind === "loop_delivery"), false);
+  } finally {
+    setDbForTests(null);
+  }
+});
+
 test("a just-read step between two assistant steps shows its output and continues", async () => {
   const memory = new MemoryDb();
   setDbForTests(memory.client() as never);
@@ -129,10 +173,7 @@ test("a just-read step between two assistant steps shows its output and continue
     await advanceLoop(doneTask());
     assert.equal(memory.rows("loop_runs").find((row) => row.id === RUN)?.status, "running");
     assert.equal(memory.rows("loop_approvals").length, 0);
-    const note = memory.rows("tasks").find((row) => row.system_kind === "loop_delivery");
-    assert.equal(note?.review_mode, "read");
-    assert.equal(note?.status, "awaiting_human");
-    assert.equal(note?.stage_index, 0);
+    assert.equal(memory.rows("tasks").some((row) => row.system_kind === "loop_delivery" || row.is_human === true), false);
     const next = memory.rows("tasks").find((row) => row.stage_index === 1 && row.status === "queued");
     assert.ok(next);
   } finally {
@@ -183,9 +224,7 @@ test("a just-read step in the middle shows its output and starts the next step",
     await advanceLoop(doneTask());
     assert.equal(memory.rows("loop_runs").find((row) => row.id === RUN)?.status, "running");
     assert.equal(memory.rows("loop_approvals").some((row) => row.status === "open"), false);
-    const note = memory.rows("tasks").find((row) => row.system_kind === "loop_delivery");
-    assert.equal(note?.review_mode, "read");
-    assert.equal(note?.status, "awaiting_human");
+    assert.equal(memory.rows("tasks").some((row) => row.system_kind === "loop_delivery" || row.is_human === true), false);
     const next = memory.rows("tasks").find((row) => row.stage_index === 2 && row.status === "queued");
     assert.ok(next);
   } finally {
