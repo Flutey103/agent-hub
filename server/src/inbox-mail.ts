@@ -3,6 +3,7 @@ import { applyMailQuery, inboxActionCount, trashExpired, type InboxType, type Ma
 import { inboxSnippet } from "../../shared/inbox.js";
 import { inboxMessageBody, inboxOutputHref, stripInboxMarkdown } from "../../shared/inbox-summary.js";
 import { db, HubError } from "./db.js";
+import { isSilentProgress } from "../../shared/loop-result.js";
 import { REWORK_MARKER, STALE_MARKER, isParkedTask } from "../../shared/rework.js";
 import { loadApprovalAccess } from "./step-reviewers.js";
 import { requireMembership } from "./tenant.js";
@@ -196,11 +197,13 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
   if (agents.error) throw new HubError(agents.error.message, 500);
   const agentRows = (agents.data ?? []) as { id: string; name?: string; owner_user_id?: string | null; created_by?: string | null }[];
   const agentName = new Map(agentRows.map((agent) => [agent.id, agent.name || "Assistant"]));
-  const steps = await db.from("loop_steps").select("loop_id, agent_id").eq("workspace_id", workspaceId);
+  const steps = await db.from("loop_steps").select("loop_id, agent_id, position, completion_mode").eq("workspace_id", workspaceId);
   if (steps.error) throw new HubError(steps.error.message, 500);
   const owners = new Map(agentRows.map((agent) => [agent.id, agentOwnerId(agent)]));
   const loopOwners = new Map<string, Set<string>>();
-  for (const step of (steps.data ?? []) as { loop_id?: string; agent_id?: string | null }[]) {
+  const stepMode = new Map<string, string | null>();
+  for (const step of (steps.data ?? []) as { loop_id?: string; agent_id?: string | null; position?: number | null; completion_mode?: string | null }[]) {
+    if (step.loop_id != null && step.position != null) stepMode.set(`${step.loop_id}:${step.position}`, step.completion_mode ?? null);
     if (!step.loop_id) continue;
     const set = loopOwners.get(step.loop_id) ?? new Set<string>();
     const owner = step.agent_id ? owners.get(step.agent_id) : null;
@@ -296,6 +299,8 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
       continue;
     }
     if (waiting || task.status === "done" || reopened) {
+      const stageMode = loopId && task.stage_index != null ? stepMode.get(`${loopId}:${Number(task.stage_index)}`) : null;
+      if (task.status === "done" && !waiting && !reopened && isSilentProgress(stageMode)) continue;
       const copy = copyFor(task);
       const stale = task.last_release_reason === STALE_MARKER;
       push({

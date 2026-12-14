@@ -11,7 +11,7 @@ import { assertChecklistImageRoom, discardChecklistImages, prepareChecklistImage
 import { DOCX_TYPE, assertLoopFileInput, docxPreview, signLoopObject, storeLoopObject, textPreview } from "./loop-files.js";
 import { acceptedContactsForRun, assertContactsDecided, listTaskContacts } from "./loop-contacts.js";
 import { BRIEF_MIN, CHECKLIST_HARD_CAP, OUTPUT_EXPECTATION, asKind, formatPrevious, missingOutputMessage, normalizeSpec, type OutputKind, type OutputSpec, type PreviousOutput } from "../../shared/loop-output.js";
-import { completionMode, type CompletionMode } from "../../shared/loop-result.js";
+import { completionMode, isSilentProgress, type CompletionMode } from "../../shared/loop-result.js";
 import { latestArtifactByKey, logActivity } from "./hub.js";
 import { prepareLoopStepApprovals, stepIsBlocked } from "./agent-ownership.js";
 import { assertCanSign, assigneesForStep, fallbackOwner, progressFor, recordSignoff, replaceStepReviewers, reviewersByStep, signoffsForApproval, workspaceOwnerId } from "./step-reviewers.js";
@@ -598,9 +598,10 @@ export async function deliverFinishedRun(loop: Loop, run: LoopRun, taskId: strin
   const producing = finished ? steps.find((step) => step.position === finished.stage_index) ?? null : last;
   const explicitGate = status === "done" && last?.kind === "approval" && completionMode(last.completion_mode) === "approval";
   const approvedAgent = status === "done" && producing != null && pausesForApproval(producing);
+  if (status === "done" && producing != null && isSilentProgress(producing.completion_mode)) return { created: false as const };
   if ((explicitGate || approvedAgent) && requested !== "read") return { created: false as const };
   const mode: CompletionMode = requested ?? (status === "failed" ? "approval" : "read");
-  if (mode === "read") return { created: false as const };
+  if (mode === "read" || mode === "progress") return { created: false as const };
   const stage = finished?.stage_index ?? last?.position ?? run.current_stage;
   const prior = await db.from("tasks").select("id, stage_index").eq("workspace_id", loop.workspace_id).eq("loop_run_id", run.id).eq("system_kind", "loop_delivery");
   if (prior.error) throw new HubError(prior.error.message, 500);
@@ -1756,7 +1757,7 @@ export async function loopClaimExtras(task: Task) {
     const comments = await commentsForFiles(task.workspace_id, signedBare.map((file) => file.id));
     const previous = await previousStepOutput(task);
     const picks = previous?.kind === "checklist" && previous.items.length ? `These picked items are the input for this step.\n${formatPrevious(previous)}` : "";
-    return { kind: "loop_step" as const, step_index: task.stage_index, instructions: [task.brief, picks].filter(Boolean).join("\n\n"), next_is_approval: false, earlier: [], files: signedBare, comments, open_comments: comments.filter((comment) => comment.open).length, rework_notes: [], rework_count: 0, previous_output: previous, accepted_contacts: previous?.kind === "contacts" ? previous.contacts : [] };
+    return { kind: "loop_step" as const, step_index: task.stage_index, instructions: [task.brief, picks].filter(Boolean).join("\n\n"), next_is_approval: false, completion_mode: "read" as const, earlier: [], files: signedBare, comments, open_comments: comments.filter((comment) => comment.open).length, rework_notes: [], rework_count: 0, previous_output: previous, accepted_contacts: previous?.kind === "contacts" ? previous.contacts : [] };
   }
   const next = steps.find((step) => step.position === (task.stage_index ?? 0) + 1);
   const earlier = await earlierNotes(task.workspace_id, run.id);
@@ -1782,6 +1783,7 @@ export async function loopClaimExtras(task: Task) {
     step_index: task.stage_index,
     instructions: [current?.instructions, picks].filter(Boolean).join("\n\n") || task.brief,
     next_is_approval: next?.kind === "approval",
+    completion_mode: completionMode(current?.completion_mode),
     earlier,
     files: signed,
     comments,

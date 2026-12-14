@@ -304,6 +304,7 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
       step_index: loop.step_index,
       instructions: loop.instructions,
       next_is_approval: loop.next_is_approval,
+      completion_mode: loop.completion_mode,
       earlier: loop.earlier,
       files: loop.files,
       comments: loop.comments,
@@ -320,6 +321,8 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
       ? "The picked items in previous_output, and the same list in the brief and instructions, are the input for this step. Each item may include images with a signed url and alt text. Use those images. Do not redo items that were not picked. Read knowledge.required, then finish with complete_task or submit_for_approval. Call release_task with a reason if you cannot do it."
       : loop.next_is_approval
       ? "This is a loop step. Read knowledge.required, the instructions, earlier steps, files, comments (open ones are flagged), and any rework note. Save files with put_loop_file. The next step is a person's approval: call submit_for_approval with a summary they can read."
+      : loop.completion_mode === "progress"
+      ? "This is a loop step set to just complete and progress. Read knowledge.required, the instructions, earlier steps, files, comments (open ones are flagged), and any rework note. Save files with put_loop_file. Finish with complete_task. The loop moves on. Nobody is asked to read or approve this step."
       : "This is a loop step. Read knowledge.required, the instructions, earlier steps, files, comments (open ones are flagged), and any rework note. Save files with put_loop_file. Finish with complete_task. The summary is given to the next step.",
     knowledge,
   }, design);
