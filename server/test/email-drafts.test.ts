@@ -79,9 +79,13 @@ test("email drafts cannot be saved as just read or just complete and progress", 
     assert.equal((saved.steps[0]?.output_spec as { review_note?: string } | undefined)?.review_note, "Check the greeting.");
     const editor = readFileSync(new URL("../../web/src/pages/WorkflowEditor.tsx", import.meta.url), "utf8");
     const guide = readFileSync(new URL("../../web/src/components/step-guide.tsx", import.meta.url), "utf8");
+    const reasons = readFileSync(new URL("../../shared/step-guide.ts", import.meta.url), "utf8");
     assert.equal(editor.includes("Add approval"), false);
-    assert.match(guide, /Email drafts wait for a person/);
-    assert.match(guide, /Just complete and progress are not available/);
+    assert.match(reasons, /Email drafts always need review before anything happens with them/);
+    assert.match(reasons, /Contacts always need review before anything happens with them/);
+    assert.match(guide, /forcedActionReason/);
+    assert.match(guide, /aria-disabled/);
+    assert.match(guide, /COMPLETION_OPTIONS.map/);
     const sql = readFileSync(new URL("../../supabase/migrations/20261214125848_email_drafts.sql", import.meta.url), "utf8");
     assert.match(sql, /loop_steps_emails_need_approval/);
     assert.match(sql, /send_status is null or decision = 'accepted'/);

@@ -88,7 +88,8 @@ async function database(): Promise<PGlite> {
     "supabase/migrations/20261214120124_design_system_area.sql",
     "supabase/migrations/20261214125848_email_drafts.sql",
     "supabase/migrations/20261214135327_inbox_summary.sql",
-    "supabase/migrations/20261214180000_loop_step_stage_done.sql",
+    "supabase/migrations/20261214162706_loop_step_stage_done.sql",
+    "supabase/migrations/20261214163800_loop_step_document_stage.sql",
   ]) {
     await db.exec(readFileSync(resolve(root, file), "utf8"));
   }
@@ -808,7 +809,7 @@ test("turning a loop on waits until every step is marked complete", { timeout: 1
   const stillOn = await db.query<{ is_active: boolean }>("select is_active from loops where id = $1", [active.rows[0].id]);
   assert.equal(stillOn.rows[0].is_active, true);
   await db.query(
-    `update loop_steps set instructions = 'Write the note.', agent_id = (select id from agents where workspace_id = $1 limit 1), stage_done = '{"title": true, "instructions": true, "agent": true, "format": true, "action": true, "extras": true}'::jsonb where loop_id = $2`,
+    `update loop_steps set instructions = 'Write the note.', agent_id = (select id from agents where workspace_id = $1 limit 1), stage_done = '{"title": true, "instructions": true, "agent": true, "format": true, "document": true, "action": true, "extras": true}'::jsonb where loop_id = $2`,
     [workspace.rows[0].id, loop.rows[0].id],
   );
   const agent = await db.query<{ id: string | null }>("select agent_id as id from loop_steps where loop_id = $1", [loop.rows[0].id]);
