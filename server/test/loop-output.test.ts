@@ -29,13 +29,13 @@ test("return type menu labels stay on one line", () => {
   }
 });
 
-test("a collapsed step with a missing title or assistant is the one to open", () => {
+test("a step can be saved with a title before an assistant is chosen", () => {
   assert.deepEqual(invalidLoopStepIndexes([
     { kind: "agent", title: "Research", agent_id: "claude" },
     { kind: "agent", title: "  ", agent_id: "claude" },
     { kind: "approval", title: "Review", agent_id: "" },
     { kind: "agent", title: "Write", agent_id: "" },
-  ]), [1, 3]);
+  ]), [1]);
 });
 
 test("a csv header must match the columns, and a pdf must start with %PDF", () => {

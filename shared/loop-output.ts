@@ -34,13 +34,9 @@ export interface PreviousOutput {
 export const BRIEF_MIN = 8
 export const CHECKLIST_HARD_CAP = 50
 
-/** Indexes of loop-builder steps that cannot be saved. */
+/** Indexes of loop-builder steps that cannot be saved. A draft may omit the assistant. */
 export function invalidLoopStepIndexes(steps: { kind: string; title: string; agent_id?: string | null }[]): number[] {
-  return steps.flatMap((step, index) => {
-    if (!step.title.trim()) return [index]
-    if (step.kind === "agent" && !step.agent_id) return [index]
-    return []
-  })
+  return steps.flatMap((step, index) => (step.title.trim() ? [] : [index]))
 }
 
 export function asKind(value: unknown): OutputKind {

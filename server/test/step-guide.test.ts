@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { actionIsApproval, formatForcesApproval, stageCanContinue, stageSummary, stagesForStep, STEP_STAGE_HEADINGS } from "../../shared/step-guide.js";
+import { actionIsApproval, activationBlockers, formatForcesApproval, stageCanContinue, stageDoneForSave, stageSummary, stagesForStep, STEP_STAGE_HEADINGS } from "../../shared/step-guide.js";
 
 test("a new step walks through Jordan's stages, and review appears only for approval", () => {
   assert.deepEqual(stagesForStep({ kind: "agent", expected_output: "brief", completion_mode: "read" }), ["title", "instructions", "agent", "format", "action", "extras"]);
@@ -30,6 +30,10 @@ test("a new step walks through Jordan's stages, and review appears only for appr
   assert.equal(stageCanContinue("review", {}), true);
   assert.equal(stageCanContinue("extras", {}), true);
   assert.equal(stageCanContinue("action", {}), true);
+  assert.deepEqual(stageDoneForSave({ kind: "agent", title: "Draft", instructions: "", agent_id: "", expected_output: "brief", completion_mode: "read" }, { title: true }), { title: true });
+  assert.equal(stageDoneForSave({ kind: "agent", title: "Draft", instructions: "Do it", agent_id: "a", expected_output: "brief", completion_mode: "read" }, undefined).extras, true);
+  assert.match(activationBlockers([{ kind: "agent", title: "Draft", instructions: "", agent_id: "", expected_output: "brief", completion_mode: "read", stage_done: { title: true } }])[0], /still needs/);
+  assert.match(activationBlockers([{ kind: "agent", title: "Draft", instructions: "Do it", agent_id: "a", expected_output: "brief", completion_mode: "read", stage_done: { title: true, instructions: true, agent: true, format: true, action: true, extras: true }, use_approval_status: "pending" }])[0], /sign-off/);
   assert.equal(stageSummary("review", { reviewerNames: [] }), "Loop owner");
   assert.equal(stageSummary("action", { forced: true, completionMode: "read" }), "Needs approval");
   const guide = readFileSync(new URL("../../web/src/components/step-guide.tsx", import.meta.url), "utf8");
@@ -40,6 +44,11 @@ test("a new step walks through Jordan's stages, and review appears only for appr
   assert.match(guide, /Knowledge for this loop/);
   assert.match(guide, /label="Design system"/);
   assert.match(guide, /fresh \? "title" : null/);
+  assert.match(guide, /stages\.map/);
+  assert.equal(guide.includes("const reached"), false);
+  assert.match(editor, /beforeunload/);
+  assert.match(editor, /Leave without saving/);
+  assert.match(editor, /stage_done/);
   assert.equal(editor.includes(">Knowledge</Button>"), false);
   assert.equal(editor.includes('label="Design system"'), false);
   assert.match(editor, /design_system_id: value/);
