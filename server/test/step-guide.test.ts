@@ -1,18 +1,26 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { actionIsApproval, activationBlockers, formatForcesApproval, stageCanContinue, stageDoneForSave, stageSummary, stagesForStep, STEP_STAGE_HEADINGS } from "../../shared/step-guide.js";
+import { actionIsApproval, activationBlockers, formatCreatesDocument, formatForcesApproval, stageCanContinue, stageDoneForSave, stageSummary, stagesForStep, STEP_STAGE_HEADINGS } from "../../shared/step-guide.js";
 
 test("a new step walks through Jordan's stages, and review appears only for approval", () => {
-  assert.deepEqual(stagesForStep({ kind: "agent", expected_output: "brief", completion_mode: "read" }), ["title", "instructions", "agent", "format", "action", "extras"]);
-  assert.deepEqual(stagesForStep({ kind: "agent", expected_output: "brief", completion_mode: "approval" }), ["title", "instructions", "agent", "format", "action", "review", "extras"]);
+  assert.deepEqual(stagesForStep({ kind: "agent", expected_output: "brief", completion_mode: "read" }), ["title", "instructions", "agent", "format", "document", "action", "extras"]);
+  assert.deepEqual(stagesForStep({ kind: "agent", expected_output: "brief", completion_mode: "approval" }), ["title", "instructions", "agent", "format", "document", "action", "review", "extras"]);
   assert.equal(stagesForStep({ kind: "agent", expected_output: "emails", completion_mode: "read" }).includes("review"), true);
+  assert.equal(stagesForStep({ kind: "agent", expected_output: "emails", completion_mode: "read" }).includes("document"), false);
   assert.equal(stagesForStep({ kind: "agent", expected_output: "contacts", completion_mode: "progress" }).includes("review"), true);
+  assert.equal(stagesForStep({ kind: "agent", expected_output: "contacts", completion_mode: "progress" }).includes("document"), false);
   assert.equal(stagesForStep({ kind: "agent", expected_output: "checklist", completion_mode: "read" }).includes("review"), true);
+  assert.equal(stagesForStep({ kind: "agent", expected_output: "checklist", completion_mode: "read" }).includes("document"), false);
+  assert.equal(formatCreatesDocument("pdf"), true);
+  assert.equal(formatCreatesDocument("docx"), true);
+  assert.equal(formatCreatesDocument("csv"), true);
+  assert.equal(formatCreatesDocument("contacts"), false);
   assert.equal(STEP_STAGE_HEADINGS.title, "Give the step a title");
   assert.equal(STEP_STAGE_HEADINGS.instructions, "Tell the agent what you want them to do");
   assert.equal(STEP_STAGE_HEADINGS.agent, "Who gets the task?");
   assert.equal(STEP_STAGE_HEADINGS.format, "How would you like the response formatted?");
+  assert.equal(STEP_STAGE_HEADINGS.document, "Where should we save the document?");
   assert.equal(STEP_STAGE_HEADINGS.action, "Actions when completed");
   assert.equal(STEP_STAGE_HEADINGS.review, "Who's reviewing?");
   assert.equal(STEP_STAGE_HEADINGS.extras, "Want to include any knowledge or a design system?");
@@ -33,7 +41,9 @@ test("a new step walks through Jordan's stages, and review appears only for appr
   assert.deepEqual(stageDoneForSave({ kind: "agent", title: "Draft", instructions: "", agent_id: "", expected_output: "brief", completion_mode: "read" }, { title: true }), { title: true });
   assert.equal(stageDoneForSave({ kind: "agent", title: "Draft", instructions: "Do it", agent_id: "a", expected_output: "brief", completion_mode: "read" }, undefined).extras, true);
   assert.match(activationBlockers([{ kind: "agent", title: "Draft", instructions: "", agent_id: "", expected_output: "brief", completion_mode: "read", stage_done: { title: true } }])[0], /still needs/);
-  assert.match(activationBlockers([{ kind: "agent", title: "Draft", instructions: "Do it", agent_id: "a", expected_output: "brief", completion_mode: "read", stage_done: { title: true, instructions: true, agent: true, format: true, action: true, extras: true }, use_approval_status: "pending" }])[0], /sign-off/);
+  assert.match(activationBlockers([{ kind: "agent", title: "Draft", instructions: "Do it", agent_id: "a", expected_output: "brief", completion_mode: "read", stage_done: { title: true, instructions: true, agent: true, format: true, document: true, action: true, extras: true }, use_approval_status: "pending" }])[0], /sign-off/);
+  assert.match(activationBlockers([{ kind: "agent", title: "Draft", instructions: "Do it", agent_id: "a", expected_output: "contacts", completion_mode: "approval", stage_done: { title: true, instructions: true, agent: true, format: true, action: true, review: true, extras: true } }]).join(" "), /^$/);
+  assert.match(activationBlockers([{ kind: "agent", title: "Notes", instructions: "Do it", agent_id: "a", expected_output: "brief", completion_mode: "read", stage_done: { title: true, instructions: true, agent: true, format: true, action: true, extras: true } }])[0], /Where should we save the document/);
   assert.equal(stageSummary("review", { reviewerNames: [] }), "Loop owner");
   assert.equal(stageSummary("action", { forced: true, completionMode: "read" }), "Needs approval");
   const guide = readFileSync(new URL("../../web/src/components/step-guide.tsx", import.meta.url), "utf8");

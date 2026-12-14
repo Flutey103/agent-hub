@@ -18,6 +18,7 @@ const finished = {
   agent: true,
   format: true,
   action: true,
+  document: true,
   extras: true,
 };
 
@@ -65,7 +66,7 @@ test("a step with only a title is saved, and the loop stays off until every stag
   memory.rows("loop_steps")[0].instructions = "";
   const paused = await setLoopPaused({ userId: JORDAN, workspaceId: WS, loopId: LOOP, paused: true });
   assert.equal(paused.is_active, false);
-  const migration = readFileSync(new URL("../../supabase/migrations/20261214180000_loop_step_stage_done.sql", import.meta.url), "utf8");
+  const migration = readFileSync(new URL("../../supabase/migrations/20261214162706_loop_step_stage_done.sql", import.meta.url), "utf8");
   assert.match(migration, /stage_done/);
   assert.equal(/update\s+public\.loops[\s\S]*is_active/i.test(migration), false);
   assert.match(migration, /loops_require_ready_steps/);

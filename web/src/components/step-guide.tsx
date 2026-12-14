@@ -1,9 +1,9 @@
 import { Check } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useEffect, useId, useState } from "react"
 import { agentPickerLabel, sortAgentsForPicker } from "../../../shared/agent-label"
 import { OUTPUT_BLURB, OUTPUT_KINDS, OUTPUT_PICKER, asKind, normalizeSpec, type OutputKind, type OutputSpec } from "../../../shared/loop-output"
 import { COMPLETION_OPTIONS, completionDescription, completionMode, type CompletionMode } from "../../../shared/loop-result"
-import { formatForcesApproval, stageCanContinue, stageSummary, stagesForStep, STEP_STAGE_HEADINGS, type StepStage } from "../../../shared/step-guide"
+import { forcedActionReason, formatForcesApproval, stageCanContinue, stageSummary, stagesForStep, STEP_STAGE_HEADINGS, type StepStage } from "../../../shared/step-guide"
 import { AgentAvatar } from "@/components/agent-avatar"
 import { KnowledgeLinks } from "@/components/knowledge-links"
 import { Button } from "@/components/ui/button"
@@ -71,6 +71,10 @@ export function StepGuide({
     setCurrent(nudge)
     setProblem(nudge === "title" ? "Give the step a title." : "Choose who gets the task.")
   }, [nudge])
+  useEffect(() => {
+    if (!formatForcesApproval(step.expected_output) || step.stage_done?.action) return
+    onChange({ completion_mode: "approval", stage_done: { ...step.stage_done, action: true } })
+  }, [onChange, step.expected_output, step.stage_done, step.stage_done?.action])
   const done = new Set(stages.filter((stage) => step.stage_done?.[stage]))
   const forced = formatForcesApproval(step.expected_output)
   const owner = agents.find((agent) => agent.id === step.agent_id)
@@ -94,6 +98,8 @@ export function StepGuide({
       completionMode: forced ? "approval" : step.completion_mode,
       forced,
       reviewerNames,
+      destination: step.document_destination,
+      folderName: folders.find((folder) => folder.id === step.document_folder_id)?.name,
     })
   }
 
@@ -157,18 +163,16 @@ export function StepGuide({
             ) : null}
             {stage === "agent" ? <AgentPicker step={step} agents={agents} userId={userId} onChange={change} /> : null}
             {stage === "format" ? <FormatPicker step={step} onReturn={onReturn} onChange={change} /> : null}
+            {stage === "document" ? <DocumentDestination step={step} folders={folders} onChange={change} /> : null}
             {stage === "action" ? <ActionPicker step={step} forced={forced} onChange={change} /> : null}
             {stage === "review" ? <ReviewPicker step={step} members={members} memberNames={memberNames} userId={userId} onChange={change} /> : null}
             {stage === "extras" ? (
               <Extras
-                step={step}
-                folders={folders}
                 designSystems={designSystems}
                 designSystemId={designSystemId}
                 onDesignSystem={onDesignSystem}
                 loopId={loopId}
                 stepId={stepId}
-                onChange={change}
               />
             ) : null}
             {problem ? <p className="text-sm text-destructive" role="alert">{problem}</p> : null}
@@ -275,13 +279,37 @@ function FormatPicker({ step, onReturn, onChange }: { step: GuideStep; onReturn:
 }
 
 function ActionPicker({ step, forced, onChange }: { step: GuideStep; forced: boolean; onChange: (patch: Partial<GuideStep>) => void }) {
+  const reasonId = useId()
   if (forced) {
-    const why = step.expected_output === "emails"
-      ? "Email drafts wait for a person. Each draft is approved, rejected, or edited before the loop continues. Just read and Just complete and progress are not available."
-      : step.expected_output === "contacts"
-        ? "Contacts keep accept or reject. Each person is accepted or rejected before the loop continues."
-        : "A checklist waits until a person picks the items. Just read and Just complete and progress are not available."
-    return <p className="text-sm text-muted-foreground">{why}</p>
+    const reason = forcedActionReason(step.expected_output)
+    return (
+      <div className="space-y-2">
+        <div role="radiogroup" aria-label="Actions when completed" aria-describedby={reasonId} className="grid gap-2">
+          {COMPLETION_OPTIONS.map((option) => {
+            const selected = option.value === "approval"
+            return (
+              <label key={option.value} className={cn("flex min-h-11 items-start gap-3 rounded-md border px-3 py-2", selected ? "border-foreground bg-accent" : "opacity-60")}>
+                <input
+                  type="radio"
+                  className="mt-1 size-4"
+                  name={reasonId}
+                  checked={selected}
+                  aria-disabled={!selected}
+                  aria-describedby={selected ? undefined : reasonId}
+                  onChange={() => { if (selected) onChange({ completion_mode: "approval" }) }}
+                  onClick={(event) => { if (!selected) event.preventDefault() }}
+                />
+                <span className="min-w-0">
+                  <span className="block text-sm">{option.label}</span>
+                  <span className="block text-xs text-muted-foreground">{selected ? option.description : "Not available for this response."}</span>
+                </span>
+              </label>
+            )
+          })}
+        </div>
+        <p id={reasonId} className="text-sm text-muted-foreground">{reason}</p>
+      </div>
+    )
   }
   const mode = completionMode(step.completion_mode)
   return (
@@ -318,27 +346,37 @@ function ReviewPicker({ step, members, memberNames, userId, onChange }: { step: 
   )
 }
 
+function DocumentDestination({ step, folders, onChange }: { step: GuideStep; folders: FolderChoice[]; onChange: (patch: Partial<GuideStep>) => void }) {
+  const shared = folders.filter((folder) => folder.kind !== "personal" && folder.kind !== "design")
+  const destination = step.document_destination === "folder" ? step.document_folder_id || "none" : step.document_destination || "none"
+  return (
+    <Field label="Save document to" hint="Optional. When this step finishes, its written result is saved in Knowledge. None leaves that as it is today.">
+      <Select
+        value={destination}
+        onValueChange={(next) => {
+          if (next === "personal") onChange({ document_destination: "personal", document_folder_id: null })
+          else if (next === "none") onChange({ document_destination: "none", document_folder_id: null })
+          else onChange({ document_destination: "folder", document_folder_id: next })
+        }}
+        options={[{ value: "none", label: "Don't save a document" }, { value: "personal", label: "Personal" }, ...shared.map((folder) => ({ value: folder.id, label: folder.name }))]}
+      />
+    </Field>
+  )
+}
+
 function Extras({
-  step,
-  folders,
   designSystems,
   designSystemId,
   onDesignSystem,
   loopId,
   stepId,
-  onChange,
 }: {
-  step: GuideStep
-  folders: FolderChoice[]
   designSystems: { id: string; name: string; is_default?: boolean }[]
   designSystemId: string | null
   onDesignSystem?: (id: string | null) => void
   loopId?: string | null
   stepId?: string | null
-  onChange: (patch: Partial<GuideStep>) => void
 }) {
-  const shared = folders.filter((folder) => folder.kind !== "personal" && folder.kind !== "design")
-  const destination = step.document_destination === "folder" ? step.document_folder_id || "none" : step.document_destination || "none"
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">Optional. Mark this complete even if you leave both empty.</p>
@@ -351,17 +389,6 @@ function Extras({
           />
         </Field>
       ) : null}
-      <Field label="Save document to" hint="Optional. When this step finishes, its written result is saved in Knowledge. None leaves that as it is today.">
-        <Select
-          value={destination}
-          onValueChange={(next) => {
-            if (next === "personal") onChange({ document_destination: "personal", document_folder_id: null })
-            else if (next === "none") onChange({ document_destination: "none", document_folder_id: null })
-            else onChange({ document_destination: "folder", document_folder_id: next })
-          }}
-          options={[{ value: "none", label: "Don't save a document" }, { value: "personal", label: "Personal" }, ...shared.map((folder) => ({ value: folder.id, label: folder.name }))]}
-        />
-      </Field>
       {loopId ? <KnowledgeLinks entityType="loop" entityId={loopId} inherit={["workspace", "board"]} title="Knowledge for this loop" /> : <p className="text-sm text-muted-foreground">Save the loop first, then you can attach knowledge.</p>}
       {stepId ? <KnowledgeLinks entityType="loop_step" entityId={stepId} title="Knowledge for this step" /> : null}
     </div>
