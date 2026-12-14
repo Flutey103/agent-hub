@@ -1,5 +1,6 @@
 import { normalizeContact, type ContactDraft, type ContactHandoff, type ContactItemError, type NormalizedContact } from "../../shared/loop-output.js";
 import { db, HubError } from "./db.js";
+import { assertCanDecideOutput } from "./step-reviewers.js";
 import { requireMembership } from "./tenant.js";
 import type { Agent, Task } from "./types.js";
 
@@ -216,6 +217,7 @@ export async function saveContactDecisions(input: {
   continue?: boolean;
 }) {
   await requireMembership(input.userId, input.workspaceId);
+  await assertCanDecideOutput(input.userId, input.workspaceId, input.taskId);
   const rows = await listTaskContacts(input.workspaceId, input.taskId);
   if (!rows.length) throw new HubError("This step has no contacts yet", 404);
   const byId = new Map(rows.map((row) => [row.id, row]));

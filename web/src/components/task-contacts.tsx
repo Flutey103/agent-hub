@@ -14,7 +14,8 @@ export function TaskContacts({ taskId }: { taskId: string }) {
   const query = useTaskContacts(taskId)
   const [local, setLocal] = useState<ReviewContact[] | null>(null)
   const [busy, setBusy] = useState(false)
-  const contacts = local ?? query.data ?? []
+  const contacts = local ?? query.data?.contacts ?? []
+  const canDecide = query.data?.canDecide !== false
   const accepted = contacts.filter((contact) => contact.decision === "accepted")
 
   async function decide(id: string, decision: "accepted" | "rejected", note?: string) {
@@ -80,9 +81,9 @@ export function TaskContacts({ taskId }: { taskId: string }) {
           <Button type="button" variant="outline" disabled={accepted.length === 0} onClick={downloadAccepted}>Export CSV</Button>
         </div>
       </div>
-      <p className="mt-2 text-sm text-muted-foreground">Accept or reject each person. Copy or export keeps only the accepted contacts.</p>
+      <p className="mt-2 text-sm text-muted-foreground">{canDecide ? "Accept or reject each person. Copy or export keeps only the accepted contacts." : "Only an assigned reviewer can approve or reject these."}</p>
       <div className="mt-3">
-        <ContactReview contacts={contacts} busy={busy} onDecide={(id, decision, note) => void decide(id, decision, note)} onContinue={() => void finish()} />
+        <ContactReview contacts={contacts} busy={busy} mode={canDecide ? "review" : "handoff"} onDecide={canDecide ? (id, decision, note) => void decide(id, decision, note) : undefined} onContinue={canDecide ? () => void finish() : undefined} />
       </div>
     </section>
   )
