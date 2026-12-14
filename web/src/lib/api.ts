@@ -7,6 +7,7 @@ export async function serverSend<T = unknown>(method: "GET" | "POST" | "DELETE",
   if (!token) throw new Error("Not signed in");
   const res = await fetch(`${SERVER_URL}/api${path}`, {
     method,
+    cache: "no-store",
     headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
     body: body === undefined || method === "GET" ? undefined : JSON.stringify(body),
   });

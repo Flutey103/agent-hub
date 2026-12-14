@@ -14,6 +14,7 @@ import { cadenceHours, serviceSuggestion, serviceWindow } from "../../../shared/
 import { useAgents, useLoopRuns, useLoopSteps, useLoops, useServiceEvents } from "@/lib/queries"
 import { checkInSummary, hasCheckInSchedule } from "@/lib/check-in"
 import { serverPost } from "@/lib/api"
+import { refreshLoopLists } from "@/lib/loop-refresh"
 import { usePreviewLock } from "@/lib/task-actions"
 import { loopCard } from "@/lib/loop-status"
 import { timeAgo } from "@/lib/types"
@@ -48,7 +49,7 @@ export default function WorkflowsPage() {
     setBusy("new")
     try {
       const created = await serverPost<{ loop: { id: string } }>(`/workspaces/${workspaceId}/loops`, { name: trimmed })
-      await qc.invalidateQueries({ queryKey: ["loops"] })
+      await refreshLoopLists(qc)
       setOpen(false)
       setName("")
       navigate(paths.loop(created.loop.id))
@@ -64,7 +65,7 @@ export default function WorkflowsPage() {
     setBusy(deleting.id)
     try {
       await serverPost(`/workspaces/${workspaceId}/loops/${deleting.id}/archive`)
-      await qc.invalidateQueries({ queryKey: ["loops"] })
+      await refreshLoopLists(qc)
       toast("Loop deleted")
       setDeleting(null)
     } catch (error) {
@@ -79,7 +80,7 @@ export default function WorkflowsPage() {
     setBusy(id)
     try {
       await serverPost(`/workspaces/${workspaceId}/loops/${id}/pause`, { paused: !active })
-      await qc.invalidateQueries({ queryKey: ["loops"] })
+      await refreshLoopLists(qc)
       toast(active ? `Active. ${agentName ?? "The assistant"} picks it up on the next check-in.` : "Inactive. A run already going will finish. No new run will start.")
       if (active && warning) toast(warning)
     } catch (error) {

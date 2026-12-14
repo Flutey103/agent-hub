@@ -369,6 +369,7 @@ export function useLoops() {
   const { workspaceId, demo } = useWorkspace()
   return useQuery({
     queryKey: ["loops", workspaceId, demo],
+    refetchOnMount: "always",
     queryFn: () =>
       demo
         ? inDemoWorkspace(workspaceId)
@@ -446,6 +447,7 @@ export function useLoopSteps() {
   const { workspaceId, demo } = useWorkspace()
   return useQuery({
     queryKey: ["loop-steps", workspaceId, demo],
+    refetchOnMount: "always",
     queryFn: () =>
       demo
         ? inDemoWorkspace(workspaceId)
@@ -461,6 +463,7 @@ export function useLoopRuns() {
   const { workspaceId, demo } = useWorkspace()
   return useQuery({
     queryKey: ["loop_runs", workspaceId, demo],
+    refetchOnMount: "always",
     queryFn: () =>
       demo
         ? inDemoWorkspace(workspaceId)

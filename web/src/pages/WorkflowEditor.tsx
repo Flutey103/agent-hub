@@ -22,6 +22,7 @@ import { serverPost, serverSend } from "@/lib/api"
 import { RunHistory } from "@/components/run-history"
 import { useAgentDirectory, useAgentUseApprovals, useLoopSteps, useLoops, useMembers } from "@/lib/queries"
 import { supabase } from "@/lib/supabase"
+import { refreshLoopLists } from "@/lib/loop-refresh"
 import { usePreviewLock } from "@/lib/task-actions"
 import { cn, usePageTitle } from "@/lib/utils"
 import { loadMismatch } from "../../../shared/analytics"
@@ -153,6 +154,7 @@ export default function WorkflowEditorPage() {
   const detail = useQuery({
     queryKey: ["loop-detail", workspaceId, id, demo],
     enabled: Boolean(id) && !demo,
+    refetchOnMount: "always",
     queryFn: () =>
       serverSend<{
         loop: { name: string; is_active?: boolean; overlap_policy?: "wait" | "stack"; max_queued?: number; schedule_kind?: LoopSchedule["kind"]; schedule_interval?: number | null; schedule_time?: string | null; schedule_days?: number[] | null; schedule_timezone?: string | null; cron?: string | null }
@@ -176,6 +178,7 @@ export default function WorkflowEditorPage() {
       setLoaded(true)
       return
     }
+    if (!detail.isFetchedAfterMount || !detail.data) return
     if (detail.data) {
       setName(detail.data.loop.name)
       if (searchParams.get("template") === "prospect" && detail.data.steps.length === 0) {
@@ -190,7 +193,7 @@ export default function WorkflowEditorPage() {
       }
       setLoaded(true)
     }
-  }, [creating, detail.data, id, loaded, sample, sampleLoop])
+  }, [agentsQuery.data, creating, detail.data, detail.isFetchedAfterMount, id, loaded, sample, sampleLoop, searchParams])
 
   useEffect(() => {
     if (scheduleReady || creating) return
@@ -204,13 +207,14 @@ export default function WorkflowEditorPage() {
       setScheduleReady(true)
       return
     }
+    if (!detail.isFetchedAfterMount || !detail.data?.loop) return
     if (detail.data?.loop) {
       setSchedule(scheduleOf(detail.data.loop))
       setOverlap(detail.data.loop.overlap_policy ?? "wait")
       setMaxQueued(detail.data.loop.max_queued ?? 5)
       setScheduleReady(true)
     }
-  }, [creating, detail.data, id, sample, scheduleReady])
+  }, [creating, detail.data, detail.isFetchedAfterMount, id, sample, scheduleReady])
 
   if (creating) {
     return (
@@ -236,7 +240,10 @@ export default function WorkflowEditorPage() {
               }
               setBusy(true)
               void serverPost<{ loop: { id: string } }>(`/workspaces/${workspaceId}/loops`, { name: trimmed })
-                .then((created) => navigate(`${paths.loop(created.loop.id)}${searchParams.get("template") === "prospect" ? "?template=prospect" : ""}`))
+                .then(async (created) => {
+                  await refreshLoopLists(qc)
+                  navigate(`${paths.loop(created.loop.id)}${searchParams.get("template") === "prospect" ? "?template=prospect" : ""}`)
+                })
                 .catch((createError: Error) => setError(createError.message))
                 .finally(() => setBusy(false))
             }}
@@ -347,6 +354,7 @@ export default function WorkflowEditorPage() {
           reviewer_ids: step.reviewer_ids ?? [],
         })),
       })
+      await refreshLoopLists(qc)
       toast("Steps saved")
     } catch (saveError) {
       setError((saveError as Error).message)
@@ -355,7 +363,7 @@ export default function WorkflowEditorPage() {
     }
   }
 
-  if (!demo && detail.isLoading) return <LoadingBlock />
+  if (!demo && (detail.isLoading || (Boolean(id) && !detail.isFetchedAfterMount && !detail.error))) return <LoadingBlock />
   if (!demo && detail.error) return <ErrorText message={detail.error.message} />
 
   function setReturn(index: number, kind: OutputKind) {
@@ -412,7 +420,7 @@ export default function WorkflowEditorPage() {
                 .then(() => {
                   toast(active ? "Active" : "Inactive. A run already going will finish.")
                   if (active && warning) toast(warning)
-                  return qc.invalidateQueries({ queryKey: ["loop-detail", workspaceId, id] })
+                  return refreshLoopLists(qc)
                 })
                 .catch((saveError: Error) => setError(saveError.message))
                 .finally(() => setBusy(false))
@@ -480,7 +488,10 @@ export default function WorkflowEditorPage() {
             overlap,
             max_queued: maxQueued,
           })
-            .then(() => toast("Schedule saved"))
+            .then(async () => {
+              await refreshLoopLists(qc)
+              toast("Schedule saved")
+            })
             .catch((saveError: Error) => setError(saveError.message))
             .finally(() => setBusy(false))
         }}
@@ -718,7 +729,10 @@ export default function WorkflowEditorPage() {
             }
             const note = window.prompt("What should the assistant change?")
             if (!note?.trim() || locked("Requesting rework")) return
-            void serverPost(`/workspaces/${workspaceId}/loop-reworks`, { loop_run_id: runId, step_position: stepPosition, note: note.trim() }).then(() => toast("Sent back to the assistant")).catch((reworkError: Error) => toast.error(reworkError.message))
+            void serverPost(`/workspaces/${workspaceId}/loop-reworks`, { loop_run_id: runId, step_position: stepPosition, note: note.trim() }).then(async () => {
+              await refreshLoopLists(qc)
+              toast("Sent back to the assistant")
+            }).catch((reworkError: Error) => toast.error(reworkError.message))
           }}
         />
         <SpawnedTasks runs={historyRuns} spawned={sample ? demoTasks.flatMap((task) => task.source_loop_run_id ? [{ id: task.id, title: task.title, status: task.status, source_loop_run_id: task.source_loop_run_id }] : []) : (detail.data?.spawned ?? [])} />
@@ -735,7 +749,7 @@ export default function WorkflowEditorPage() {
               void serverPost(`/workspaces/${workspaceId}/loops/${id}/archive`)
                 .then(async () => {
                   toast("Loop deleted")
-                  await qc.invalidateQueries({ queryKey: ["loops"] })
+                  await refreshLoopLists(qc)
                   navigate(paths.loops)
                 })
                 .catch((saveError: Error) => setError(saveError.message))
