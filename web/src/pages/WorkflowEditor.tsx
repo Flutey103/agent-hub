@@ -20,13 +20,11 @@ import { Select } from "@/components/ui/menu"
 import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverPost, serverSend } from "@/lib/api"
 import { RunHistory } from "@/components/run-history"
-import { useAgentDirectory, useAgentUseApprovals, useDesignSystems, useLoopSteps, useLoops, useMembers } from "@/lib/queries"
+import { useAgentDirectory, useAgentUseApprovals, useDesignSystems, useMembers } from "@/lib/queries"
 import { supabase } from "@/lib/supabase"
 import { refreshLoopLists } from "@/lib/loop-refresh"
 import { usePreviewLock } from "@/lib/task-actions"
 import { cn, usePageTitle } from "@/lib/utils"
-import { loadMismatch } from "../../../shared/analytics"
-import { checkInSummary, hasCheckInSchedule } from "@/lib/check-in"
 import { useCanAdmin, usePaths, useWorkspace } from "@/lib/workspace"
 import { COMPLETION_OPTIONS, completionDescription, completionLabel, completionMode, type CompletionMode } from "../../../shared/loop-result"
 import { PROSPECT_LOOP } from "@/config/workflows"
@@ -155,8 +153,6 @@ export default function WorkflowEditorPage() {
   const canAdmin = useCanAdmin()
   const locked = usePreviewLock()
   const agentsQuery = useAgentDirectory()
-  const loopList = useLoops()
-  const stepList = useLoopSteps()
   const useApprovals = useAgentUseApprovals()
   const members = useMembers()
   const memberNames = useQuery({
@@ -555,18 +551,11 @@ export default function WorkflowEditorPage() {
                 setError(blockers.join(" "))
                 return
               }
-              const owner = agents.find((agent) => agent.id === steps.find((step) => step.kind === "agent")?.agent_id)
-              const summary = owner ? checkInSummary(owner) : null
-              const warning = !owner ? null : !hasCheckInSchedule(owner) ? `${owner.name} has no check-in schedule.` : summary?.overdue ? `${owner.name} is overdue for a check-in.` : null
-              if (sample || locked(active ? "Activating a loop" : "Deactivating a loop")) {
-                if (active && warning) toast(warning)
-                return
-              }
+              if (sample || locked(active ? "Activating a loop" : "Deactivating a loop")) return
               setBusy(true)
               void serverPost(`/workspaces/${workspaceId}/loops/${id}/pause`, { paused: !active })
                 .then(() => {
                   toast(active ? "Active" : "Inactive. A run already going will finish.")
-                  if (active && warning) toast(warning)
                   return refreshLoopLists(qc)
                 })
                 .catch((saveError: Error) => setError(saveError.message))
@@ -584,18 +573,6 @@ export default function WorkflowEditorPage() {
       {detail.data?.runs?.some((run) => run.waiting_on === "approval") ? (
         <p className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">This run is waiting on the assistant owner's approval. It has not failed.</p>
       ) : null}
-      {(() => {
-        const runList = sample ? demoRuns.filter((run) => run.loop_id === id) : (detail.data?.runs ?? [])
-        const running = runList.find((run) => run.status === "running")
-        const index = running ? running.current_stage : steps.findIndex((step) => step.kind === "agent")
-        const focus = steps[index]
-        const owner = focus?.kind === "agent" ? agents.find((agent) => agent.id === focus.agent_id) : undefined
-        if (!owner) return null
-        const summary = checkInSummary(owner)
-        if (!hasCheckInSchedule(owner)) return <p className="mb-3 text-sm text-amber-800 dark:text-amber-200">{owner.name} has no check-in schedule. This step waits until they call in.</p>
-        if (summary.overdue) return <p className="mb-3 text-sm text-amber-800 dark:text-amber-200">{owner.name} is overdue for a check-in. {summary.line}</p>
-        return null
-      })()}
       {error ? <ErrorText message={error} /> : null}
       <div className="mb-4">
         <Field label="Name">
@@ -603,25 +580,6 @@ export default function WorkflowEditorPage() {
         </Field>
       </div>
       <LoopScheduleForm value={schedule} onChange={setSchedule} overlap={overlap} maxQueued={maxQueued} onOverlap={(next, cap) => { setOverlap(next); setMaxQueued(cap) }} />
-      {overlap === "stack" && schedule.kind !== "manual" && id ? (
-        <div className="mt-3 space-y-2">
-          {agents.map((agent) => {
-            const advice = loadMismatch({
-              agent,
-              loops: [
-                ...(loopList.data ?? []).filter((loop) => loop.id !== id && loop.is_active),
-                { id, name: name || "This loop", is_active: true, schedule_kind: schedule.kind, schedule_interval: schedule.interval ?? null, overlap_policy: overlap, max_queued: maxQueued },
-              ],
-              steps: [
-                ...(stepList.data ?? []).filter((step) => step.loop_id !== id).map((step) => ({ loop_id: step.loop_id, position: step.position, kind: step.kind, agent_id: step.agent_id })),
-                ...steps.map((step, index) => ({ loop_id: id, position: index, kind: step.kind, agent_id: step.agent_id || null })),
-              ],
-            })
-            if (!advice) return null
-            return <p key={agent.id} className="text-sm text-amber-800 dark:text-amber-200">{agent.name}: {advice.body}</p>
-          })}
-        </div>
-      ) : null}
       <div className="mt-6 flex flex-wrap gap-2">
         <Button type="button" variant="outline" onClick={() => setOpenSteps(new Set(steps.map((_, index) => index)))}>Expand all</Button>
         <Button type="button" variant="outline" onClick={() => setOpenSteps(new Set())}>Collapse all</Button>

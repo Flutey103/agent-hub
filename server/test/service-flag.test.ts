@@ -28,10 +28,10 @@ test("a slower check-in than the loop suggests a cadence change", () => {
   assert.equal(cadenceHours("daily"), 24);
   const slower = serviceSuggestion({ agentName: "Claude", agentHours: 24, loopName: "Inbox sweep", loopHours: 1, overdue: false });
   assert.equal(slower.cadence, true);
-  assert.match(slower.body, /more often/);
+  assert.match(slower.body, /own app/);
   const gap = serviceSuggestion({ agentName: "Grok", agentHours: 1, loopName: "Weekly briefing", loopHours: 168, overdue: true });
   assert.equal(gap.cadence, false);
-  assert.match(gap.body, /not arriving/);
+  assert.match(gap.body, /own app/);
   assert.equal(
     isLatePickup({
       availableAt: "2026-11-29T08:00:00.000Z",

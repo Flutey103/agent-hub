@@ -9,7 +9,7 @@ import { KnowledgeLinks } from "@/components/knowledge-links"
 import { Button } from "@/components/ui/button"
 import { Field, Input, Textarea } from "@/components/ui/input"
 import { Select } from "@/components/ui/menu"
-import { checkInSummary, hasCheckInSchedule } from "@/lib/check-in"
+import { lastActivityLabel, lastCheckInLabel } from "@/lib/check-in"
 import type { Agent } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
@@ -215,9 +215,7 @@ function AgentPicker({ step, agents, userId, onChange }: { step: GuideStep; agen
       </div>
       {owner ? (
         <p className="mt-2 text-xs text-muted-foreground">
-          Responsible: {owner.name}. {checkInSummary(owner).line}
-          {checkInSummary(owner).overdue ? " Overdue." : ""}
-          {!hasCheckInSchedule(owner) ? " This step waits until you set a check-in schedule." : ""}
+          Responsible: {owner.name}. {lastCheckInLabel(owner.last_check_in_at)}. {lastActivityLabel(owner.last_seen_at)}.
         </p>
       ) : null}
     </div>

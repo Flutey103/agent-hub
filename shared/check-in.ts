@@ -33,7 +33,7 @@ export function describeCheckIn(schedule: Pick<CheckInSchedule, "kind" | "time" 
   if (schedule.kind === "daily") return `Daily at ${schedule.time ?? "?"} · ${zone}`;
   if (schedule.kind === "weekdays") return `Weekdays at ${schedule.time ?? "?"} · ${zone}`;
   if (schedule.kind === "custom") return `Custom ${schedule.cron ?? ""} · ${zone}`.trim();
-  return "No check-in schedule";
+  return "Set in the assistant's own app";
 }
 
 /** Short phrase for "usually checks in …". */

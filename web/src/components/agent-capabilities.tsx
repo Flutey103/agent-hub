@@ -3,7 +3,6 @@ import type { CapabilityReport } from "../../../shared/capability-report"
 import { SELF_TASKS, type SelfTaskId } from "../../../shared/capability-report"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { checkInSummary } from "@/lib/check-in"
 import type { Agent } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
@@ -55,8 +54,6 @@ export function AgentCapabilities({
   const removedSkills = names(previous?.payload.skills).filter((name) => !names(report?.skills).includes(name))
   const syncPending = pending.find((task) => task.assignee_agent_id === agent.id && task.system_kind === "system_capability_sync")
   const healthPending = pending.find((task) => task.assignee_agent_id === agent.id && task.system_kind === "system_health_check")
-  const pickup = checkInSummary(agent)
-
   return (
     <section className="space-y-3 rounded-lg border p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -117,7 +114,7 @@ export function AgentCapabilities({
       )}
       <div>
         <h3 className="text-sm font-medium">Self-tasks</h3>
-        <p className="mt-1 text-xs text-muted-foreground">These wait for {agent.name}'s next check-in{pickup.next ? `, expected ${pickup.next}` : ""}.</p>
+        <p className="mt-1 text-xs text-muted-foreground">These wait until {agent.name} next calls in from their own app.</p>
       </div>
       <div className="grid gap-2">
         {SELF_TASKS.map((template) => {

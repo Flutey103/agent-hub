@@ -1,16 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
 import { Link, useParams } from "react-router-dom"
-import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
-import { CHECK_IN_TIMEZONE, checkInPrompt, cronForCheckIn, type CheckInKind } from "../../../shared/check-in"
+import { CHECK_IN_TIMEZONE, checkInPrompt, type CheckInKind } from "../../../shared/check-in"
 import { Button } from "@/components/ui/button"
 import { Field, Input } from "@/components/ui/input"
 import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
-import { serverSend } from "@/lib/api"
 import { useAgents } from "@/lib/queries"
-import { checkInLabel, checkInSummary, hasCheckInSchedule, lastActivityLabel, lastCheckInLabel } from "@/lib/check-in"
-import { usePreviewLock } from "@/lib/task-actions"
+import { lastActivityLabel, lastCheckInLabel } from "@/lib/check-in"
 import { cn, usePageTitle } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
 
@@ -28,8 +25,7 @@ type TabId = (typeof TABS)[number]["id"]
 export default function CheckInSetupPage() {
   const { id } = useParams()
   const paths = usePaths()
-  const { workspaceId, demo } = useWorkspace()
-  const locked = usePreviewLock()
+  const { demo } = useWorkspace()
   const qc = useQueryClient()
   const agents = useAgents()
   const agent = (agents.data ?? []).find((item) => item.id === id)
@@ -39,7 +35,6 @@ export default function CheckInSetupPage() {
   const [timezone, setTimezone] = useState(agent?.check_in_timezone || CHECK_IN_TIMEZONE)
   const [cron, setCron] = useState(agent?.check_in_cron ?? "0 9 * * 1-5")
   const [tab, setTab] = useState<TabId>("grok")
-  const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
@@ -63,36 +58,7 @@ export default function CheckInSetupPage() {
 
   const cadence = kind === "hourly" ? "hourly" : kind === "daily" ? `daily at ${time} ${timezone}` : kind === "weekdays" ? `on weekdays at ${time} ${timezone}` : `on the cron ${cron} (${timezone})`
   const prompt = checkInPrompt(cadence)
-  const summary = checkInSummary(current)
-  const savedSchedule = hasCheckInSchedule(current)
   const complete = Boolean(current.last_check_in_at)
-
-  async function save() {
-    if (locked("Saving the check-in schedule")) return
-    const derived = cronForCheckIn({ kind, time, cron })
-    if (!derived) {
-      toast.error("That schedule is incomplete")
-      return
-    }
-    setBusy(true)
-    try {
-      await serverSend("POST", `/workspaces/${workspaceId}/agents/${current.id}/settings`, {
-        check_in: {
-          kind,
-          time: kind === "daily" || kind === "weekdays" ? time : null,
-          timezone,
-          cron: derived,
-        },
-      })
-    } catch (error) {
-      setBusy(false)
-      toast.error((error as Error).message)
-      return
-    }
-    setBusy(false)
-    await qc.invalidateQueries({ queryKey: ["agents"] })
-    toast("Check-in schedule saved")
-  }
 
   async function copyPrompt() {
     await navigator.clipboard.writeText(prompt)
@@ -106,12 +72,12 @@ export default function CheckInSetupPage() {
         Agents
       </Link>
       <PageHeader
-        title={`Set up check-ins for ${current.name}`}
-        description={demo ? "Sample setup. Nothing you change here is saved. A loop only moves when this assistant checks in." : "A loop only moves when this assistant checks in. Pick how often, then put that on a schedule in their app."}
+        title={`Check-in prompt for ${current.name}`}
+        description={demo ? "Sample prompt. The routine lives in the assistant's own app." : `The schedule lives in ${current.name}'s own app. Agent Hub does not set it and does not require one. The choices below only draft the prompt you paste there.`}
       />
       <div className="space-y-4">
         <section className="space-y-3 rounded-lg border p-3">
-          <Field label="Cadence">
+          <Field label="Cadence for the prompt">
             <select className="h-11 w-full rounded-md border bg-background px-3 text-sm" value={kind} onChange={(event) => setKind(event.target.value as CheckInKind)}>
               <option value="hourly">Hourly</option>
               <option value="daily">Daily at a time</option>
@@ -138,10 +104,7 @@ export default function CheckInSetupPage() {
               ))}
             </select>
           </Field>
-          <p className="text-sm text-muted-foreground">{savedSchedule ? `Saved: ${checkInLabel(current)}. ${lastCheckInLabel(current.last_check_in_at)}. ${lastActivityLabel(current.last_seen_at)}.` : "No check-in schedule is saved yet. Loops that wait on this assistant will say so until you save a cadence."}</p>
-          <Button className="w-full sm:w-auto" disabled={busy} onClick={() => void save()}>
-            {busy ? "Saving…" : "Save cadence"}
-          </Button>
+          <p className="text-sm text-muted-foreground">{lastCheckInLabel(current.last_check_in_at)}. {lastActivityLabel(current.last_seen_at)}. This page does not store a schedule.</p>
         </section>
 
         <section className="space-y-3">
@@ -175,8 +138,8 @@ export default function CheckInSetupPage() {
           </div>
           <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-800 dark:bg-amber-950/40">
             <p className="font-medium">Send a test check-in</p>
-            <p className="mt-1">Paste the prompt into {current.name} once now, in addition to the schedule. This page notices the call to list_my_tasks and marks setup complete.</p>
-            <p className="mt-2 text-xs text-muted-foreground">{complete ? `Check-in received. Setup is complete. ${summary.line}` : demo ? "Sample assistant. A live workspace turns this line green when the first check-in arrives." : "Waiting for the first check-in. Checking every few seconds."}</p>
+            <p className="mt-1">Paste the prompt into {current.name} once now, as well as into the routine in their app. This page notices the call to list_my_tasks.</p>
+            <p className="mt-2 text-xs text-muted-foreground">{complete ? `Check-in received. ${lastCheckInLabel(current.last_check_in_at)}.` : demo ? "Sample assistant. A live workspace turns this line green when the first check-in arrives." : "Waiting for the first check-in. Checking every few seconds."}</p>
             <p className="mt-2 text-xs text-muted-foreground">After the first check-in, open this assistant's profile and send Sync capabilities. That asks for a JSON list of apps and skills so the hub can show what it can do.</p>
           </div>
         </section>
@@ -187,16 +150,16 @@ export default function CheckInSetupPage() {
 
 function stepsFor(tab: TabId): string[] {
   if (tab === "grok") {
-    return ["Open Grok and create a Bot routine at the cadence you saved.", "Paste the prompt as the routine's instruction.", "Send the prompt once in the chat as the test check-in."]
+    return ["Open Grok and create a Bot routine at the cadence in the prompt.", "Paste the prompt as the routine's instruction.", "Send the prompt once in the chat as the test check-in."]
   }
   if (tab === "chats") {
-    return ["In Claude or ChatGPT, create a scheduled task at the same cadence.", "Paste the prompt as the task.", "Send the prompt once in the chat as the test check-in."]
+    return ["In Claude or ChatGPT, create a scheduled task at the cadence in the prompt.", "Paste the prompt as the task.", "Send the prompt once in the chat as the test check-in."]
   }
   if (tab === "cursor") {
-    return ["In Cursor, add this hub as an MCP server for a cloud agent.", "Create an automation at the same cadence and use the prompt as its instruction.", "Run the automation once now as the test check-in."]
+    return ["In Cursor, add this hub as an MCP server for a cloud agent.", "Create an automation at the cadence in the prompt and use the prompt as its instruction.", "Run the automation once now as the test check-in."]
   }
   if (tab === "cron") {
-    return ["Schedule cron or a GitHub Actions workflow at the same cadence.", "Have the job call this hub's MCP tools as that assistant, using the prompt.", "Trigger the job once now as the test check-in."]
+    return ["Schedule cron or a GitHub Actions workflow at the cadence in the prompt.", "Have the job call this hub's MCP tools as that assistant, using the prompt.", "Trigger the job once now as the test check-in."]
   }
-  return ["Put the prompt on whatever scheduler you already use, at the same cadence.", "The assistant must be able to call this hub's MCP tools.", "Send the prompt once now as the test check-in."]
+  return ["Put the prompt on whatever scheduler that app already uses, at the cadence in the prompt.", "The assistant must be able to call this hub's MCP tools.", "Send the prompt once now as the test check-in."]
 }

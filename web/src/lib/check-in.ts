@@ -2,7 +2,7 @@ import { describeCheckIn, isCheckInOverdue, nextCheckIn, usuallyChecksIn, type C
 import { formatInZone } from "../../../shared/loop-schedule"
 import { timeAgo, type Agent } from "./types"
 
-export const LAST_CHECK_IN_HINT = "When this assistant last called list_my_tasks. Overdue, the next check-in, and Analytics use this same visit."
+export const LAST_CHECK_IN_HINT = "When this assistant last called list_my_tasks. The routine that calls in lives in their own app."
 export const LAST_ACTIVITY_HINT = "The last meaningful tool call, such as list, claim, complete, or submit. Token refresh, initialize, tools/list, and ping are not included."
 
 /** Last meaningful tool call. Always `last_seen_at`, never the check-in clock. */
@@ -45,7 +45,7 @@ export function checkInSummary(agent: Agent, now = new Date()): { line: string; 
   const schedule = scheduleOfAgent(agent)
   const checkIn = lastCheckInLabel(agent.last_check_in_at)
   const activity = lastActivityLabel(agent.last_seen_at)
-  if (!schedule.kind) return { line: `${checkIn}. ${activity}. No check-in schedule.`, overdue: false, next: null }
+  if (!schedule.kind) return { line: `${checkIn}. ${activity}.`, overdue: false, next: null }
   const overdue = isCheckInOverdue(schedule, now)
   const upcoming = nextCheckIn(schedule, now)
   const next = upcoming ? formatInZone(upcoming.toISOString(), schedule.timezone) : null

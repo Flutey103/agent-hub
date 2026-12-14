@@ -10,9 +10,8 @@ import { Field, Input } from "@/components/ui/input"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/menu"
 import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
-import { cadenceHours, serviceSuggestion, serviceWindow } from "../../../shared/service-flag"
+import { serviceSuggestion, serviceWindow } from "../../../shared/service-flag"
 import { useAgents, useLoopRuns, useLoopSteps, useLoops, useServiceEvents } from "@/lib/queries"
-import { checkInSummary, hasCheckInSchedule } from "@/lib/check-in"
 import { serverPost } from "@/lib/api"
 import { refreshLoopLists } from "@/lib/loop-refresh"
 import { usePreviewLock } from "@/lib/task-actions"
@@ -75,14 +74,13 @@ export default function WorkflowsPage() {
     }
   }
 
-  async function setActive(id: string, active: boolean, agentName: string | null, warning: string | null) {
+  async function setActive(id: string, active: boolean, agentName: string | null) {
     if (locked(active ? "Activating a loop" : "Deactivating a loop")) return
     setBusy(id)
     try {
       await serverPost(`/workspaces/${workspaceId}/loops/${id}/pause`, { paused: !active })
       await refreshLoopLists(qc)
-      toast(active ? `Active. ${agentName ?? "The assistant"} picks it up on the next check-in.` : "Inactive. A run already going will finish. No new run will start.")
-      if (active && warning) toast(warning)
+      toast(active ? `Active. ${agentName ?? "The assistant"} picks it up when they next call in.` : "Inactive. A run already going will finish. No new run will start.")
     } catch (error) {
       toast.error((error as Error).message)
     } finally {
@@ -115,17 +113,15 @@ export default function WorkflowsPage() {
             const step = (running ? ordered.find((item) => item.position === running.current_stage && item.kind === "agent") : undefined) ?? ordered.find((item) => item.kind === "agent")
             const agent = (agents.data ?? []).find((item) => item.id === step?.agent_id)
             const card = loopCard(loop, runs.data ?? [], agent?.name)
-            const pickup = agent ? checkInSummary(agent) : null
-            const warning = !agent ? null : !hasCheckInSchedule(agent) ? `${agent.name} has no check-in schedule.` : pickup?.overdue ? `${agent.name} is overdue for a check-in.` : null
             const queued = (runs.data ?? []).filter((run) => run.loop_id === loop.id && run.status === "running").length
             const flag = agent ? serviceWindow(service.data ?? [], agent.id) : null
             const suggestion = agent && flag?.flagged
               ? serviceSuggestion({
                   agentName: agent.name,
-                  agentHours: cadenceHours(agent.check_in_kind),
+                  agentHours: null,
                   loopName: loop.name,
-                  loopHours: cadenceHours(loop.schedule_kind, loop.schedule_interval),
-                  overdue: Boolean(pickup?.overdue),
+                  loopHours: null,
+                  overdue: false,
                 })
               : null
             return (
@@ -141,10 +137,9 @@ export default function WorkflowsPage() {
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">{card.last ? `Last run ${timeAgo(card.last)}` : "No runs yet"}</p>
                     <p className="mt-2 text-sm text-muted-foreground">
-                      {agent ? `${agent.name} picks this up on their next check-in.` : "The assistant on the first step picks this up on their next check-in."}
+                      {agent ? `${agent.name} picks this up when they next call in.` : "The assistant on the first step picks this up when they next call in."}
                       {card.running && !loop.is_active ? " This run will finish. No new run will start." : ""}
                     </p>
-                    {pickup ? <p className="mt-1 text-xs text-muted-foreground">{pickup.line}{pickup.overdue ? " Overdue." : ""}</p> : null}
                     {suggestion ? (
                       <p className="mt-2 text-sm text-amber-800 dark:text-amber-200">
                         <span className="font-medium">{suggestion.headline}. </span>
@@ -154,7 +149,7 @@ export default function WorkflowsPage() {
                     {loop.description ? <p className="mt-2 text-sm text-muted-foreground">{loop.description}</p> : null}
                   </div>
                   <div className="flex flex-col gap-2 sm:items-end">
-                    <ActivateSwitch active={loop.is_active} disabled={busy === loop.id} onChange={(active) => void setActive(loop.id, active, agent?.name ?? null, warning)} />
+                    <ActivateSwitch active={loop.is_active} disabled={busy === loop.id} onChange={(active) => void setActive(loop.id, active, agent?.name ?? null)} />
                     <div className="flex w-full gap-2 sm:w-auto">
                       <Button variant="outline" className="min-h-11 flex-1 sm:flex-none" asChild>
                         <Link to={paths.loop(loop.id)}>Open</Link>
