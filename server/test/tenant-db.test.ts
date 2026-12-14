@@ -84,7 +84,8 @@ async function database(): Promise<PGlite> {
     "supabase/migrations/20261210120000_workspace_billing.sql",
     "supabase/migrations/20261210160000_inbox_read_at_default.sql",
     "supabase/migrations/20261210180000_self_serve_workspaces.sql",
-    "supabase/migrations/20261214120000_document_folders.sql",
+    "supabase/migrations/20261214103148_document_folders.sql",
+    "supabase/migrations/20261214114500_design_system_area.sql",
   ]) {
     await db.exec(readFileSync(resolve(root, file), "utf8"));
   }
@@ -740,5 +741,19 @@ test("a personal folder is visible only to its owner", { timeout: 120_000 }, asy
     const docs = await tx.query<{ n: number }>("select count(*)::int as n from knowledge_documents where title = 'Private note'");
     assert.equal(docs.rows[0].n, 1);
   });
+  await db.close();
+});
+
+test("a document cannot be stored in the Design systems area", { timeout: 120_000 }, async () => {
+  const db = await database();
+  const workspace = await db.query<{ id: string }>("select id from workspaces where created_by = $1 and archived_at is null", [USER_A]);
+  const area = await db.query<{ id: string }>("select id from knowledge_folders where workspace_id = $1 and kind = 'design'", [workspace.rows[0].id]);
+  assert.equal(area.rows.length, 1);
+  await assert.rejects(
+    () => db.query(`insert into knowledge_documents (workspace_id, title, folder_id) values ($1, 'Tokens', $2)`, [workspace.rows[0].id, area.rows[0].id]),
+    (error: unknown) => error instanceof Error && /not a place for documents/.test(error.message),
+  );
+  const kept = await db.query<{ n: number }>("select count(*)::int as n from knowledge_documents where title = 'Tokens'");
+  assert.equal(kept.rows[0].n, 0);
   await db.close();
 });

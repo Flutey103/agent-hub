@@ -602,9 +602,10 @@ export async function getDesignLogo(agent: Agent, logoId: string) {
   };
 }
 
-export async function logosForClaim(workspaceId: string, hint: { title?: string | null; brief?: string | null; systemKind?: string | null }) {
+export async function logosForClaim(workspaceId: string, hint: { title?: string | null; brief?: string | null; systemKind?: string | null }, designSystemId?: string | null) {
   const systems = await listDesignSystems(workspaceId);
-  const system = systems.find((item) => item.is_default) ?? systems[0] ?? null;
+  const attached = designSystemId ? systems.find((item) => item.id === designSystemId) ?? null : null;
+  const system = attached ?? systems.find((item) => item.is_default) ?? systems[0] ?? null;
   if (!system) {
     return { system: null, logos: [] as ReturnType<typeof logoForAgent>[], primary_url: null as string | null, note: "This workspace has no design system yet." };
   }
@@ -616,7 +617,7 @@ export async function logosForClaim(workspaceId: string, hint: { title?: string 
     logos,
     primary_url: related ? primary?.url ?? null : null,
     note: logos.length
-      ? "These are the default design system's logos. Follow each variant's use instructions, and use the primary logo unless the task names another. Signed URLs expire after 15 minutes. Call get_design_logo for a fresh file."
-      : "The default design system has no logos yet. A person can upload them, or you can call upload_design_logo.",
+      ? `${attached ? `This loop uses ${system.name}.` : "These are the default design system's logos."} Follow each variant's use instructions, and use the primary logo unless the task names another. Signed URLs expire after 15 minutes. Call get_design_logo for a fresh file.`
+      : `${attached ? `This loop uses ${system.name}.` : "The default design system has no logos yet."} A person can upload them, or you can call upload_design_logo.`,
   };
 }

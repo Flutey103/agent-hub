@@ -3,7 +3,6 @@ import { useMemo, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
-import { keyColorSwatches } from "../../../shared/design-tokens"
 import { KNOWLEDGE_FILE_LIMIT } from "../../../shared/knowledge"
 import { MarkdownView } from "@/components/markdown-view"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
@@ -14,7 +13,7 @@ import { DocumentBrowser } from "@/components/document-folders"
 import { DesignSystemPanel } from "@/components/design-system-panel"
 import { GeneralSections } from "@/components/general-sections"
 import { serverPost } from "@/lib/api"
-import { useArtifacts, useDesignSystems, useKnowledgeLibrary } from "@/lib/queries"
+import { useArtifacts, useKnowledgeLibrary } from "@/lib/queries"
 import { supabase } from "@/lib/supabase"
 import { usePreviewLock } from "@/lib/task-actions"
 import { timeAgo, type Artifact } from "@/lib/types"
@@ -25,7 +24,7 @@ export default function KnowledgePage({ view }: { view: "design" | "documents" |
   usePageTitle(`Knowledge — ${productName}`)
   const paths = usePaths()
   const tabs = [
-    { id: "design" as const, label: "Design system", to: paths.knowledge },
+    { id: "design" as const, label: "Design systems", to: paths.knowledge },
     { id: "documents" as const, label: "Documents", to: paths.documents },
     { id: "general" as const, label: "General", to: paths.general },
   ]
@@ -49,42 +48,23 @@ export default function KnowledgePage({ view }: { view: "design" | "documents" |
 }
 
 function LibraryScreen() {
-  const paths = usePaths()
   const library = useKnowledgeLibrary()
-  const systems = useDesignSystems()
   const [query, setQuery] = useState("")
-  const [kind, setKind] = useState<"all" | "knowledge" | "design">("all")
   const [notes, setNotes] = useState(false)
   const needle = query.trim().toLowerCase()
   const documents = (library.data?.documents ?? []).filter((document) => document.kind !== "general" && `${document.title} ${document.description}`.toLowerCase().includes(needle))
-  const designs = (systems.data ?? []).filter((system) => system.name.toLowerCase().includes(needle))
+  const folders = (library.data?.folders ?? []).filter((folder) => folder.kind !== "design")
   if (notes) return <DocumentsScreen />
   return (
     <div>
       <div className="mb-3 flex flex-wrap gap-2">
-        <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search knowledge" aria-label="Search knowledge" className="max-w-sm" />
-        {(["all", "knowledge", "design"] as const).map((item) => (
-          <Button key={item} variant={kind === item ? "secondary" : "outline"} onClick={() => setKind(item)}>{item === "all" ? "All" : item === "knowledge" ? "Knowledge" : "Design system"}</Button>
-        ))}
-        <Button variant="ghost" onClick={() => setNotes(true)}>Older notes</Button>
+        <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search documents" aria-label="Search documents" className="min-h-11 w-full max-w-sm" />
+        <Button variant="ghost" className="min-h-11" onClick={() => setNotes(true)}>Older notes</Button>
       </div>
       {library.isLoading ? <LoadingBlock /> : null}
       {library.error ? <ErrorText message={(library.error as Error).message} /> : null}
-      {kind !== "design" ? <DocumentBrowser documents={documents} folders={library.data?.folders ?? []} /> : null}
-      <div className="grid gap-3 sm:grid-cols-2">
-        {kind !== "knowledge" ? designs.map((system) => (
-          <Link key={system.id} to={`${paths.knowledge}?system=${system.id}`} className="rounded-lg border p-3 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            <div className="text-sm font-medium">{system.name}</div>
-            <span className="mt-2 flex gap-1">
-              {(system.latest?.payload ? keyColorSwatches(system.latest.payload, 4) : []).map((swatch) => (
-                <span key={swatch.hex} title={`${swatch.name} ${swatch.hex}`} className="h-4 w-4 rounded-sm border" style={{ background: swatch.hex }} />
-              ))}
-            </span>
-            <p className="mt-1 text-xs text-muted-foreground">Design system{system.is_default ? " · default" : ""} · version {system.latest?.version ?? 0}</p>
-          </Link>
-        )) : null}
-      </div>
-      {documents.length === 0 && designs.length === 0 ? <p className="mt-4 text-sm text-muted-foreground">No documents match.</p> : null}
+      <DocumentBrowser documents={documents} folders={folders} />
+      {documents.length === 0 ? <p className="mt-4 text-sm text-muted-foreground">No documents match.</p> : null}
     </div>
   )
 }
