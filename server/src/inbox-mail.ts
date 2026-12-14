@@ -116,15 +116,12 @@ export async function listInbox(userId: string, workspaceId: string, query: Mail
   return applyMailQuery(items, query);
 }
 
-/**
- * Badge count from stored rows. This is the Needs action count, the same predicate as the list.
- * Opening the inbox is what refreshes the rows. This call does not sync.
- */
+/** Unread inbox rows for the nav badge. Syncs first so a new message counts before the inbox page is opened. */
 export async function inboxUnreadCount(userId: string, workspaceId: string): Promise<number> {
-  await requireMembership(userId, workspaceId);
-  const listed = await db.from("inbox_reads").select("needs_action, deleted_at").eq("user_id", userId).eq("workspace_id", workspaceId);
+  await syncInbox(userId, workspaceId);
+  const listed = await db.from("inbox_reads").select("read_at, deleted_at").eq("user_id", userId).eq("workspace_id", workspaceId);
   if (listed.error) throw new HubError(listed.error.message, 500);
-  return inboxActionCount((listed.data ?? []) as { needs_action?: boolean; deleted_at?: string | null }[]);
+  return ((listed.data ?? []) as { read_at?: string | null; deleted_at?: string | null }[]).filter((row) => !row.deleted_at && !row.read_at).length;
 }
 
 async function loadOwn(userId: string, workspaceId: string, itemKey: string): Promise<Stored> {

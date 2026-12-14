@@ -2,6 +2,7 @@ import { BarChart3, Bot, ClipboardList, Home, Inbox, Library, LogOut, Menu, Moon
 import { useEffect, useState, type ReactNode } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { productName } from "../../../shared/brand"
+import { LIVE_REFRESH_MS } from "../../../shared/live-refresh"
 import { isReadOnlyLoopNote } from "../../../shared/loop-result"
 import { nameFromEmail } from "../../../shared/display-name"
 import { ApprovalNavMenu } from "@/components/approval-card"
@@ -49,12 +50,19 @@ export function AppShell({ children }: { children: ReactNode }) {
   const summary = useQuery({
     queryKey: ["inbox-summary", workspaceId, demo],
     enabled: !demo,
+    staleTime: 0,
+    refetchInterval: LIVE_REFRESH_MS,
+    refetchOnWindowFocus: "always",
     queryFn: () => serverSend<{ unread: number }>("GET", `/workspaces/${workspaceId}/inbox/summary`),
   })
   const waitingCount =
     (tasks?.filter((task) => !task.archived_at && !isReadOnlyLoopNote(task) && (task.status === "awaiting_human" || (task.status === "in_review" && task.requires_review) || ((task.abandoned_count ?? 0) >= 3 && !["done", "cancelled", "failed"].includes(task.status)))).length ?? 0) +
     (approvals.data?.length ?? 0)
   const needsYou = demo ? waitingCount : summary.data?.unread ?? 0
+  useEffect(() => {
+    const base = document.title.replace(/^\(\d+\)\s*/, "")
+    document.title = needsYou > 0 ? `(${needsYou}) ${base}` : base
+  }, [needsYou, pathname])
   const pathFor = (id: string) => paths[id as keyof typeof paths] as string
 
   useEffect(() => {
@@ -215,7 +223,7 @@ function BottomItem({
     <button type="button" onClick={onClick} className={cn("relative flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px]", active ? "text-foreground" : "text-muted-foreground")}>
       <Icon className="size-5" />
       {item.label}
-      {count > 0 ? <span className="absolute top-1 right-[calc(50%-1.4rem)] size-2 rounded-full bg-amber-500" aria-label={`${count} waiting`} /> : null}
+      {count > 0 ? <span className="absolute top-1 right-1 min-w-4 rounded-full bg-amber-500 px-1 text-center text-[10px] font-medium leading-4 text-amber-950" aria-label={`${count} unread`}>{count > 99 ? "99+" : count}</span> : null}
     </button>
   )
 }
