@@ -5,6 +5,7 @@ import { Link, useLocation, useNavigate, useParams } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
 import { InboxMarkdown } from "@/components/inbox-markdown"
+import { OutputFiles, type OutputFileLink } from "@/components/output-files"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/input"
 import { LoadingBlock } from "@/components/ui-bits"
@@ -22,6 +23,7 @@ interface OutputPayload {
   output: string
   at: string
   can_request_rework?: boolean
+  files?: OutputFileLink[]
 }
 
 function demoOutput(taskId: string): OutputPayload | null {
@@ -93,6 +95,7 @@ export default function TaskOutputPage() {
           <div className="mt-4">
             <InboxMarkdown source={output.output} />
           </div>
+          <OutputFiles files={output.files ?? []} />
           {output.can_request_rework ? <form
             className="mt-6 max-w-xl rounded-lg border p-4"
             onSubmit={(event) => {

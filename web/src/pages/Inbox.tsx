@@ -17,6 +17,7 @@ import { ChecklistThumbs, type ChecklistImage } from "@/components/checklist-ima
 import { ContactReview, type ReviewContact } from "@/components/contact-review"
 import { EmailDraftReview, type ReviewEmail } from "@/components/email-draft-review"
 import { InboxMarkdown } from "@/components/inbox-markdown"
+import { OutputFiles, type OutputFileLink } from "@/components/output-files"
 import { MarkdownView } from "@/components/markdown-view"
 import { displayInboxBody } from "../../../shared/inbox-summary"
 import { inboxBackAction, inboxMessageKey, inboxMessagePath, inboxOpenMode } from "../../../shared/inbox-route"
@@ -625,12 +626,36 @@ function mailItemsNeedAction(items: MailItem[], keys: string[]) {
   return items.some((item) => keys.includes(item.item_key) && item.needs_action)
 }
 
+function taskIdFromMail(item: MailItem): string | null {
+  const prefixed = /^(?:delivery|task):([0-9a-f-]{36})$/i.exec(item.item_key)
+  if (prefixed?.[1]) return prefixed[1]
+  return /\/tasks\/([0-9a-f-]{36})\/output/i.exec(item.body)?.[1] ?? null
+}
+
+function useOutputFiles(taskId: string | null) {
+  const { workspaceId, demo } = useWorkspace()
+  return useQuery({
+    queryKey: ["task-output-files", workspaceId, taskId, demo],
+    enabled: Boolean(taskId) && !demo,
+    queryFn: async () => {
+      try {
+        const body = await serverSend<{ files?: OutputFileLink[] }>("GET", `/workspaces/${workspaceId}/tasks/${taskId}/output`)
+        return body.files ?? []
+      } catch {
+        return [] as OutputFileLink[]
+      }
+    },
+  })
+}
+
 function StoredMessage({ item }: { item: MailItem }) {
+  const files = useOutputFiles(taskIdFromMail(item))
   return (
     <article className="space-y-3">
       <h2 className="text-lg font-medium">{item.subject}</h2>
       <p className="text-sm text-muted-foreground">{item.sender_name}{item.outcome ? ` · ${item.outcome}` : ""}{item.needs_action ? " · Needs action" : ""}</p>
       <InboxMarkdown source={displayInboxBody(item.body || item.snippet)} />
+      <OutputFiles files={files.data ?? []} />
       {item.needs_action ? <p className="text-sm">Deleting this message does not decide it. The approval stays on the Approvals page.</p> : null}
     </article>
   )
@@ -852,6 +877,7 @@ function LoopMail({
 }) {
   const paths = usePaths()
   const bundle = useRunBundle(task.loop_run_id)
+  const outputFiles = useOutputFiles(task.id)
   const files = bundle.data?.files ?? []
   const history = bundle.data?.loopId ? `${paths.loop(bundle.data.loopId)}?run=${task.loop_run_id}` : null
   const stopped = task.title.endsWith(": stopped")
@@ -865,7 +891,8 @@ function LoopMail({
       <div className="mt-3">
         <InboxMarkdown source={displayInboxBody(task.result_summary?.trim() || task.brief)} />
       </div>
-      <section className="mt-3 border-t pt-3">
+      {outputFiles.data?.length ? <OutputFiles files={outputFiles.data} /> : null}
+      <section className={outputFiles.data?.length ? "hidden" : "mt-3 border-t pt-3"}>
         <h4 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Attachments</h4>
         {files.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">No files were attached.</p> : (
           <ul className="mt-2 space-y-2">
