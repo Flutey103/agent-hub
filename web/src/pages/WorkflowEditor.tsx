@@ -145,7 +145,8 @@ function remapIndexes(indexes: Set<number>, from: number, to: number): Set<numbe
 export default function WorkflowEditorPage() {
   const { id } = useParams()
   const creating = !id
-  usePageTitle(`${creating ? "New loop" : "Loop"} — ${productName}`)
+  const [name, setName] = useState(() => (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("template") === "prospect" ? PROSPECT_LOOP.name : ""))
+  usePageTitle(`${creating ? "New loop" : name.trim() || "Loop"} — ${productName}`)
   const paths = usePaths()
   const qc = useQueryClient()
   const navigate = useNavigate()
@@ -166,7 +167,6 @@ export default function WorkflowEditorPage() {
       return (data ?? []) as { user_id: string; display_name: string | null }[]
     },
   })
-  const [name, setName] = useState(() => (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("template") === "prospect" ? PROSPECT_LOOP.name : ""))
   const [steps, setSteps] = useState<DraftStep[]>([])
   const [freshSteps, setFreshSteps] = useState<Set<number>>(new Set())
   const [baseline, setBaseline] = useState("")
@@ -259,12 +259,12 @@ export default function WorkflowEditorPage() {
     }
   }, [creating, detail.data, detail.isFetchedAfterMount, id, sample, scheduleReady])
 
-  const signature = JSON.stringify(steps.map(savedShape))
+  const signature = JSON.stringify({ name: name.trim(), steps: steps.map(savedShape) })
   const dirty = baseline !== "" && signature !== baseline
   useEffect(() => {
     if (!loaded || baseline) return
-    setBaseline(JSON.stringify(steps.map(savedShape)))
-  }, [baseline, loaded, steps])
+    setBaseline(JSON.stringify({ name: name.trim(), steps: steps.map(savedShape) }))
+  }, [baseline, loaded, name, steps])
   useEffect(() => {
     if (dirty) setSavedNotice(false)
   }, [dirty])
@@ -416,6 +416,12 @@ export default function WorkflowEditorPage() {
   }
 
   async function save() {
+    const trimmedName = name.trim()
+    if (trimmedName.length < 1 || trimmedName.length > 80) {
+      setError("Name must be 1-80 characters.")
+      setSavedNotice(false)
+      return
+    }
     const invalid = invalidLoopStepIndexes(steps)
     if (invalid.length) {
       setInvalidSteps(invalid)
@@ -429,6 +435,8 @@ export default function WorkflowEditorPage() {
     setBusy(true)
     setError(null)
     try {
+      await serverPost(`/workspaces/${workspaceId}/loops/${id}`, { name: trimmedName })
+      setName(trimmedName)
       await serverPost(`/workspaces/${workspaceId}/loops/${id}/steps`, {
         steps: steps.map((step) => ({
           kind: step.kind,
@@ -446,9 +454,9 @@ export default function WorkflowEditorPage() {
       })
       await refreshLoopLists(qc)
       setFreshSteps(new Set())
-      setBaseline(JSON.stringify(steps.map(savedShape)))
+      setBaseline(JSON.stringify({ name: trimmedName, steps: steps.map(savedShape) }))
       setSavedNotice(true)
-      toast("Steps saved")
+      toast("Saved")
     } catch (saveError) {
       setSavedNotice(false)
       setError((saveError as Error).message)
@@ -481,7 +489,7 @@ export default function WorkflowEditorPage() {
         Loops
       </Link>
       <PageHeader
-        title={sample ? sampleLoop?.name || "Loop" : name || "Loop"}
+        title={sample ? sampleLoop?.name || "Loop" : name.trim() || "Loop"}
         description={sample ? "Sample loop. Nothing you change here is saved. A loop runs only when it is Active and an assistant checks in." : "Steps run in order. Turn it Active for an assistant to pick up the next check-in. An approval stops in your inbox."}
         actions={
           <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
@@ -539,6 +547,11 @@ export default function WorkflowEditorPage() {
         return null
       })()}
       {error ? <ErrorText message={error} /> : null}
+      <div className="mb-4">
+        <Field label="Name">
+          <Input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} aria-label="Loop name" className="w-full" />
+        </Field>
+      </div>
       <LoopScheduleForm value={schedule} onChange={setSchedule} overlap={overlap} maxQueued={maxQueued} onOverlap={(next, cap) => { setOverlap(next); setMaxQueued(cap) }} />
       {overlap === "stack" && schedule.kind !== "manual" && id ? (
         <div className="mt-3 space-y-2">

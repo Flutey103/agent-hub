@@ -1168,6 +1168,20 @@ export async function createNamedLoop(input: { userId: string; workspaceId: stri
   return created.data as { id: string; name: string; slug: string };
 }
 
+/** Change the display name. The slug stays put so existing links keep working. */
+export async function renameLoop(input: { userId: string; workspaceId: string; loopId: string; name: string }): Promise<{ id: string; name: string }> {
+  await requireMembership(input.userId, input.workspaceId);
+  const name = input.name.trim();
+  if (name.length < 1 || name.length > 80) throw new HubError("Name must be 1-80 characters", 400);
+  const found = await db.from("loops").select("id, archived_at").eq("id", input.loopId).eq("workspace_id", input.workspaceId).maybeSingle();
+  if (found.error) throw new HubError(found.error.message, 500);
+  const loop = found.data as { id: string; archived_at?: string | null } | null;
+  if (!loop || loop.archived_at) throw new HubError("Not found", 404);
+  const saved = await db.from("loops").update({ name }).eq("id", loop.id).eq("workspace_id", input.workspaceId).select("id, name").single();
+  if (saved.error || !saved.data) throw new HubError(saved.error?.message ?? "Could not rename the loop", 500);
+  return saved.data as { id: string; name: string };
+}
+
 export async function saveLoopSteps(
   input: {
     userId: string;

@@ -32,7 +32,7 @@ test("image selects force approval and a comment can be sent back", async () => 
   assert.match(reasons, /Image selects always need review before anything happens with them/);
   assert.match(guide, /forcedActionReason/);
   assert.match(guide, /aria-disabled/);
-  const sql = readFileSync(new URL("../../supabase/migrations/20261214170000_image_selects.sql", import.meta.url), "utf8");
+  const sql = readFileSync(new URL("../../supabase/migrations/20261214201207_image_selects.sql", import.meta.url), "utf8");
   assert.match(sql, /loop_steps_image_selects_need_approval/);
   assert.match(sql, /loop_image_selects_member_select/);
   assert.doesNotMatch(sql, /update public.loops/i);
