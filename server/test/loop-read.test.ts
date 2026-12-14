@@ -278,7 +278,7 @@ test("a contacts review stays accept or reject", async () => {
       ],
     });
     assert.equal(saved.steps[0]?.completion_mode, "approval");
-    assert.equal(saved.steps[1]?.completion_mode, "approval");
+    assert.equal(saved.steps[1]?.completion_mode, "read");
   } finally {
     setDbForTests(null);
   }

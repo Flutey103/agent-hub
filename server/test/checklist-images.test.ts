@@ -76,6 +76,7 @@ test("only the assistant holding the current round can attach images, and picks 
       expected_output: "checklist",
       output_spec: { min_items: 1, max_items: 5, pick: "multi", allow_edits: true },
     });
+    memory.rows("loop_steps").push({ id: "existing-review", workspace_id: WS, loop_id: LOOP, position: 9, kind: "approval", title: "Review" });
     await saveLoopSteps({
       userId: USER,
       workspaceId: WS,

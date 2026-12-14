@@ -1093,7 +1093,8 @@ async function openAgentStep(
 }
 
 async function openApproval(loop: Loop, run: LoopRun, step: LoopStepRow, from: Task | null, reviewMode: CompletionMode = "approval"): Promise<string> {
-  const summary = from?.result_summary?.trim() || step.instructions.trim() || "Please review this step.";
+  const reviewNote = typeof step.output_spec?.review_note === "string" ? step.output_spec.review_note.trim() : "";
+  const summary = [from?.result_summary?.trim(), reviewNote].filter(Boolean).join("\n\n") || step.instructions.trim() || "Please review this step.";
   const row = must(
     await db
       .from("loop_approvals")
@@ -1163,6 +1164,11 @@ export async function saveLoopSteps(
   if (loop.error) throw new HubError(loop.error.message, 500);
   if (!loop.data) throw new HubError("Not found", 404);
   if (input.steps.length > 30) throw new HubError("A loop can have at most 30 steps", 400);
+  const stored = await db.from("loop_steps").select("kind").eq("loop_id", input.loopId).eq("workspace_id", input.workspaceId);
+  if (stored.error) throw new HubError(stored.error.message, 500);
+  const existingApprovals = ((stored.data ?? []) as { kind?: string }[]).filter((step) => step.kind === "approval").length;
+  const nextApprovals = input.steps.filter((step) => step.kind === "approval").length;
+  if (nextApprovals > existingApprovals) throw new HubError("Reviewers are chosen on the step. A separate approval step is no longer added.", 400);
   const rows = [];
   for (let position = 0; position < input.steps.length; position += 1) {
     const step = input.steps[position];
@@ -1171,23 +1177,12 @@ export async function saveLoopSteps(
     const instructions = (step.instructions ?? "").trim();
     if (instructions.length > 8000) throw new HubError("Instructions must be 8000 characters or fewer", 400);
     const kind = step.kind === "agent" ? asKind(step.expected_output) : "brief";
-    if (kind === "checklist" && input.steps[position + 1]?.kind !== "approval") {
-      throw new HubError("A checklist step must be followed by an approval.", 400);
-    }
-    if (asKind(step.expected_output) === "contacts" && input.steps[position + 1]?.kind !== "approval") {
-      throw new HubError("A contacts step must be followed by a review.", 400);
-    }
-    if (kind === "emails" && input.steps[position + 1]?.kind !== "approval") {
-      throw new HubError("An email drafts step must be followed by a review.", 400);
-    }
     const spec = normalizeSpec(kind, step.output_spec);
-    const previous = position > 0 ? input.steps[position - 1] : undefined;
-    const contactsGate = asKind(step.expected_output) === "contacts" || (step.kind === "approval" && asKind(previous?.expected_output) === "contacts");
-    const emailsGate = kind === "emails" || (step.kind === "approval" && asKind(previous?.expected_output) === "emails");
-    if (emailsGate && (step.completion_mode === "read" || step.completion_mode === "progress")) {
+    const reviewsOnStep = step.kind === "agent" && (kind === "contacts" || kind === "emails" || (kind === "checklist" && input.steps[position + 1]?.kind !== "approval"));
+    if (step.kind === "agent" && kind === "emails" && (step.completion_mode === "read" || step.completion_mode === "progress")) {
       throw new HubError("Email drafts must wait for a person to approve them.", 400);
     }
-    const mode = contactsGate || emailsGate ? "approval" : completionMode(step.completion_mode);
+    const mode = reviewsOnStep ? "approval" : completionMode(step.completion_mode);
     const destination = step.document_destination === "personal" || step.document_destination === "folder" ? step.document_destination : "none";
     const documentFolderId = destination === "folder" && step.document_folder_id ? step.document_folder_id : null;
     if (step.kind === "approval") {

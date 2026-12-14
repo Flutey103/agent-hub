@@ -51,10 +51,7 @@ test("email drafts cannot be saved as just read or just complete and progress", 
         userId: USER,
         workspaceId: WS,
         loopId: LOOP,
-        steps: [
-          { kind: "agent", title: "Draft replies", agent_id: AGENT, expected_output: "emails", completion_mode: "progress" },
-          { kind: "approval", title: "Review the emails", completion_mode: "approval" },
-        ],
+        steps: [{ kind: "agent", title: "Draft replies", agent_id: AGENT, expected_output: "emails", completion_mode: "progress" }],
       }),
       (error: unknown) => error instanceof HubError && error.status === 400 && /wait for a person/.test(error.message),
     );
@@ -63,23 +60,25 @@ test("email drafts cannot be saved as just read or just complete and progress", 
         userId: USER,
         workspaceId: WS,
         loopId: LOOP,
-        steps: [{ kind: "agent", title: "Draft replies", agent_id: AGENT, expected_output: "emails", completion_mode: "approval" }],
+        steps: [
+          { kind: "agent", title: "Draft replies", agent_id: AGENT, expected_output: "emails", completion_mode: "approval" },
+          { kind: "approval", title: "Review the emails" },
+        ],
       }),
-      (error: unknown) => error instanceof HubError && error.status === 400 && /followed by a review/.test(error.message),
+      (error: unknown) => error instanceof HubError && error.status === 400 && /separate approval step/.test(error.message),
     );
     const saved = await saveLoopSteps({
       userId: USER,
       workspaceId: WS,
       loopId: LOOP,
-      steps: [
-        { kind: "agent", title: "Draft replies", agent_id: AGENT, expected_output: "emails" },
-        { kind: "approval", title: "Review the emails" },
-      ],
+      steps: [{ kind: "agent", title: "Draft replies", agent_id: AGENT, expected_output: "emails", output_spec: { review_note: "Check the greeting." } }],
     });
+    assert.equal(saved.steps.length, 1);
     assert.equal(saved.steps[0]?.completion_mode, "approval");
     assert.equal(saved.steps[0]?.expected_output, "emails");
-    assert.equal(saved.steps[1]?.completion_mode, "approval");
+    assert.equal((saved.steps[0]?.output_spec as { review_note?: string } | undefined)?.review_note, "Check the greeting.");
     const editor = readFileSync(new URL("../../web/src/pages/WorkflowEditor.tsx", import.meta.url), "utf8");
+    assert.equal(editor.includes("Add approval"), false);
     assert.match(editor, /Email drafts wait for a person/);
     assert.match(editor, /Just complete and progress are not available/);
     const sql = readFileSync(new URL("../../supabase/migrations/20261214125848_email_drafts.sql", import.meta.url), "utf8");

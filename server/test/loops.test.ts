@@ -60,6 +60,7 @@ test("a loop step is claimed in order, approved in the inbox, and can be sent ba
   assert.ok(createdRow);
   createdRow.is_active = true;
   await assert.rejects(() => createNamedLoop({ userId: STRANGER, workspaceId: WS, name: "Nope" }), (error: unknown) => error instanceof HubError && error.status === 404);
+  memory.rows("loop_steps").push({ id: "existing-review", workspace_id: WS, loop_id: created.id, position: 1, kind: "approval", title: "Approve", instructions: "Read it." });
   const saved = await saveLoopSteps({
     userId: USER,
     workspaceId: WS,
