@@ -18,7 +18,7 @@ interface Stored extends MailItem {
 }
 
 function asType(value: unknown): InboxType {
-  if (value === "loop_result" || value === "approval" || value === "task" || value === "contacts" || value === "knowledge" || value === "message") return value;
+  if (value === "loop_result" || value === "approval" || value === "task" || value === "contacts" || value === "emails" || value === "knowledge" || value === "message") return value;
   return "message";
 }
 
@@ -358,10 +358,11 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
     if (gate.restricted ? !gate.visible : !owns) continue;
     const open = approval.status === "open";
     const contacts = taskRows.some((task) => task.id === approval.previous_task_id && task.expected_output === "contacts");
+    const emails = taskRows.some((task) => task.id === approval.previous_task_id && task.expected_output === "emails");
     const loopId = String(approval.loop_id || "") || null;
     push({
       item_key: `approval:${approval.id}`,
-      item_type: contacts ? "contacts" : "approval",
+      item_type: emails ? "emails" : contacts ? "contacts" : "approval",
       subject: loopId ? loopName.get(loopId) || "Loop approval" : "Loop approval",
       snippet: text([approval.summary, gate.label].filter(Boolean).join(" · "), 240),
       body: text([approval.summary, gate.label].filter(Boolean).join("\n"), 8000),

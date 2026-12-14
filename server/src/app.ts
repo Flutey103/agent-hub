@@ -16,6 +16,7 @@ import { ConfigError } from "./env.js";
 import { addFileComment, listFileComments, setCommentResolved } from "./file-comments.js";
 import { checklistImagesView } from "./checklist-images.js";
 import { listTaskContacts, saveContactDecisions } from "./loop-contacts.js";
+import { listTaskEmails, saveEmailDecisions } from "./loop-emails.js";
 import { listInboxReads, markInboxRead } from "./inbox-reads.js";
 import { deleteInboxItems, emptyInboxTrash, inboxUnreadCount, listInbox, restoreInboxItems, setInboxRead, setInboxStar } from "./inbox-mail.js";
 import { isInboxType, type MailQuery } from "../../shared/inbox-mail.js";
@@ -805,6 +806,61 @@ api.get("/workspaces/:workspaceId/tasks/:taskId/files", async (c) => {
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
     return c.json({ files: await listTaskFiles(c.req.param("workspaceId"), c.req.param("taskId")) });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/tasks/:taskId/emails", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    return c.json({ emails: await listTaskEmails(c.req.param("workspaceId"), c.req.param("taskId")) });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/tasks/:taskId/emails", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  const decisions = Array.isArray(body.decisions)
+    ? body.decisions.flatMap((item) => {
+        if (!item || typeof item !== "object") return [];
+        const row = item as { id?: unknown; decision?: unknown; note?: unknown; to_name?: unknown; to_email?: unknown; subject?: unknown; body?: unknown; in_reply_to?: unknown; cc?: unknown };
+        if (typeof row.id !== "string" || (row.decision !== "accepted" && row.decision !== "rejected")) return [];
+        const cc = Array.isArray(row.cc)
+          ? row.cc.flatMap((entry) => {
+              if (!entry || typeof entry !== "object") return [];
+              const address = entry as { name?: unknown; email?: unknown };
+              if (typeof address.email !== "string") return [];
+              return [{ name: typeof address.name === "string" ? address.name : null, email: address.email }];
+            })
+          : undefined;
+        return [{
+          id: row.id,
+          decision: row.decision === "accepted" ? "accepted" as const : "rejected" as const,
+          note: typeof row.note === "string" ? row.note : undefined,
+          to_name: typeof row.to_name === "string" ? row.to_name : undefined,
+          to_email: typeof row.to_email === "string" ? row.to_email : undefined,
+          subject: typeof row.subject === "string" ? row.subject : undefined,
+          body: typeof row.body === "string" ? row.body : undefined,
+          in_reply_to: typeof row.in_reply_to === "string" ? row.in_reply_to : row.in_reply_to === null ? null : undefined,
+          cc,
+        }];
+      })
+    : [];
+  try {
+    return c.json(await saveEmailDecisions({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      taskId: c.req.param("taskId"),
+      decisions,
+      continue: body.continue === true,
+    }));
   } catch (error) {
     return toolError(c, error);
   }

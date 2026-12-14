@@ -12,6 +12,7 @@ import { KnowledgeLinks } from "@/components/knowledge-links"
 import { ChecklistResult, PickedItems } from "@/components/picked-items"
 import { TaskChecklist } from "@/components/task-checklist"
 import { TaskContacts } from "@/components/task-contacts"
+import { TaskEmails } from "@/components/task-emails"
 import { TaskDocuments } from "@/components/task-documents"
 import { StepOutput } from "@/components/step-output"
 import { MarkdownView } from "@/components/markdown-view"
@@ -193,6 +194,7 @@ export default function TaskDetailPage() {
           </div>
         </div>
         {task.expected_output === "contacts" ? <TaskContacts taskId={task.id} /> : null}
+        {task.expected_output === "emails" ? <TaskEmails taskId={task.id} /> : null}
         {task.expected_output === "checklist" ? <TaskChecklist taskId={task.id} /> : null}
         {task.expected_output === "pdf" || task.expected_output === "docx" || task.expected_output === "csv" ? <TaskFiles taskId={task.id} kind={task.expected_output} /> : null}
         <PickedItems task={task} />

@@ -27,6 +27,7 @@ export interface PreviousOutput {
   files: { id: string; name: string; content_type: string }[]
   items: { title: string; body: string; note: string | null; edited_title?: string | null; edited_body?: string | null; images?: PickedImage[] }[]
   contacts: ContactHandoff[]
+  emails: EmailHandoff[]
 }
 
 export const BRIEF_MIN = 8
@@ -56,9 +57,9 @@ export function normalizeSpec(kind: OutputKind, raw: unknown): OutputSpec {
     const columns = Array.isArray(source.columns) ? source.columns.map((column) => String(column).trim()).filter(Boolean).slice(0, 40) : []
     return columns.length ? { columns } : {}
   }
-  if (kind === "contacts") {
+  if (kind === "contacts" || kind === "emails") {
     const min = clamp(Number(source.min_items ?? 1), 1, CHECKLIST_HARD_CAP)
-    let max = clamp(Number(source.max_items ?? 25), 1, CHECKLIST_HARD_CAP)
+    let max = clamp(Number(source.max_items ?? (kind === "emails" ? 10 : 25)), 1, CHECKLIST_HARD_CAP)
     if (max < min) max = min
     return { min_items: min, max_items: max }
   }
@@ -82,6 +83,7 @@ export function missingOutputMessage(kind: OutputKind): string {
   if (kind === "csv") return "This step needs a CSV file. Attach one with put_loop_file, or call release_task with a reason."
   if (kind === "checklist") return "This step needs a checklist. Send items with put_loop_checklist, or call release_task with a reason."
   if (kind === "contacts") return "This step needs contacts. Send them with put_loop_contacts, or call release_task with a reason."
+  if (kind === "emails") return "This step needs email drafts. Send them with put_loop_emails, or call release_task with a reason."
   return `This step needs a written brief of at least ${BRIEF_MIN} characters.`
 }
 
@@ -238,7 +240,117 @@ export function normalizeContact(raw: ContactDraft, index: number): { contact: N
   }
 }
 
+export type EmailDraftStatus = "pending" | "approved" | "rejected" | "sent" | "failed"
+
+export const EMAIL_STATUS_LABEL: Record<EmailDraftStatus, string> = {
+  pending: "Pending review",
+  approved: "Approved",
+  rejected: "Rejected",
+  sent: "Sent",
+  failed: "Failed",
+}
+
+export interface EmailAddress {
+  name: string | null
+  email: string
+}
+
+export interface EmailHandoff {
+  id: string
+  to_name: string
+  to_email: string
+  cc: EmailAddress[]
+  subject: string
+  body: string
+  in_reply_to: string | null
+  reason: string | null
+  status: EmailDraftStatus
+  provider: "gmail" | "outlook" | null
+  provider_message_id: string | null
+  send_note: string | null
+}
+
+export interface EmailDraft {
+  to_name?: unknown
+  to_email?: unknown
+  cc?: unknown
+  subject?: unknown
+  body?: unknown
+  in_reply_to?: unknown
+  reason?: unknown
+}
+
+export interface NormalizedEmail {
+  to_name: string
+  to_email: string
+  cc: EmailAddress[]
+  subject: string
+  body: string
+  in_reply_to: string | null
+  reason: string | null
+}
+
+export interface EmailItemError {
+  index: number
+  email: string
+  message: string
+}
+
+export function emailDraftStatus(row: { decision?: string | null; send_status?: string | null }): EmailDraftStatus {
+  if (row.send_status === "sent") return "sent"
+  if (row.send_status === "failed") return "failed"
+  if (row.decision === "accepted") return "approved"
+  if (row.decision === "rejected") return "rejected"
+  return "pending"
+}
+
+/** One email draft from an assistant. Invalid rows come back as an error and are not stored. */
+export function normalizeEmailDraft(raw: EmailDraft, index: number): { draft: NormalizedEmail } | { error: EmailItemError } {
+  const email = clip(raw.to_email, 200).toLowerCase()
+  const name = clip(raw.to_name, 200)
+  const subject = clip(raw.subject, 300)
+  const body = clip(raw.body, 20000)
+  if (!name) return { error: { index, email, message: "To name is required." } }
+  if (!EMAIL.test(email)) return { error: { index, email, message: "Enter a valid email address." } }
+  if (!subject) return { error: { index, email, message: "Subject is required." } }
+  if (!body) return { error: { index, email, message: "Body is required." } }
+  const cc: EmailAddress[] = []
+  if (raw.cc != null) {
+    if (!Array.isArray(raw.cc)) return { error: { index, email, message: "Cc must be a list of addresses." } }
+    if (raw.cc.length > 10) return { error: { index, email, message: "A draft can have at most 10 Cc addresses." } }
+    for (const item of raw.cc) {
+      const row: { name?: unknown; email?: unknown } = item && typeof item === "object" ? item as { name?: unknown; email?: unknown } : { email: item }
+      const ccEmail = clip(row.email, 200).toLowerCase()
+      if (!ccEmail) continue
+      if (!EMAIL.test(ccEmail)) return { error: { index, email, message: `Cc is not an email address: ${ccEmail}` } }
+      cc.push({ name: clip(row.name, 200) || null, email: ccEmail })
+    }
+  }
+  return {
+    draft: {
+      to_name: name,
+      to_email: email,
+      cc,
+      subject,
+      body,
+      in_reply_to: clip(raw.in_reply_to, 500) || null,
+      reason: clip(raw.reason, 2000) || null,
+    },
+  }
+}
+
 export function formatPrevious(output: PreviousOutput): string {
+  if (output.kind === "emails") {
+    if (!output.emails.length) return "Previous output: no email drafts were approved."
+    return `Previous output: the approved email drafts. Send each one from your own Gmail or Outlook account. Use this text exactly. Agent Hub does not send email.\n${output.emails.map((draft) => {
+      const lines = [`- To: ${draft.to_name} <${draft.to_email}>`, `  Subject: ${draft.subject}`]
+      if (draft.cc.length) lines.push(`  Cc: ${draft.cc.map((item) => item.name ? `${item.name} <${item.email}>` : item.email).join(", ")}`)
+      if (draft.in_reply_to) lines.push(`  Thread: ${draft.in_reply_to}`)
+      if (draft.reason) lines.push(`  Why: ${draft.reason}`)
+      lines.push(`  Body:\n${draft.body}`)
+      return lines.join("\n")
+    }).join("\n\n")}`
+  }
   if (output.kind === "contacts") {
     if (!output.contacts.length) return "Previous output: no contacts were accepted."
     return `Previous output: the accepted contacts.\n${output.contacts.map((contact) => {

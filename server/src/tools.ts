@@ -16,6 +16,8 @@ import { agentAddFileComment, replyToComment, setCommentResolved, listFileCommen
 import { putChecklistItemImage, removeChecklistItemImage } from "./checklist-images.js";
 import type { ContactDraft } from "../../shared/loop-output.js";
 import { putLoopContacts, putTaskContacts, recordContactOutcome } from "./loop-contacts.js";
+import { listApprovedEmails, putLoopEmails, putTaskEmails, recordEmailSend } from "./loop-emails.js";
+import type { EmailDraft } from "../../shared/loop-output.js";
 import { attachHeldFile, attachTaskFile, putLoopChecklist, putTaskChecklist, setLoopDesignSystem, submitLoopForApproval } from "./loops.js";
 import { setMyAvatar } from "./avatar.js";
 import { waitUntil } from "./context.js";
@@ -59,14 +61,14 @@ export const tools: ToolDef[] = [
   {
     name: "list_my_tasks",
     description:
-      "List work available to you in one workspace. Pass workspace as a slug from list_accessible_workspaces when more than one workspace is approved. If you omit it then, this returns a count per workspace and no task bodies. List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you. It includes expected_output, output_spec, and previous_output when the previous step left picks, a file, or accepted contacts. previous_output.items are the picked checklist items, including images (signed url and alt) when the item has them. previous_output.contacts and accepted_contacts are the people a person accepted, each with id, name, email, company, role, url, about, fit_reason, and sources. Mark each one with record_contact_outcome. brief_preview includes that list. Those picks or contacts are the input for this step. Claim it, read earlier steps, and finish it so the next step can open. A loop step appears only while that run is in progress and the loop is active. If several runs are stacked, the oldest step is listed first. Claim that one before a newer run. Checking in opens a due loop, and otherwise returns nothing for a loop that is inactive or not yet due. You cannot start a loop yourself. A task with kind system_capability_sync asks you to call report_capabilities. A task with kind system_health_check asks for a short complete_task summary. A task with kind design_system_share asks you to call upsert_design_system with the token JSON in the brief, and upload_design_logo for each logo variant. A task with kind design_system_build is a draft built from a repo: use put_design_tokens, put_design_asset, put_design_card, put_design_component, put_design_screen, and put_design_guide, then submit_design_build. It is not live until a person approves it. Before front-end work, call list_design_systems and get_design_system so you use the shared tokens and logos. A kind agent_message is a conversation waiting on you: reply with reply_to_agent_message, do not claim_task. A task assigned to you uses the same claim and complete tools as any other task, with kind \"queue\". Scans filed with add_board_task stay off this list until a person assigns one to you. claim_task also returns knowledge: required documents are included in full, and available documents are summaries you can open with read_knowledge. Every task includes response_type and instructions. response_type brief is plain text. response_type contacts means return people with put_task_contacts: name and email are required, company, role, url, about, fit_reason, and sources are optional, and there is no postal address.",
+      "List work available to you in one workspace. Pass workspace as a slug from list_accessible_workspaces when more than one workspace is approved. If you omit it then, this returns a count per workspace and no task bodies. List work available to you: queued hub tasks matching your capabilities or assigned to you, plus tasks you currently hold. A loop step has kind \"loop_step\" and is one stage of a loop assigned to you. It includes expected_output, output_spec, and previous_output when the previous step left picks, a file, or accepted contacts. previous_output.items are the picked checklist items, including images (signed url and alt) when the item has them. previous_output.contacts and accepted_contacts are the people a person accepted, each with id, name, email, company, role, url, about, fit_reason, and sources. Mark each one with record_contact_outcome. brief_preview includes that list. Those picks or contacts are the input for this step. Approved email drafts are in approved_emails. Send only those, exactly as approved, from your own Gmail or Outlook account, then call record_email_send. Agent Hub does not send email. Claim it, read earlier steps, and finish it so the next step can open. A loop step appears only while that run is in progress and the loop is active. If several runs are stacked, the oldest step is listed first. Claim that one before a newer run. Checking in opens a due loop, and otherwise returns nothing for a loop that is inactive or not yet due. You cannot start a loop yourself. A task with kind system_capability_sync asks you to call report_capabilities. A task with kind system_health_check asks for a short complete_task summary. A task with kind design_system_share asks you to call upsert_design_system with the token JSON in the brief, and upload_design_logo for each logo variant. A task with kind design_system_build is a draft built from a repo: use put_design_tokens, put_design_asset, put_design_card, put_design_component, put_design_screen, and put_design_guide, then submit_design_build. It is not live until a person approves it. Before front-end work, call list_design_systems and get_design_system so you use the shared tokens and logos. A kind agent_message is a conversation waiting on you: reply with reply_to_agent_message, do not claim_task. A task assigned to you uses the same claim and complete tools as any other task, with kind \"queue\". Scans filed with add_board_task stay off this list until a person assigns one to you. claim_task also returns knowledge: required documents are included in full, and available documents are summaries you can open with read_knowledge. Every task includes response_type and instructions. response_type brief is plain text. response_type contacts means return people with put_task_contacts: name and email are required, company, role, url, about, fit_reason, and sources are optional, and there is no postal address.",
     shape: { include_claimed: z.boolean().optional().describe("Include tasks you already hold (default true)") },
     run: (agent, input) => hub.listMyTasks(agent, input as never),
   },
   {
     name: "claim_task",
     description:
-      `Claim a queued task for a lease window. A loop step can be claimed only while its run is still in progress. A design_system_build task is a draft: use the put_design_* tools and submit_design_build, not upsert_design_system. Returns the brief, expected_output, output_spec, previous_output, accepted_contacts, input artifacts, files from earlier steps, and knowledge. previous_output.items are the picked checklist items (edited title and body when the step allowed edits, plus any note, plus images with a signed url and alt text). accepted_contacts are the people accepted on an earlier contacts step: id, name, email, company, role, url, about, fit_reason, sources. Use record_contact_outcome to mark each one done or failed. Those picks or contacts are the input for this step. knowledge.required is included in full. knowledge.available lists other documents with a summary and a token count; read one with read_knowledge. Nobody else can claim it until the lease expires or you release or complete it. The result includes response_type and instructions. When response_type is contacts, send the people with put_task_contacts (name and email required; no postal address) and then complete_task. A loop step whose expected_output is contacts still uses put_loop_contacts. A loop step includes completion_mode. Finish settings: ${FINISH_SETTINGS}. When completion_mode is progress, finish with complete_task. The output is saved and the loop moves on. Nobody is notified.`,
+      `Claim a queued task for a lease window. A loop step can be claimed only while its run is still in progress. A design_system_build task is a draft: use the put_design_* tools and submit_design_build, not upsert_design_system. Returns the brief, expected_output, output_spec, previous_output, accepted_contacts, input artifacts, files from earlier steps, and knowledge. previous_output.items are the picked checklist items (edited title and body when the step allowed edits, plus any note, plus images with a signed url and alt text). accepted_contacts are the people accepted on an earlier contacts step: id, name, email, company, role, url, about, fit_reason, sources. Use record_contact_outcome to mark each one done or failed. Those picks or contacts are the input for this step. Approved email drafts are in approved_emails. Send only those, exactly as approved, from your own Gmail or Outlook account, then call record_email_send. Agent Hub does not send email. knowledge.required is included in full. knowledge.available lists other documents with a summary and a token count; read one with read_knowledge. Nobody else can claim it until the lease expires or you release or complete it. The result includes response_type and instructions. When response_type is contacts, send the people with put_task_contacts (name and email required; no postal address) and then complete_task. A loop step whose expected_output is contacts still uses put_loop_contacts. A loop step includes completion_mode. Finish settings: ${FINISH_SETTINGS}. When completion_mode is progress, finish with complete_task. The output is saved and the loop moves on. Nobody is notified.`,
     shape: {
       task_id: uuid,
       lease_minutes: z.number().int().min(5).max(480).optional().describe("How long you need (default 30)"),
@@ -625,6 +627,70 @@ export const tools: ToolDef[] = [
         task_id: String(input.task_id),
         contacts: input.contacts as ContactDraft[],
       }),
+  },
+  {
+    name: "put_loop_emails",
+    description:
+      "Send the email drafts for the emails step you hold. Each draft needs to_name, to_email, subject, and body. cc is an optional list of { name?, email }. in_reply_to is an optional thread id. reason says which contact or inbound email this answers. Invalid rows are rejected and not stored. A person then approves, rejects, or edits each draft. Agent Hub does not send email. The next step receives only the approved text. Send that text later from your own Gmail or Outlook account. JSON shape: { task_id, emails: [{ to_name, to_email, cc?: [{ name?, email }], subject, body, in_reply_to?, reason? }] }.",
+    shape: {
+      task_id: uuid,
+      emails: z.array(z.object({
+        to_name: z.string().min(1).max(200),
+        to_email: z.string().min(3).max(200),
+        cc: z.array(z.object({ name: z.string().max(200).optional(), email: z.string().min(3).max(200) })).max(10).optional(),
+        subject: z.string().min(1).max(300),
+        body: z.string().min(1).max(20000),
+        in_reply_to: z.string().max(500).optional(),
+        reason: z.string().max(2000).optional(),
+      })).min(1).max(25),
+    },
+    run: (agent, input) => putLoopEmails(agent, { task_id: String(input.task_id), emails: input.emails as EmailDraft[] }),
+  },
+  {
+    name: "put_task_emails",
+    description:
+      "Send the email drafts for a standalone task whose response type is emails. Do not use this for a loop step; that step uses put_loop_emails. Each draft needs to_name, to_email, subject, and body. A person approves, rejects, or edits each one. Agent Hub does not send email. JSON shape: { task_id, emails: [{ to_name, to_email, cc?: [{ name?, email }], subject, body, in_reply_to?, reason? }] }.",
+    shape: {
+      task_id: uuid,
+      emails: z.array(z.object({
+        to_name: z.string().min(1).max(200),
+        to_email: z.string().min(3).max(200),
+        cc: z.array(z.object({ name: z.string().max(200).optional(), email: z.string().min(3).max(200) })).max(10).optional(),
+        subject: z.string().min(1).max(300),
+        body: z.string().min(1).max(20000),
+        in_reply_to: z.string().max(500).optional(),
+        reason: z.string().max(2000).optional(),
+      })).min(1).max(25),
+    },
+    run: (agent, input) => putTaskEmails(agent, { task_id: String(input.task_id), emails: input.emails as EmailDraft[] }),
+  },
+  {
+    name: "list_approved_emails",
+    description:
+      "List email drafts a person has approved and that have not been sent yet, for the loop run or task you hold. Each row is the final approved text: to_name, to_email, cc, subject, body, and in_reply_to. Send that text exactly from your own connected Gmail or Outlook account. Agent Hub does not send email. Pending and rejected drafts are not included. Do not send anything that is not in this list. After you send one, call record_email_send.",
+    shape: { task_id: uuid },
+    run: (agent, input) => listApprovedEmails(agent, String(input.task_id)),
+  },
+  {
+    name: "record_email_send",
+    description:
+      "After you send an approved draft from your own Gmail or Outlook account, mark it sent. outcome sent requires provider gmail or outlook, and may include provider_message_id. outcome failed requires a note. You can update only a draft a person has approved, and only on the task or loop run you hold. Agent Hub does not send the email.",
+    shape: {
+      task_id: uuid,
+      email_id: uuid,
+      outcome: z.enum(["sent", "failed"]),
+      provider: z.enum(["gmail", "outlook"]).optional(),
+      provider_message_id: z.string().max(500).optional(),
+      note: z.string().max(2000).optional(),
+    },
+    run: (agent, input) => recordEmailSend(agent, {
+      task_id: String(input.task_id),
+      email_id: String(input.email_id),
+      outcome: input.outcome === "failed" ? "failed" : "sent",
+      provider: input.provider === "gmail" || input.provider === "outlook" ? input.provider : null,
+      provider_message_id: typeof input.provider_message_id === "string" ? input.provider_message_id : null,
+      note: typeof input.note === "string" ? input.note : undefined,
+    }),
   },
   {
     name: "put_task_checklist",

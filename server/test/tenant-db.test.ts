@@ -86,6 +86,7 @@ async function database(): Promise<PGlite> {
     "supabase/migrations/20261210180000_self_serve_workspaces.sql",
     "supabase/migrations/20261214103148_document_folders.sql",
     "supabase/migrations/20261214120124_design_system_area.sql",
+    "supabase/migrations/20261214133000_email_drafts.sql",
   ]) {
     await db.exec(readFileSync(resolve(root, file), "utf8"));
   }
@@ -755,5 +756,27 @@ test("a document cannot be stored in the Design systems area", { timeout: 120_00
   );
   const kept = await db.query<{ n: number }>("select count(*)::int as n from knowledge_documents where title = 'Tokens'");
   assert.equal(kept.rows[0].n, 0);
+  await db.close();
+});
+
+test("an email drafts step cannot skip approval", { timeout: 120_000 }, async () => {
+  const db = await database();
+  const workspace = await db.query<{ id: string }>("select id from workspaces where created_by = $1 and archived_at is null", [USER_A]);
+  const loop = await db.query<{ id: string }>(
+    "insert into loops (workspace_id, slug, name, stages, is_active) values ($1, 'email-drafts', 'Email drafts', '[]'::jsonb, false) returning id",
+    [workspace.rows[0].id],
+  );
+  await assert.rejects(
+    () => db.query(
+      "insert into loop_steps (workspace_id, loop_id, position, kind, title, expected_output, completion_mode) values ($1, $2, 0, 'agent', 'Draft the emails', 'emails', 'progress')",
+      [workspace.rows[0].id, loop.rows[0].id],
+    ),
+    (error: unknown) => error instanceof Error && /emails_need_approval|check constraint/i.test(error.message),
+  );
+  const saved = await db.query<{ completion_mode: string }>(
+    "insert into loop_steps (workspace_id, loop_id, position, kind, title, expected_output, completion_mode) values ($1, $2, 0, 'agent', 'Draft the emails', 'emails', 'approval') returning completion_mode",
+    [workspace.rows[0].id, loop.rows[0].id],
+  );
+  assert.equal(saved.rows[0].completion_mode, "approval");
   await db.close();
 });
