@@ -129,3 +129,14 @@ export async function signBucketObject(bucket: string, path: string): Promise<st
 export async function signLoopObject(path: string): Promise<string> {
   return signBucketObject(LOOP_FILE_BUCKET, path);
 }
+
+/** A URL the assistant can PUT raw image bytes to. The tool request itself stays small. */
+export async function createLoopUploadUrl(path: string): Promise<{ uploadUrl: string; token: string }> {
+  if (testStorage) return { uploadUrl: `https://upload.example/${path}`, token: "test-upload-token" };
+  const bucket = db.storage.from(LOOP_FILE_BUCKET) as {
+    createSignedUploadUrl(objectPath: string): Promise<{ data: { signedUrl?: string; token?: string } | null; error: { message: string } | null }>;
+  };
+  const created = await bucket.createSignedUploadUrl(path);
+  if (created.error || !created.data?.signedUrl || !created.data.token) throw new HubError(created.error?.message ?? "Could not prepare the upload", 500);
+  return { uploadUrl: created.data.signedUrl, token: created.data.token };
+}

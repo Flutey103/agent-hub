@@ -81,9 +81,9 @@ export const RESPONSE_TYPES = [
   {
     id: "image_selects",
     label: "Image Selects",
-    blurb: "A set of images with the text that goes with each one. A person can comment on an item and send those comments back, or approve the set.",
-    loopExpectation: "Expected output: image selects. Send them with put_loop_image_selects. Each item needs text and an image (PNG, JPEG, WebP, or GIF, 5 MB). A person reviews the set, can comment on an item, and either approves the set or sends the comments back as a rework ticket.",
-    taskExpectation: "Expected output: image selects. Send them with put_task_image_selects. Each item needs text and an image. A person reviews the set.",
+    blurb: "A set of images with the text that goes with each one. A person checks the ones that should progress and can comment on an item.",
+    loopExpectation: "Expected output: image selects. Send them with put_loop_image_selects. For a full-quality image, ask for an upload URL and PUT the file (PNG, JPEG, WebP, or GIF, up to 15 MB). Do not send the full image as base64. A person checks the images that should progress. Unchecked images are dropped. Comments can be sent back as a rework ticket.",
+    taskExpectation: "Expected output: image selects. Send them with put_task_image_selects. For a full-quality image, PUT the file to the upload URL. A person checks the images that should progress.",
     loopTool: "put_loop_image_selects",
     taskTool: "put_task_image_selects",
     review: "images",

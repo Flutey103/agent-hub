@@ -9,6 +9,8 @@ import { asKind } from "../../shared/loop-output.js";
 import type { Agent, Task } from "./types.js";
 
 export const CHECKLIST_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+/** Full-quality image selects. The checklist cap stays smaller. */
+export const IMAGE_SELECT_MAX_BYTES = 15 * 1024 * 1024;
 export const CHECKLIST_IMAGES_PER_ITEM = 4;
 export const CHECKLIST_IMAGES_PER_RUN = 40;
 export const CHECKLIST_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
@@ -104,10 +106,10 @@ export function imageDimensions(contentType: string, bytes: Uint8Array): { width
   return { width: null, height: null };
 }
 
-export function assertChecklistImageBytes(mediaType: string, bytes: Uint8Array): { contentType: ChecklistImageType; width: number | null; height: number | null } {
+/** Type and signature only. The caller decides the size cap. */
+export function sniffImage(mediaType: string, bytes: Uint8Array): { contentType: ChecklistImageType; width: number | null; height: number | null } {
   if (mediaType === "image/svg+xml" || mediaType.includes("svg")) throw new HubError("SVG images are not accepted.", 400);
   if (!CHECKLIST_IMAGE_TYPES.includes(mediaType as ChecklistImageType)) throw new HubError("Use a PNG, JPEG, WebP, or GIF.", 400);
-  if (bytes.byteLength < 1 || bytes.byteLength > CHECKLIST_IMAGE_MAX_BYTES) throw new HubError("Images must be 5 MB or smaller.", 400);
   const png = bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a;
   const jpeg = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
   const gif = bytes.length >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38 && (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61;
@@ -120,6 +122,16 @@ export function assertChecklistImageBytes(mediaType: string, bytes: Uint8Array):
     throw new HubError("That file is not a GIF.", 400);
   }
   return { contentType: mediaType, ...imageDimensions(mediaType, bytes) };
+}
+
+export function assertChecklistImageBytes(mediaType: string, bytes: Uint8Array): { contentType: ChecklistImageType; width: number | null; height: number | null } {
+  if (bytes.byteLength < 1 || bytes.byteLength > CHECKLIST_IMAGE_MAX_BYTES) throw new HubError("Images must be 5 MB or smaller.", 400);
+  return sniffImage(mediaType, bytes);
+}
+
+export function assertImageSelectBytes(mediaType: string, bytes: Uint8Array): { contentType: ChecklistImageType; width: number | null; height: number | null } {
+  if (bytes.byteLength < 1 || bytes.byteLength > IMAGE_SELECT_MAX_BYTES) throw new HubError("Images must be 15 MB or smaller.", 400);
+  return sniffImage(mediaType, bytes);
 }
 
 export function decodeChecklistImage(mediaType: string, base64: string): { bytes: Uint8Array; contentType: ChecklistImageType; width: number | null; height: number | null; sha256: string } {

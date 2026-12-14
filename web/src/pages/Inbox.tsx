@@ -1102,10 +1102,10 @@ function ApprovalCard({
                 .catch((error: Error) => toast.error(error.message))
                 .finally(() => setBusy(false))
             } : undefined}
-            onApprove={canDecide ? () => {
-              if (locked("Approving image selects") || !approval.previous_task_id) return
+            onApprove={canDecide ? (selected) => {
+              if (locked("Approving image selects") || !approval.previous_task_id || !selected.length) return
               setBusy(true)
-              void serverPost(`/workspaces/${workspaceId}/tasks/${approval.previous_task_id}/image-selects`, { action: "approve" })
+              void serverPost(`/workspaces/${workspaceId}/tasks/${approval.previous_task_id}/image-selects`, { action: "approve", selected })
                 .then(() => serverPost<{ status?: string; label?: string }>(`/workspaces/${workspaceId}/loop-approvals/${approval.id}/approve`, {}))
                 .then((result) => {
                   if (result.status === "pending") {

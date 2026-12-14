@@ -1,7 +1,7 @@
 import { cleanInboxSummary } from "../../shared/inbox-summary.js";
-import { decodeChecklistImage } from "./checklist-images.js";
+import { IMAGE_SELECT_MAX_BYTES, assertImageSelectBytes, type ChecklistImageType } from "./checklist-images.js";
 import { db, HubError } from "./db.js";
-import { signLoopObject, storeLoopObject } from "./loop-files.js";
+import { createLoopUploadUrl, readLoopObject, removeLoopObject, signLoopObject, storeLoopObject } from "./loop-files.js";
 import { assertCanDecideOutput } from "./step-reviewers.js";
 import { requireMembership } from "./tenant.js";
 import type { Agent, Task } from "./types.js";
@@ -11,7 +11,17 @@ export interface ImageSelectInput {
   alt?: string;
   content_base64?: string;
   media_type?: string;
+  source_url?: string;
   file_id?: string;
+}
+
+export interface ImageUploadSlot {
+  id: string;
+  text: string;
+  upload_url: string;
+  upload_token: string;
+  method: "PUT";
+  content_type: string;
 }
 
 export interface ImageSelectView {
@@ -21,6 +31,7 @@ export interface ImageSelectView {
   alt: string;
   comment: string | null;
   status: "pending" | "approved" | "rework";
+  selected: boolean;
   position: number;
 }
 
@@ -38,6 +49,8 @@ interface StoredItem {
   alt_text: string;
   reviewer_comment: string | null;
   status: "pending" | "approved" | "rework";
+  selected: boolean;
+  image_ready: boolean;
 }
 
 function asItem(row: Record<string, unknown>): StoredItem {
@@ -56,6 +69,8 @@ function asItem(row: Record<string, unknown>): StoredItem {
     alt_text: String(row.alt_text ?? ""),
     reviewer_comment: typeof row.reviewer_comment === "string" && row.reviewer_comment.trim() ? row.reviewer_comment : null,
     status,
+    selected: row.selected === true,
+    image_ready: row.image_ready !== false,
   };
 }
 
@@ -67,6 +82,7 @@ async function present(row: StoredItem): Promise<ImageSelectView> {
     alt: row.alt_text,
     comment: row.reviewer_comment,
     status: row.status,
+    selected: row.selected,
     position: row.position,
   };
 }
@@ -93,8 +109,12 @@ function latestRound(rows: StoredItem[]): StoredItem[] {
   return rows.filter((row) => row.round === round).sort((left, right) => left.position - right.position);
 }
 
+function readyRows(rows: StoredItem[]): StoredItem[] {
+  return latestRound(rows).filter((row) => row.image_ready);
+}
+
 export async function listTaskImageSelects(workspaceId: string, taskId: string): Promise<ImageSelectView[]> {
-  const rows = latestRound(await rowsForTask(workspaceId, taskId));
+  const rows = readyRows(await rowsForTask(workspaceId, taskId));
   const shown = [];
   for (const row of rows) shown.push(await present(row));
   return shown;
@@ -104,7 +124,10 @@ export async function approvedImageSelectsForRun(workspaceId: string, runId: str
   const listed = await db.from("loop_image_selects").select("*").eq("workspace_id", workspaceId).eq("loop_run_id", runId).eq("status", "approved").order("position");
   if (listed.error) throw new HubError(listed.error.message, 500);
   const shown = [];
-  for (const row of ((listed.data ?? []) as Record<string, unknown>[]).map(asItem)) shown.push(await present(row));
+  for (const row of ((listed.data ?? []) as Record<string, unknown>[]).map(asItem)) {
+    if (!row.image_ready) continue;
+    shown.push(await present(row));
+  }
   return shown;
 }
 
@@ -113,7 +136,7 @@ export async function imageSelectFeedbackForRun(workspaceId: string, runId: stri
   if (listed.error) throw new HubError(listed.error.message, 500);
   const shown = [];
   for (const row of ((listed.data ?? []) as Record<string, unknown>[]).map(asItem)) {
-    if (!row.reviewer_comment) continue;
+    if (!row.image_ready || !row.reviewer_comment) continue;
     shown.push(await present(row));
   }
   return shown;
@@ -127,26 +150,111 @@ function readInboxSummary(value: unknown): string | null {
   }
 }
 
+let imageFetch: typeof fetch = globalThis.fetch.bind(globalThis);
+
+/** Tests pass a fake fetch so a public image URL never leaves the process. */
+export function setImageFetchForTests(next: typeof fetch | null): void {
+  imageFetch = next ?? globalThis.fetch.bind(globalThis);
+}
+
+function blockedImageHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host === "metadata.google.internal") return true;
+  if (host === "::1" || host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) return true;
+  const parts = host.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return false;
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  return false;
+}
+
+function publicImageUrl(value: string): URL {
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    throw new HubError("The image URL must be https.", 400);
+  }
+  if (url.protocol !== "https:" || url.username || url.password) throw new HubError("The image URL must be https.", 400);
+  if (blockedImageHost(url.hostname)) throw new HubError("That image URL is not public.", 400);
+  return url;
+}
+
+async function fetchPublicImage(value: string): Promise<{ bytes: Uint8Array; contentType: ChecklistImageType }> {
+  const url = publicImageUrl(value);
+  const response = await imageFetch(url.toString(), { redirect: "manual" });
+  if (response.status >= 300 && response.status < 400) throw new HubError("The image URL must not redirect.", 400);
+  if (!response.ok) throw new HubError("The image URL could not be downloaded.", 400);
+  const declared = Number(response.headers.get("content-length") || 0);
+  if (declared > IMAGE_SELECT_MAX_BYTES) throw new HubError("Images must be 15 MB or smaller.", 400);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const header = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  const mediaType = header.startsWith("image/") ? header : guessImageType(bytes);
+  if (!mediaType) throw new HubError("Use a PNG, JPEG, WebP, or GIF.", 400);
+  const checked = assertImageSelectBytes(mediaType, bytes);
+  return { bytes, contentType: checked.contentType };
+}
+
+function guessImageType(bytes: Uint8Array): string | null {
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50) return "image/png";
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8) return "image/jpeg";
+  if (bytes.length >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return "image/gif";
+  if (bytes.length >= 12 && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return "image/webp";
+  return null;
+}
+
+function decodeImageSelect(mediaType: string, base64: string): { bytes: Uint8Array; contentType: ChecklistImageType } {
+  if (!base64.trim()) throw new HubError("Image contents must be base64.", 400);
+  if (base64.length > Math.ceil((IMAGE_SELECT_MAX_BYTES * 4) / 3) + 8) throw new HubError("Images must be 15 MB or smaller. Upload the file instead of sending base64.", 400);
+  const bytes = Uint8Array.from(Buffer.from(base64, "base64"));
+  const checked = assertImageSelectBytes(mediaType, bytes);
+  return { bytes, contentType: checked.contentType };
+}
+
 async function storeItems(agent: Agent, task: Task, items: ImageSelectInput[], loopId: string | null, inboxSummary: string | null) {
   if (!items.length) throw new HubError("An empty image select list is rejected.", 400);
   if (items.length > 12) throw new HubError("An image select list can have at most 12 items.", 400);
   const existing = await rowsForTask(agent.workspace_id!, task.id);
-  if (existing.some((row) => row.status === "pending")) {
+  const pending = existing.filter((row) => row.status === "pending");
+  if (pending.length) {
+    for (const row of pending) await removeLoopObject(row.image_path);
     const removed = await db.from("loop_image_selects").delete().eq("workspace_id", agent.workspace_id).eq("task_id", task.id).eq("status", "pending");
     if (removed.error) throw new HubError(removed.error.message, 500);
   }
   const kept = existing.filter((row) => row.status !== "pending");
-  const nextRound = kept.length ? kept.reduce((max, row) => Math.max(max, row.round), 0) + 1 : 1
+  const nextRound = kept.length ? kept.reduce((max, row) => Math.max(max, row.round), 0) + 1 : 1;
   const stored: ImageSelectView[] = [];
+  const uploads: ImageUploadSlot[] = [];
   for (let position = 0; position < items.length; position += 1) {
     const item = items[position];
     const text = item.text?.trim() ?? "";
     if (!text || text.length > 4000) throw new HubError(`Item ${position + 1} needs text of 1-4000 characters.`, 400);
-    if (!item.content_base64 || !item.media_type) throw new HubError(`Item ${position + 1} needs an image.`, 400);
-    const image = decodeChecklistImage(item.media_type, item.content_base64);
+    const sources = [Boolean(item.content_base64), Boolean(item.source_url?.trim())].filter(Boolean).length;
+    if (sources > 1) throw new HubError(`Item ${position + 1} needs one image: an upload, a public URL, or a small base64 image.`, 400);
     const id = crypto.randomUUID();
     const path = `${agent.workspace_id}/image-selects/${task.id}/${id}`;
-    await storeLoopObject(path, image.bytes, image.contentType);
+    let contentType = item.media_type || "image/jpeg";
+    let ready = false;
+    if (item.source_url?.trim()) {
+      const fetched = await fetchPublicImage(item.source_url);
+      contentType = fetched.contentType;
+      await storeLoopObject(path, fetched.bytes, fetched.contentType);
+      ready = true;
+    } else if (item.content_base64) {
+      if (!item.media_type) throw new HubError(`Item ${position + 1} needs a media type.`, 400);
+      const image = decodeImageSelect(item.media_type, item.content_base64);
+      contentType = image.contentType;
+      await storeLoopObject(path, image.bytes, image.contentType);
+      ready = true;
+    } else {
+      if (!item.media_type) throw new HubError(`Item ${position + 1} needs a media type so the upload URL can be prepared.`, 400);
+      if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(item.media_type)) throw new HubError("Use a PNG, JPEG, WebP, or GIF.", 400);
+      contentType = item.media_type;
+    }
     const inserted = await db.from("loop_image_selects").insert({
       id,
       workspace_id: agent.workspace_id,
@@ -157,18 +265,26 @@ async function storeItems(agent: Agent, task: Task, items: ImageSelectInput[], l
       position,
       text,
       image_path: path,
-      content_type: image.contentType,
+      content_type: contentType,
       alt_text: (item.alt ?? "").trim().slice(0, 300),
       status: "pending",
+      selected: false,
+      image_ready: ready,
     }).select("*").single();
     if (inserted.error || !inserted.data) throw new HubError(inserted.error?.message ?? "Could not save the image selects", 500);
-    stored.push(await present(asItem(inserted.data as Record<string, unknown>)));
+    const row = asItem(inserted.data as Record<string, unknown>);
+    if (ready) {
+      stored.push(await present(row));
+    } else {
+      const upload = await createLoopUploadUrl(path);
+      uploads.push({ id, text, upload_url: upload.uploadUrl, upload_token: upload.token, method: "PUT", content_type: contentType });
+    }
   }
   if (inboxSummary) {
     const noted = await db.from("tasks").update({ inbox_summary: inboxSummary }).eq("id", task.id).eq("workspace_id", agent.workspace_id);
     if (noted.error) throw new HubError(noted.error.message, 500);
   }
-  return { task_id: task.id, stored: stored.length, items: stored, inbox_summary: inboxSummary };
+  return { task_id: task.id, stored: stored.length, items: stored, uploads, inbox_summary: inboxSummary };
 }
 
 export async function putLoopImageSelects(agent: Agent, input: { task_id: string; items: ImageSelectInput[]; inbox_summary?: string | null }) {
@@ -188,6 +304,36 @@ export async function putTaskImageSelects(agent: Agent, input: { task_id: string
   return storeItems(agent, task, input.items, null, readInboxSummary(input.inbox_summary));
 }
 
+export async function confirmImageSelectUploads(agent: Agent, input: { task_id: string; item_ids: string[] }) {
+  const task = await heldTask(agent, input.task_id);
+  if (task.expected_output !== "image_selects") throw new HubError("You can confirm image selects only for the image selects step you hold", 403);
+  if (!input.item_ids.length) throw new HubError("Name the images you uploaded.", 400);
+  const rows = latestRound(await rowsForTask(agent.workspace_id!, task.id));
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const confirmed: ImageSelectView[] = [];
+  for (const itemId of input.item_ids) {
+    const row = byId.get(itemId);
+    if (!row) throw new HubError("That image is not on this step.", 404);
+    if (row.image_ready) {
+      confirmed.push(await present(row));
+      continue;
+    }
+    const bytes = await readLoopObject(row.image_path);
+    if (!bytes) throw new HubError("Upload the image to the signed URL, then confirm it.", 409);
+    let checked: { contentType: ChecklistImageType };
+    try {
+      checked = assertImageSelectBytes(row.content_type, bytes);
+    } catch (error) {
+      await removeLoopObject(row.image_path);
+      throw error;
+    }
+    const saved = await db.from("loop_image_selects").update({ image_ready: true, content_type: checked.contentType }).eq("id", row.id).eq("workspace_id", agent.workspace_id).select("*").single();
+    if (saved.error || !saved.data) throw new HubError(saved.error?.message ?? "Could not confirm the image", 500);
+    confirmed.push(await present(asItem(saved.data as Record<string, unknown>)));
+  }
+  return { task_id: task.id, confirmed: confirmed.length, items: confirmed };
+}
+
 export async function saveImageSelectComments(input: {
   userId: string;
   workspaceId: string;
@@ -200,7 +346,7 @@ export async function saveImageSelectComments(input: {
   if (task.error) throw new HubError(task.error.message, 500);
   const row = task.data as { id: string; loop_run_id: string | null; stage_index: number | null } | null;
   if (!row?.loop_run_id || row.stage_index == null) throw new HubError("This step is not part of a loop run", 409);
-  const current = latestRound(await rowsForTask(input.workspaceId, input.taskId));
+  const current = readyRows(await rowsForTask(input.workspaceId, input.taskId));
   if (!current.length) throw new HubError("This step has no image selects yet", 404);
   const byId = new Map(current.map((item) => [item.id, item]));
   const noted: { text: string; comment: string }[] = [];
@@ -222,15 +368,19 @@ export async function saveImageSelectComments(input: {
   return { note, loopRunId: row.loop_run_id, stepPosition: row.stage_index, items };
 }
 
-export async function approveImageSelects(input: { userId: string; workspaceId: string; taskId: string }): Promise<ImageSelectView[]> {
+export async function approveImageSelects(input: { userId: string; workspaceId: string; taskId: string; selectedIds: string[] }): Promise<ImageSelectView[]> {
   await requireMembership(input.userId, input.workspaceId);
   await assertCanDecideOutput(input.userId, input.workspaceId, input.taskId);
-  const current = latestRound(await rowsForTask(input.workspaceId, input.taskId));
+  const current = readyRows(await rowsForTask(input.workspaceId, input.taskId));
   if (!current.length) throw new HubError("This step has no image selects yet", 404);
+  const chosen = new Set(input.selectedIds);
+  if (![...chosen].some((id) => current.some((item) => item.id === id))) throw new HubError("Select at least one image to progress.", 400);
   for (const item of current) {
-    const saved = await db.from("loop_image_selects").update({ status: "approved" }).eq("id", item.id).eq("workspace_id", input.workspaceId);
+    const picked = chosen.has(item.id);
+    const saved = await db.from("loop_image_selects").update(picked ? { status: "approved", selected: true } : { selected: false }).eq("id", item.id).eq("workspace_id", input.workspaceId);
     if (saved.error) throw new HubError(saved.error.message, 500);
-    item.status = "approved";
+    if (picked) item.status = "approved";
+    item.selected = picked;
   }
   const items = [];
   for (const item of current) items.push(await present(item));
@@ -238,7 +388,7 @@ export async function approveImageSelects(input: { userId: string; workspaceId: 
 }
 
 export async function assertImageSelectsApproved(workspaceId: string, taskId: string): Promise<void> {
-  const current = latestRound(await rowsForTask(workspaceId, taskId));
+  const current = readyRows(await rowsForTask(workspaceId, taskId));
   if (!current.length) throw new HubError("This step needs image selects. Send them with put_loop_image_selects, or call release_task with a reason.", 409);
-  if (current.some((item) => item.status !== "approved")) throw new HubError("Approve the image selects, or send comments back as a rework ticket.", 409);
+  if (!current.some((item) => item.status === "approved" && item.selected)) throw new HubError("Select at least one image to progress.", 409);
 }
