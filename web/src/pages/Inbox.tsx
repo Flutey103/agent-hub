@@ -16,6 +16,7 @@ import { AgentAvatar, approvalAgent } from "@/components/agent-avatar"
 import { ChecklistThumbs, type ChecklistImage } from "@/components/checklist-images"
 import { ContactReview, type ReviewContact } from "@/components/contact-review"
 import { EmailDraftReview, type ReviewEmail } from "@/components/email-draft-review"
+import { ImageSelectReview, type ReviewImageSelect } from "@/components/image-select-review"
 import { InboxMarkdown } from "@/components/inbox-markdown"
 import { OutputFiles, type OutputFileLink } from "@/components/output-files"
 import { MarkdownView } from "@/components/markdown-view"
@@ -976,6 +977,7 @@ function ApprovalCard({
     checklist?: ChecklistPick[]
     contacts?: ReviewContact[]
     emails?: ReviewEmail[]
+    image_selects?: ReviewImageSelect[]
     previous_task_id?: string | null
     step_instructions?: string | null
     edited_step_position?: number | null
@@ -1002,11 +1004,13 @@ function ApprovalCard({
   const [picks, setPicks] = useState<ChecklistPick[]>(approval.checklist ?? [])
   const [people, setPeople] = useState<ReviewContact[]>(approval.contacts ?? [])
   const [drafts, setDrafts] = useState<ReviewEmail[]>(approval.emails ?? [])
-  const checklist = approval.expected_output === "checklist" || ((approval.checklist?.length ?? 0) > 0 && approval.expected_output !== "contacts" && approval.expected_output !== "emails")
+  const images = approval.image_selects ?? []
+  const checklist = approval.expected_output === "checklist" || ((approval.checklist?.length ?? 0) > 0 && approval.expected_output !== "contacts" && approval.expected_output !== "emails" && approval.expected_output !== "image_selects")
   const canDecide = approval.can_decide !== false
-  const emailsReview = approval.expected_output === "emails" || (approval.emails?.length ?? 0) > 0
-  const contactsReview = !emailsReview && (approval.expected_output === "contacts" || (approval.contacts?.length ?? 0) > 0)
-  const readOnly = approval.review_mode === "read" && !contactsReview && !emailsReview
+  const imageReview = approval.expected_output === "image_selects" || (approval.image_selects?.length ?? 0) > 0
+  const emailsReview = !imageReview && (approval.expected_output === "emails" || (approval.emails?.length ?? 0) > 0)
+  const contactsReview = !emailsReview && !imageReview && (approval.expected_output === "contacts" || (approval.contacts?.length ?? 0) > 0)
+  const readOnly = approval.review_mode === "read" && !contactsReview && !emailsReview && !imageReview
   const createHref = resultTaskHref(paths.newTask, {
     loopName: approval.loop_name ?? "Loop",
     stepTitle: approval.step_title,
@@ -1081,6 +1085,43 @@ function ApprovalCard({
       <div className="text-sm font-medium">{approval.loop_name ?? "Loop approval"}</div>
       {approval.review && approval.review.total > 1 ? <p className="mt-1 text-sm font-medium">{approval.review.label}. {approval.review.pending.length} still to sign off.</p> : null}
       <p className="mt-2 text-sm whitespace-pre-wrap">{approval.summary}</p>
+      {imageReview ? (
+        <div className="mt-3">
+          <ImageSelectReview
+            items={images}
+            busy={busy}
+            reviewing={canDecide}
+            onRework={canDecide ? (comments) => {
+              if (locked("Sending image selects back") || !approval.previous_task_id) return
+              setBusy(true)
+              void serverPost(`/workspaces/${workspaceId}/tasks/${approval.previous_task_id}/image-selects`, { action: "rework", comments })
+                .then(() => {
+                  toast("Sent back to the assistant")
+                  onDone?.("Sent back")
+                })
+                .catch((error: Error) => toast.error(error.message))
+                .finally(() => setBusy(false))
+            } : undefined}
+            onApprove={canDecide ? () => {
+              if (locked("Approving image selects") || !approval.previous_task_id) return
+              setBusy(true)
+              void serverPost(`/workspaces/${workspaceId}/tasks/${approval.previous_task_id}/image-selects`, { action: "approve" })
+                .then(() => serverPost<{ status?: string; label?: string }>(`/workspaces/${workspaceId}/loop-approvals/${approval.id}/approve`, {}))
+                .then((result) => {
+                  if (result.status === "pending") {
+                    toast(result.label ?? "Recorded. Waiting on the other reviewers.")
+                    onDone?.("Signed off")
+                    return
+                  }
+                  toast("Approved")
+                  onDone?.("Approved")
+                })
+                .catch((error: Error) => toast.error(error.message))
+                .finally(() => setBusy(false))
+            } : undefined}
+          />
+        </div>
+      ) : null}
       {emailsReview ? (
         <div className="mt-3">
           <EmailDraftReview
@@ -1213,7 +1254,7 @@ function ApprovalCard({
       ) : (
         <>
       <Textarea className="mt-3" value={response} onChange={(event) => setResponse(event.target.value)} placeholder="Response, if you want the assistant to try again" />
-      {contactsReview ? (
+      {imageReview ? null : contactsReview ? (
         <Button variant="outline" className="mt-3 w-full" disabled={busy} onClick={() => void act("respond")}>Request rework</Button>
       ) : (
         <div className="mt-3 grid grid-cols-2 gap-2">

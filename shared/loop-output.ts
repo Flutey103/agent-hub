@@ -29,6 +29,7 @@ export interface PreviousOutput {
   items: { title: string; body: string; note: string | null; edited_title?: string | null; edited_body?: string | null; images?: PickedImage[] }[]
   contacts: ContactHandoff[]
   emails: EmailHandoff[]
+  image_selects?: { id: string; text: string; url: string; alt: string; comment: string | null; status: "pending" | "approved" | "rework" }[]
 }
 
 export const BRIEF_MIN = 8
@@ -59,9 +60,9 @@ export function normalizeSpec(kind: OutputKind, raw: unknown): OutputSpec {
     const columns = Array.isArray(source.columns) ? source.columns.map((column) => String(column).trim()).filter(Boolean).slice(0, 40) : []
     return withReviewNote(columns.length ? { columns } : {}, source)
   }
-  if (kind === "contacts" || kind === "emails") {
+  if (kind === "contacts" || kind === "emails" || kind === "image_selects") {
     const min = clamp(Number(source.min_items ?? 1), 1, CHECKLIST_HARD_CAP)
-    let max = clamp(Number(source.max_items ?? (kind === "emails" ? 10 : 25)), 1, CHECKLIST_HARD_CAP)
+    let max = clamp(Number(source.max_items ?? (kind === "emails" ? 10 : kind === "image_selects" ? 12 : 25)), 1, CHECKLIST_HARD_CAP)
     if (max < min) max = min
     return withReviewNote({ min_items: min, max_items: max }, source)
   }
@@ -86,6 +87,7 @@ export function missingOutputMessage(kind: OutputKind): string {
   if (kind === "checklist") return "This step needs a checklist. Send items with put_loop_checklist, or call release_task with a reason."
   if (kind === "contacts") return "This step needs contacts. Send them with put_loop_contacts, or call release_task with a reason."
   if (kind === "emails") return "This step needs email drafts. Send them with put_loop_emails, or call release_task with a reason."
+  if (kind === "image_selects") return "This step needs image selects. Send them with put_loop_image_selects, or call release_task with a reason."
   return `This step needs a written brief of at least ${BRIEF_MIN} characters.`
 }
 
@@ -342,6 +344,11 @@ export function normalizeEmailDraft(raw: EmailDraft, index: number): { draft: No
 }
 
 export function formatPrevious(output: PreviousOutput): string {
+  if (output.kind === "image_selects") {
+    const rows = output.image_selects ?? []
+    if (!rows.length) return "Previous output: no image selects were approved."
+    return `Previous output: the approved image selects.\n${rows.map((item) => `- ${item.text}${item.comment ? `\n  Comment: ${item.comment}` : ""}`).join("\n")}`
+  }
   if (output.kind === "emails") {
     if (!output.emails.length) return "Previous output: no email drafts were approved."
     return `Previous output: the approved email drafts. Send each one from your own Gmail or Outlook account. Use this text exactly. Agent Hub does not send email.\n${output.emails.map((draft) => {

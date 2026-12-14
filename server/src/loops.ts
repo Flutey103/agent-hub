@@ -11,6 +11,7 @@ import { assertChecklistImageRoom, discardChecklistImages, prepareChecklistImage
 import { DOCX_TYPE, assertLoopFileInput, docxPreview, signLoopObject, storeLoopObject, textPreview } from "./loop-files.js";
 import { acceptedContactsForRun, assertContactsDecided, listTaskContacts } from "./loop-contacts.js";
 import { approvedEmailsForRun, assertEmailsDecided, listTaskEmails, presentEmailRow } from "./loop-emails.js";
+import { approvedImageSelectsForRun, assertImageSelectsApproved, imageSelectFeedbackForRun, listTaskImageSelects } from "./loop-image-selects.js";
 import { BRIEF_MIN, CHECKLIST_HARD_CAP, OUTPUT_EXPECTATION, asKind, formatPrevious, missingOutputMessage, normalizeSpec, type OutputKind, type OutputSpec, type PreviousOutput } from "../../shared/loop-output.js";
 import { fileLoopStepDocument } from "./document-folders.js";
 import { completionMode, isSilentProgress, type CompletionMode } from "../../shared/loop-result.js";
@@ -548,7 +549,7 @@ async function advanceStructured(loop: Loop, run: LoopRun, task: Task, steps: Lo
 
 function pausesForApproval(step: LoopStepRow): boolean {
   if (step.kind !== "agent") return false;
-  if (asKind(step.expected_output) === "contacts" || asKind(step.expected_output) === "emails") return true;
+  if (asKind(step.expected_output) === "contacts" || asKind(step.expected_output) === "emails" || asKind(step.expected_output) === "image_selects") return true;
   return completionMode(step.completion_mode) === "approval";
 }
 
@@ -723,7 +724,7 @@ async function openStep(loop: Loop, run: LoopRun, steps: LoopStepRow[], step: Lo
   await db.from("loop_runs").update({ current_stage: step.position }).eq("id", run.id).eq("workspace_id", loop.workspace_id);
   if (step.kind === "approval") {
     const previous = steps.find((item) => item.position === step.position - 1);
-    const structured = Boolean(previous && (asKind(previous.expected_output) === "contacts" || asKind(previous.expected_output) === "emails"));
+    const structured = Boolean(previous && (asKind(previous.expected_output) === "contacts" || asKind(previous.expected_output) === "emails" || asKind(previous.expected_output) === "image_selects"));
     const pause = structured || completionMode(step.completion_mode) === "approval" || (previous ? pausesForApproval(previous) : false);
     if (pause) {
       const approvalId = await openApproval(loop, run, step, from, "approval");
@@ -822,6 +823,10 @@ async function previousOutput(task: Task): Promise<PreviousOutput> {
     const emails = await listTaskEmails(task.workspace_id, task.id);
     return { kind, text: task.result_summary, files: [], items: [], contacts: [], emails: emails.filter((row) => row.status === "approved" || row.status === "sent" || row.status === "failed") };
   }
+  if (kind === "image_selects") {
+    const imageSelects = await listTaskImageSelects(task.workspace_id, task.id);
+    return { kind, text: task.result_summary, files: [], items: [], contacts: [], emails: [], image_selects: imageSelects.filter((row) => row.status === "approved") };
+  }
   if (kind === "checklist") {
     const items = await db.from("loop_checklist_items").select("id, title, body, edited_title, edited_body, note, selected").eq("task_id", task.id).eq("workspace_id", task.workspace_id);
     const rows = ((items.data ?? []) as { id: string; title: string; body: string; edited_title?: string | null; edited_body?: string | null; note?: string | null; selected?: boolean | null }[])
@@ -879,6 +884,13 @@ export async function assertLoopOutput(task: Task, summary: string): Promise<voi
     const min = spec.min_items ?? 1;
     const max = spec.max_items ?? 10;
     if (rows.length < min || rows.length > max) throw new HubError(rows.length ? `This step needs between ${min} and ${max} email drafts.` : missingOutputMessage(kind), 409);
+    return;
+  }
+  if (kind === "image_selects") {
+    const rows = await listTaskImageSelects(task.workspace_id, task.id);
+    const min = spec.min_items ?? 1;
+    const max = spec.max_items ?? 12;
+    if (rows.length < min || rows.length > max) throw new HubError(rows.length ? `This step needs between ${min} and ${max} image selects.` : missingOutputMessage(kind), 409);
     return;
   }
   const wanted = kind === "pdf" ? "application/pdf" : kind === "docx" ? DOCX_TYPE : "text/csv";
@@ -1183,9 +1195,12 @@ export async function saveLoopSteps(
     if (instructions.length > 8000) throw new HubError("Instructions must be 8000 characters or fewer", 400);
     const kind = step.kind === "agent" ? asKind(step.expected_output) : "brief";
     const spec = normalizeSpec(kind, step.output_spec);
-    const reviewsOnStep = step.kind === "agent" && (kind === "contacts" || kind === "emails" || (kind === "checklist" && input.steps[position + 1]?.kind !== "approval"));
+    const reviewsOnStep = step.kind === "agent" && (kind === "contacts" || kind === "emails" || kind === "image_selects" || (kind === "checklist" && input.steps[position + 1]?.kind !== "approval"));
     if (step.kind === "agent" && kind === "emails" && (step.completion_mode === "read" || step.completion_mode === "progress")) {
       throw new HubError("Email drafts must wait for a person to approve them.", 400);
+    }
+    if (step.kind === "agent" && kind === "image_selects" && (step.completion_mode === "read" || step.completion_mode === "progress")) {
+      throw new HubError("Image selects must wait for a person to approve them.", 400);
     }
     const mode = reviewsOnStep ? "approval" : completionMode(step.completion_mode);
     const destination = step.document_destination === "personal" || step.document_destination === "folder" ? step.document_destination : "none";
@@ -1558,6 +1573,10 @@ export async function listOpenApprovals(workspaceId: string, userId?: string) {
     const taskId = String(row.task_id);
     emailsByTask.set(taskId, [...(emailsByTask.get(taskId) ?? []), row]);
   }
+  const imageSelectsByTask = new Map<string, Awaited<ReturnType<typeof listTaskImageSelects>>>();
+  for (const taskId of taskIds) {
+    imageSelectsByTask.set(taskId, await listTaskImageSelects(workspaceId, taskId));
+  }
   return approvals.map((approval) => {
     const source = approval.previous_task_id ? taskById.get(approval.previous_task_id) : undefined;
     const reviewed = ((stepRows.data ?? []) as { id: string; loop_id: string; position: number; kind: string; title: string; instructions: string; agent_id: string | null }[]).find(
@@ -1603,6 +1622,7 @@ export async function listOpenApprovals(workspaceId: string, userId?: string) {
         outcome_note: (row.outcome_note as string | null) ?? null,
       })),
       emails: (emailsByTask.get(approval.previous_task_id ?? "") ?? []).map(presentEmailRow),
+      image_selects: imageSelectsByTask.get(approval.previous_task_id ?? "") ?? [],
       files: ((files.data ?? []) as { id: string; name: string; content_type: string; size_bytes: number; step_position: number | null; loop_run_id: string }[]).filter(
         (file) => file.loop_run_id === approval.loop_run_id && (approval.step_position == null || file.step_position == null || file.step_position < approval.step_position),
       ),
@@ -1640,6 +1660,9 @@ export async function approveLoopApproval(input: {
     }
     if (previous && asKind(previous.expected_output) === "emails") {
       await assertEmailsDecided(input.workspaceId, previous.id);
+    }
+    if (previous && asKind(previous.expected_output) === "image_selects") {
+      await assertImageSelectsApproved(input.workspaceId, previous.id);
     }
   }
   const gate = steps.find((step) => step.position === approval.step_position);
@@ -1848,6 +1871,7 @@ export async function loopClaimExtras(task: Task) {
     open_comments: comments.filter((comment) => comment.open).length,
     rework_notes: reworkRows.filter((row) => row.step_position === task.stage_index),
     rework_count: reworkRows.filter((row) => row.step_position === task.stage_index).length,
+    image_select_feedback: task.loop_run_id ? await imageSelectFeedbackForRun(task.workspace_id, task.loop_run_id) : [],
     expected_output: asKind(task.expected_output ?? "brief"),
     output_spec: normalizeSpec(asKind(task.expected_output ?? "brief"), task.output_spec),
     previous_output: previous,
