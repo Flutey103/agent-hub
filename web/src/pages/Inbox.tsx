@@ -957,6 +957,7 @@ function ApprovalCard({
     step_title?: string | null
     review_mode?: "approval" | "read" | null
     can_request_rework?: boolean
+    can_decide?: boolean
     review?: { approved: number; total: number; pending: string[]; label: string; complete: boolean } | null
   }
   agentName: string | null
@@ -975,6 +976,7 @@ function ApprovalCard({
   const [people, setPeople] = useState<ReviewContact[]>(approval.contacts ?? [])
   const [drafts, setDrafts] = useState<ReviewEmail[]>(approval.emails ?? [])
   const checklist = approval.expected_output === "checklist" || ((approval.checklist?.length ?? 0) > 0 && approval.expected_output !== "contacts" && approval.expected_output !== "emails")
+  const canDecide = approval.can_decide !== false
   const emailsReview = approval.expected_output === "emails" || (approval.emails?.length ?? 0) > 0
   const contactsReview = !emailsReview && (approval.expected_output === "contacts" || (approval.contacts?.length ?? 0) > 0)
   const readOnly = approval.review_mode === "read" && !contactsReview && !emailsReview
@@ -1057,14 +1059,15 @@ function ApprovalCard({
           <EmailDraftReview
             emails={drafts}
             busy={busy}
-            onDecide={(id, decision, edit) => {
+            reviewing={canDecide}
+            onDecide={canDecide ? (id, decision, edit) => {
               setDrafts((current) => current.map((item) => item.id === id ? { ...item, ...edit, decision, status: decision === "accepted" ? "approved" as const : "rejected" as const, subject: edit?.subject ?? item.subject, body: edit?.body ?? item.body, to_name: edit?.to_name ?? item.to_name, to_email: edit?.to_email ?? item.to_email } : item))
               if (locked("Saving an email draft") || !approval.previous_task_id) return
               void serverPost(`/workspaces/${workspaceId}/tasks/${approval.previous_task_id}/emails`, { decisions: [{ id, decision, ...edit }] })
                 .then((saved) => { const body = saved as { emails?: ReviewEmail[] }; if (body.emails) setDrafts(body.emails) })
                 .catch((error: Error) => toast.error(error.message))
-            }}
-            onContinue={() => {
+            } : undefined}
+            onContinue={canDecide ? () => {
               if (locked("Finishing the review") || !approval.previous_task_id) {
                 onDone?.("Approved")
                 return
@@ -1083,7 +1086,7 @@ function ApprovalCard({
                 })
                 .catch((error: Error) => toast.error(error.message))
                 .finally(() => setBusy(false))
-            }}
+            } : undefined}
           />
         </div>
       ) : null}
@@ -1092,12 +1095,13 @@ function ApprovalCard({
           <ContactReview
             contacts={people}
             busy={busy}
-            onDecide={(id, decision, note) => {
+            mode={canDecide ? "review" : "handoff"}
+            onDecide={canDecide ? (id, decision, note) => {
               setPeople((current) => current.map((contact) => contact.id === id ? { ...contact, decision, decision_note: decision === "rejected" ? note ?? null : null } : contact))
               if (locked("Saving a contact") || !approval.previous_task_id) return
               void serverPost(`/workspaces/${workspaceId}/tasks/${approval.previous_task_id}/contacts`, { decisions: [{ id, decision, note }] }).catch((error: Error) => toast.error(error.message))
-            }}
-            onContinue={() => {
+            } : undefined}
+            onContinue={canDecide ? () => {
               if (locked("Finishing the review") || !approval.previous_task_id) {
                 onDone?.("Approved")
                 return
@@ -1116,7 +1120,7 @@ function ApprovalCard({
                 })
                 .catch((error: Error) => toast.error(error.message))
                 .finally(() => setBusy(false))
-            }}
+            } : undefined}
           />
         </div>
       ) : null}

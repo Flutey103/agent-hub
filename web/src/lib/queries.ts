@@ -233,9 +233,9 @@ export function useTaskContacts(taskId: string | undefined) {
     queryKey: ["task-contacts", workspaceId, taskId, demo],
     enabled: !!taskId,
     queryFn: async () => {
-      if (demo) return taskId === "task-contacts" && inDemoWorkspace(workspaceId) ? demoTaskContacts : []
-      const body = await serverSend<{ contacts: typeof demoTaskContacts }>("GET", `/workspaces/${workspaceId}/tasks/${taskId}/contacts`)
-      return body.contacts
+      if (demo) return { contacts: taskId === "task-contacts" && inDemoWorkspace(workspaceId) ? demoTaskContacts : [], canDecide: true }
+      const body = await serverSend<{ contacts: typeof demoTaskContacts; can_decide?: boolean }>("GET", `/workspaces/${workspaceId}/tasks/${taskId}/contacts`)
+      return { contacts: body.contacts, canDecide: body.can_decide !== false }
     },
   })
 }
@@ -246,8 +246,8 @@ export function useTaskEmails(taskId: string | undefined) {
     queryKey: ["task-emails", workspaceId, taskId, demo],
     enabled: !!taskId && !demo,
     queryFn: async () => {
-      const body = await serverSend<{ emails: { id: string; to_name: string; to_email: string; subject: string; body: string }[] }>("GET", `/workspaces/${workspaceId}/tasks/${taskId}/emails`)
-      return body.emails
+      const body = await serverSend<{ emails: { id: string; to_name: string; to_email: string; subject: string; body: string }[]; can_decide?: boolean }>("GET", `/workspaces/${workspaceId}/tasks/${taskId}/emails`)
+      return { emails: body.emails, canDecide: body.can_decide !== false }
     },
   })
 }

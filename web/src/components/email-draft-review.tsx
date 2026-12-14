@@ -49,11 +49,13 @@ export function EmailDraftReview({
   onDecide,
   onContinue,
   busy = false,
+  reviewing = true,
 }: {
   emails: ReviewEmail[]
   onDecide?: (id: string, decision: "accepted" | "rejected", edit?: EmailEdit) => void
   onContinue?: () => void
   busy?: boolean
+  reviewing?: boolean
 }) {
   const [editing, setEditing] = useState<string | null>(null)
   const [draftEdit, setDraftEdit] = useState({ toName: "", toEmail: "", cc: "", subject: "", body: "", thread: "" })
@@ -95,10 +97,12 @@ export function EmailDraftReview({
         <span className="rounded-full border px-2 py-1">Rejected {counts.rejected}</span>
         <span className="rounded-full border px-2 py-1">Pending {counts.pending}</span>
       </div>
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <Button type="button" variant="outline" className="w-full sm:w-auto" disabled={busy} onClick={() => emails.filter((item) => statusOf(item) === "pending").forEach((item) => onDecide?.(item.id, "accepted"))}>Approve all</Button>
-        <Button type="button" variant="outline" className="w-full sm:w-auto" disabled={busy} onClick={() => emails.filter((item) => statusOf(item) === "pending").forEach((item) => onDecide?.(item.id, "rejected"))}>Reject all</Button>
-      </div>
+      {reviewing ? (
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <Button type="button" variant="outline" className="w-full sm:w-auto" disabled={busy} onClick={() => emails.filter((item) => statusOf(item) === "pending").forEach((item) => onDecide?.(item.id, "accepted"))}>Approve all</Button>
+          <Button type="button" variant="outline" className="w-full sm:w-auto" disabled={busy} onClick={() => emails.filter((item) => statusOf(item) === "pending").forEach((item) => onDecide?.(item.id, "rejected"))}>Reject all</Button>
+        </div>
+      ) : <p className="text-sm text-muted-foreground">Only an assigned reviewer can approve, reject, or edit these.</p>}
       <ul className="space-y-3">
         {emails.map((item) => {
           const status = statusOf(item)
@@ -134,7 +138,7 @@ export function EmailDraftReview({
                   {item.send_note ? <p className="text-xs text-muted-foreground">{item.send_note}</p> : null}
                 </div>
               )}
-              {!open && status !== "sent" ? (
+              {reviewing && !open && status !== "sent" ? (
                 <div className="flex flex-col gap-2 sm:flex-row">
                   <Button type="button" className="w-full sm:w-auto" variant={status === "approved" ? "default" : "outline"} disabled={busy} onClick={() => onDecide?.(item.id, "accepted")}>Approve</Button>
                   <Button type="button" className="w-full sm:w-auto" variant={status === "rejected" ? "default" : "outline"} disabled={busy} onClick={() => onDecide?.(item.id, "rejected")}>Reject</Button>
@@ -145,9 +149,11 @@ export function EmailDraftReview({
           )
         })}
       </ul>
-      <Button type="button" className="w-full sm:w-auto" disabled={busy || emails.length === 0} onClick={() => onContinue?.()}>
-        {counts.pending ? "Continue" : "Finish review"}
-      </Button>
+      {reviewing ? (
+        <Button type="button" className="w-full sm:w-auto" disabled={busy || emails.length === 0} onClick={() => onContinue?.()}>
+          {counts.pending ? "Continue" : "Finish review"}
+        </Button>
+      ) : null}
     </div>
   )
 }
