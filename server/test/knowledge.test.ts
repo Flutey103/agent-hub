@@ -202,17 +202,18 @@ test("the activity page is not in the navigation", () => {
   assert.equal(app.includes("ActivityPage"), false);
 });
 
-test("the knowledge page offers add document on the library, not only in older notes", () => {
+test("the knowledge page offers add document and does not show older notes", () => {
   const source = readFileSync(new URL("../../web/src/pages/Knowledge.tsx", import.meta.url), "utf8");
-  const library = source.slice(0, source.indexOf("function DocumentsScreen"));
-  assert.match(library, /Add document/);
-  assert.match(library, /Upload a file/);
-  assert.match(library, /Write Markdown/);
-  assert.match(library, /\/knowledge\/upload/);
-  assert.match(library, /\/knowledge`/);
-  assert.equal(library.includes("from(\"artifacts\")"), false);
-  assert.equal(library.includes('label: "Facts"'), false);
-  assert.match(library, /General/);
+  assert.match(source, /Add document/);
+  assert.match(source, /Upload a file/);
+  assert.match(source, /Write Markdown/);
+  assert.match(source, /\/knowledge\/upload/);
+  assert.match(source, /\/knowledge`/);
+  assert.equal(source.includes("Older notes"), false);
+  assert.equal(source.includes("function DocumentsScreen"), false);
+  assert.equal(source.includes("from(\"artifacts\")"), false);
+  assert.equal(source.includes('label: "Facts"'), false);
+  assert.match(source, /General/);
   const general = readFileSync(new URL("../../web/src/components/general-sections.tsx", import.meta.url), "utf8");
   const templates = readFileSync(new URL("../../shared/knowledge.ts", import.meta.url), "utf8");
   assert.match(general, /GENERAL_TEMPLATES/);

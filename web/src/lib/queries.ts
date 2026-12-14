@@ -325,19 +325,6 @@ export function useDesignSystems() {
   })
 }
 
-export function useArtifacts() {
-  const { workspaceId, demo } = useWorkspace()
-  return useQuery({
-    queryKey: ["artifacts", workspaceId, demo],
-    queryFn: () =>
-      demo
-        ? inDemoWorkspace(workspaceId)
-          ? demoArtifacts
-          : []
-        : rows<Artifact>(supabase.from("artifacts").select("*").eq("workspace_id", workspaceId).order("created_at", { ascending: false }).limit(300)),
-  })
-}
-
 export function useArtifactsByIds(ids: string[]) {
   const { workspaceId, demo } = useWorkspace()
   return useQuery({
