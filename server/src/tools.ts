@@ -104,17 +104,27 @@ export const tools: ToolDef[] = [
   {
     name: "complete_task",
     description:
-      "Finish a task you hold and write a handoff note. The summary is what the person reads. Use outcome failed if it cannot be done and the task goes to the human inbox. For review tasks, set verdict. A system_capability_sync task is finished by report_capabilities. Pass that same JSON as the summary only when report_capabilities is unavailable. A design_system_share task is finished by upsert_design_system. Pass that same JSON as the summary only when upsert_design_system is unavailable. A loop step set to progress (Just complete and progress) is finished here. The output is saved, the loop moves on, and nobody is notified.",
+      "Finish a task you hold and write a handoff note. The summary is the full handoff for the next step. Also pass inbox_summary: a short plain summary of what you did, a few sentences and no markdown. That text is the email in the person's inbox. Leave inbox_summary out only when you have nothing new to tell them; the full summary is then shortened. Use outcome failed if it cannot be done and the task goes to the human inbox. For review tasks, set verdict. A system_capability_sync task is finished by report_capabilities. Pass that same JSON as the summary only when report_capabilities is unavailable. A design_system_share task is finished by upsert_design_system. Pass that same JSON as the summary only when upsert_design_system is unavailable. A loop step set to progress (Just complete and progress) is finished here. The output is saved, the loop moves on, and nobody is notified.",
     shape: {
       task_id: uuid,
-      summary: z.string().min(1).describe("What you did and what the next agent needs to know"),
+      summary: z.string().min(1).describe("Full handoff for the next step. Not the short inbox email."),
+      inbox_summary: z.string().max(400).optional().describe("Short plain summary of what you did for this task. A few sentences, no markdown. This is what the person reads in their inbox."),
       decisions: z.array(z.string()).optional(),
       open_questions: z.array(z.string()).optional(),
       suggested_next: z.string().optional(),
       outcome: z.enum(["done", "failed"]).optional(),
       verdict: z.enum(["approved", "changes_requested"]).optional().describe("Only for review tasks"),
     },
-    run: (agent, input) => hub.completeTask(agent, input as never),
+    run: (agent, input) => hub.completeTask(agent, {
+      task_id: String(input.task_id),
+      summary: String(input.summary),
+      decisions: Array.isArray(input.decisions) ? input.decisions.map(String) : undefined,
+      open_questions: Array.isArray(input.open_questions) ? input.open_questions.map(String) : undefined,
+      suggested_next: typeof input.suggested_next === "string" ? input.suggested_next : undefined,
+      outcome: input.outcome === "failed" ? "failed" : input.outcome === "done" ? "done" : undefined,
+      verdict: input.verdict === "approved" || input.verdict === "changes_requested" ? input.verdict : undefined,
+      inbox_summary: typeof input.inbox_summary === "string" ? input.inbox_summary : null,
+    }),
   },
   {
     name: "report_capabilities",
@@ -631,9 +641,10 @@ export const tools: ToolDef[] = [
   {
     name: "put_loop_emails",
     description:
-      "Send the email drafts for the emails step you hold. Each draft needs to_name, to_email, subject, and body. cc is an optional list of { name?, email }. in_reply_to is an optional thread id. reason says which contact or inbound email this answers. Invalid rows are rejected and not stored. A person then approves, rejects, or edits each draft. Agent Hub does not send email. The next step receives only the approved text. Send that text later from your own Gmail or Outlook account. JSON shape: { task_id, emails: [{ to_name, to_email, cc?: [{ name?, email }], subject, body, in_reply_to?, reason? }] }.",
+      "Send the email drafts for the emails step you hold. Each draft needs to_name, to_email, subject, and body. cc is an optional list of { name?, email }. in_reply_to is an optional thread id. reason says which contact or inbound email this answers. Also pass inbox_summary: a short plain summary of what you did for this task, a few sentences and no markdown. That text is the email the person reads in their inbox. Invalid rows are rejected and not stored. A person then approves, rejects, or edits each draft. Agent Hub does not send email. The next step receives only the approved text. Send that text later from your own Gmail or Outlook account. JSON shape: { task_id, inbox_summary?, emails: [{ to_name, to_email, cc?: [{ name?, email }], subject, body, in_reply_to?, reason? }] }.",
     shape: {
       task_id: uuid,
+      inbox_summary: z.string().max(400).optional().describe("Short plain summary of what you did for this task. A few sentences, no markdown. This is what the person reads in their inbox with the drafts."),
       emails: z.array(z.object({
         to_name: z.string().min(1).max(200),
         to_email: z.string().min(3).max(200),
@@ -644,14 +655,15 @@ export const tools: ToolDef[] = [
         reason: z.string().max(2000).optional(),
       })).min(1).max(25),
     },
-    run: (agent, input) => putLoopEmails(agent, { task_id: String(input.task_id), emails: input.emails as EmailDraft[] }),
+    run: (agent, input) => putLoopEmails(agent, { task_id: String(input.task_id), emails: input.emails as EmailDraft[], inbox_summary: typeof input.inbox_summary === "string" ? input.inbox_summary : null }),
   },
   {
     name: "put_task_emails",
     description:
-      "Send the email drafts for a standalone task whose response type is emails. Do not use this for a loop step; that step uses put_loop_emails. Each draft needs to_name, to_email, subject, and body. A person approves, rejects, or edits each one. Agent Hub does not send email. JSON shape: { task_id, emails: [{ to_name, to_email, cc?: [{ name?, email }], subject, body, in_reply_to?, reason? }] }.",
+      "Send the email drafts for a standalone task whose response type is emails. Do not use this for a loop step; that step uses put_loop_emails. Each draft needs to_name, to_email, subject, and body. Also pass inbox_summary: a short plain summary of what you did, a few sentences and no markdown. That text is what the person reads in their inbox. A person approves, rejects, or edits each draft. Agent Hub does not send email. JSON shape: { task_id, inbox_summary?, emails: [{ to_name, to_email, cc?: [{ name?, email }], subject, body, in_reply_to?, reason? }] }.",
     shape: {
       task_id: uuid,
+      inbox_summary: z.string().max(400).optional().describe("Short plain summary of what you did for this task. A few sentences, no markdown. This is what the person reads in their inbox with the drafts."),
       emails: z.array(z.object({
         to_name: z.string().min(1).max(200),
         to_email: z.string().min(3).max(200),
@@ -662,7 +674,7 @@ export const tools: ToolDef[] = [
         reason: z.string().max(2000).optional(),
       })).min(1).max(25),
     },
-    run: (agent, input) => putTaskEmails(agent, { task_id: String(input.task_id), emails: input.emails as EmailDraft[] }),
+    run: (agent, input) => putTaskEmails(agent, { task_id: String(input.task_id), emails: input.emails as EmailDraft[], inbox_summary: typeof input.inbox_summary === "string" ? input.inbox_summary : null }),
   },
   {
     name: "list_approved_emails",
@@ -753,14 +765,15 @@ export const tools: ToolDef[] = [
   {
     name: "submit_for_approval",
     description:
-      "Finish the loop step you hold when the next step is a person's approval. The summary is the message in their inbox, together with the files you attached with put_loop_file and the files from earlier steps. Do not use this for ordinary tasks. If the next step is not an approval, use complete_task. A step set to Just complete and progress uses complete_task. That finish setting does not open an approval.",
+      "Finish the loop step you hold when the next step is a person's approval. The summary is the full handoff. Also pass inbox_summary: a short plain summary of what you did, a few sentences and no markdown. That text is the email in the person's inbox, together with the files you attached with put_loop_file. Do not use this for ordinary tasks. If the next step is not an approval, use complete_task. A step set to Just complete and progress uses complete_task. That finish setting does not open an approval.",
     shape: {
       task_id: uuid,
-      summary: z.string().min(1).max(8000).describe("What the person should read before they approve or send the work back"),
+      summary: z.string().min(1).max(8000).describe("Full handoff. Not the short inbox email."),
+      inbox_summary: z.string().max(400).optional().describe("Short plain summary of what you did for this task. A few sentences, no markdown. This is what the person reads in their inbox."),
     },
     run: async (agent, input) => {
       await submitLoopForApproval(agent, { task_id: String(input.task_id), summary: String(input.summary) });
-      return hub.completeTask(agent, { task_id: String(input.task_id), summary: String(input.summary), outcome: "done" });
+      return hub.completeTask(agent, { task_id: String(input.task_id), summary: String(input.summary), outcome: "done", inbox_summary: typeof input.inbox_summary === "string" ? input.inbox_summary : null });
     },
   },
   {

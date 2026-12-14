@@ -214,7 +214,11 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
   const runs = await db.from("loop_runs").select("id, loop_id").eq("workspace_id", workspaceId);
   if (runs.error) throw new HubError(runs.error.message, 500);
   const runLoop = new Map(((runs.data ?? []) as { id: string; loop_id?: string }[]).map((run) => [run.id, run.loop_id || null]));
-  const tasks = await db.from("tasks").select("id, title, brief, result_summary, status, system_kind, review_mode, assignee_agent_id, completed_by_agent_id, loop_run_id, stage_index, updated_at, created_at, requires_review, archived_at, abandoned_count, expected_output, created_by, owner_scope_user_id, last_release_reason, scheduled_for").eq("workspace_id", workspaceId);
+  const taskColumns = "id, title, brief, result_summary, status, system_kind, review_mode, assignee_agent_id, completed_by_agent_id, loop_run_id, stage_index, updated_at, created_at, requires_review, archived_at, abandoned_count, expected_output, created_by, owner_scope_user_id, last_release_reason, scheduled_for";
+  const withSummary = await db.from("tasks").select(`${taskColumns}, inbox_summary`).eq("workspace_id", workspaceId);
+  const tasks = withSummary.error && /inbox_summary|does not exist|schema cache/i.test(withSummary.error.message)
+    ? await db.from("tasks").select(taskColumns).eq("workspace_id", workspaceId)
+    : withSummary;
   if (tasks.error) throw new HubError(tasks.error.message, 500);
   const taskRows = ((tasks.data ?? []) as Record<string, unknown>[]).filter((task) => !task.archived_at);
   const approvals = await db.from("loop_approvals").select("id, loop_id, status, summary, created_at, resolved_at, agent_id, previous_task_id").eq("workspace_id", workspaceId);
@@ -250,7 +254,7 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
   const stepStages = new Set(taskRows.filter((task) => task.system_kind !== "loop_delivery" && stageKey(task) && (task.status === "done" || task.status === "awaiting_human" || (task.status === "in_review" && task.requires_review))).map((task) => stageKey(task) as string));
   const copyFor = (task: Record<string, unknown>) => {
     const loopId = runLoop.get(String(task.loop_run_id || "")) || null;
-    const source = String(task.result_summary || task.brief || "").trim();
+    const source = String(task.inbox_summary || task.result_summary || task.brief || "").trim();
     const href = source ? inboxOutputHref({ taskId: String(task.id || "") }) : null;
     return { loopId, body: inboxMessageBody(source, href, { link: Boolean(href) }) };
   };

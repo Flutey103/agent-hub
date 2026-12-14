@@ -15,6 +15,7 @@ import { appendRecordedFact, approvedKnowledge, knowledgeForClaim } from "./know
 import { upsertDesignSystem } from "./design-systems.js";
 import { noteLoopPickup } from "./loop-service.js";
 import { advanceLoop, assertLoopOutput, assertLoopTaskClaimable, failLastLoopStep, loopClaimExtras, startDueLoops } from "./loops.js";
+import { cleanInboxSummary } from "../../shared/inbox-summary.js";
 import { OUTPUT_EXPECTATION, asKind } from "../../shared/loop-output.js";
 import { taskReturnExpectation } from "../../shared/task-return.js";
 import type { Agent, Artifact, Task } from "./types.js";
@@ -332,6 +333,14 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
   }, loopDesign);
 }
 
+function readInboxSummary(value: unknown): string | null {
+  try {
+    return cleanInboxSummary(value);
+  } catch (error) {
+    throw new HubError(error instanceof Error ? error.message : "The inbox summary is not valid", 400);
+  }
+}
+
 function taskListPreview(brief: string, expected: string | null | undefined, loop: boolean): string {
   if (!loop && asKind(expected) !== "brief" && !brief.includes("Expected output:")) {
     return `${taskReturnExpectation(asKind(expected))}\n${brief}`.slice(0, 800);
@@ -429,6 +438,7 @@ export async function completeTask(
     suggested_next?: string;
     outcome?: "done" | "failed";
     verdict?: "approved" | "changes_requested";
+    inbox_summary?: string | null;
   },
 ) {
   const workspaceId = workspaceOf(agent);
@@ -437,6 +447,11 @@ export async function completeTask(
   if (!existing.data) throw new HubError("Task not found. Old board tasks are copied into tasks by the unify migration.", 404);
   const task = await getTaskOwned(agent, input.task_id);
   if (task.status !== "claimed") throw new HubError(`Task is ${task.status}, not claimed`, 409);
+  const inboxNote = readInboxSummary(input.inbox_summary);
+  if (inboxNote) {
+    const noted = await db.from("tasks").update({ inbox_summary: inboxNote }).eq("id", task.id).eq("workspace_id", workspaceId);
+    if (noted.error) throw new HubError(noted.error.message, 500);
+  }
   if ((input.outcome ?? "done") !== "failed" && task.loop_run_id) await assertLoopOutput(task, input.summary);
   if (task.system_kind === "system_capability_sync") {
     let raw: unknown = input.summary;

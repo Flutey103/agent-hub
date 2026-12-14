@@ -36,6 +36,17 @@ export function stripInboxMarkdown(source: string): string {
     .trim()
 }
 
+/** A short plain note for the inbox. Null when the agent did not send one. */
+export function cleanInboxSummary(value: unknown): string | null {
+  if (value == null || value === "") return null
+  if (typeof value !== "string") throw new Error("The inbox summary must be plain text.")
+  const text = value.replace(/\s+/g, " ").trim()
+  if (!text) return null
+  if (text.length > 400) throw new Error("The inbox summary must be a short plain note, at most 400 characters.")
+  if (/[#*_`[\]]/.test(text)) throw new Error("The inbox summary must be plain sentences, without markdown.")
+  return text
+}
+
 export function inboxWordCount(source: string): number {
   const plain = stripInboxMarkdown(source)
   return plain ? plain.split(/\s+/).length : 0
