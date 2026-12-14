@@ -617,6 +617,7 @@ export async function deliverFinishedRun(loop: Loop, run: LoopRun, taskId: strin
     : null;
   const agentName = agent?.name?.trim() || "Your assistant";
   const summary = finished?.result_summary?.trim() || "";
+  const inboxSummary = (finished as { inbox_summary?: string | null } | null)?.inbox_summary?.trim() || null;
   const outcome = summary || "The last step did not leave a written summary. The files are attached.";
   const title = status === "done" ? `${loop.name}: finished` : `${loop.name}: stopped`;
   const opening = status === "done"
@@ -639,6 +640,7 @@ export async function deliverFinishedRun(loop: Loop, run: LoopRun, taskId: strin
       loop_run_id: run.id,
       stage_index: finished?.stage_index ?? last?.position ?? run.current_stage,
       result_summary: summary,
+      inbox_summary: inboxSummary,
       completed_by_agent_id: agentId,
       input_artifact_ids: [],
       output_artifact_ids: [],

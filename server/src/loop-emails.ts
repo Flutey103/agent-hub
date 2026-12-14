@@ -1,3 +1,4 @@
+import { cleanInboxSummary } from "../../shared/inbox-summary.js";
 import {
   emailDraftStatus,
   normalizeEmailDraft,
@@ -150,7 +151,15 @@ function sameDraft(left: StoredEmail, draft: NormalizedEmail): boolean {
   return left.to_email === draft.to_email && left.subject.toLowerCase() === draft.subject.toLowerCase();
 }
 
-async function storeDrafts(agent: Agent, task: Task, drafts: EmailDraft[], loopId: string | null) {
+function readInboxSummary(value: unknown): string | null {
+  try {
+    return cleanInboxSummary(value);
+  } catch (error) {
+    throw new HubError(error instanceof Error ? error.message : "The inbox summary is not valid", 400);
+  }
+}
+
+async function storeDrafts(agent: Agent, task: Task, drafts: EmailDraft[], loopId: string | null, inboxSummary: string | null) {
   const { errors, accepted } = collectDrafts(drafts);
   const existing = task.loop_run_id ? await emailsForRun(agent.workspace_id!, task.loop_run_id) : await emailsForTask(agent.workspace_id!, task.id);
   const stored: StoredEmail[] = [];
@@ -181,17 +190,21 @@ async function storeDrafts(agent: Agent, task: Task, drafts: EmailDraft[], loopI
   if (!stored.length) {
     throw new HubError(errors.map((error) => `${error.index + 1}. ${error.email || "draft"}: ${error.message}`).join("\n") || "No email drafts were saved.", 400);
   }
-  return { task_id: task.id, stored: stored.length, emails: stored.map(shown), errors };
+  if (inboxSummary) {
+    const noted = await db.from("tasks").update({ inbox_summary: inboxSummary }).eq("id", task.id).eq("workspace_id", agent.workspace_id);
+    if (noted.error) throw new HubError(noted.error.message, 500);
+  }
+  return { task_id: task.id, stored: stored.length, emails: stored.map(shown), errors, inbox_summary: inboxSummary };
 }
 
-export async function putTaskEmails(agent: Agent, input: { task_id: string; emails: EmailDraft[] }) {
+export async function putTaskEmails(agent: Agent, input: { task_id: string; emails: EmailDraft[]; inbox_summary?: string | null }) {
   const task = await heldTask(agent, input.task_id);
   if (task.loop_run_id) throw new HubError("This is a loop step. Send the drafts with put_loop_emails.", 400);
   if (task.expected_output !== "emails") throw new HubError("You can send email drafts only for the emails task you hold", 403);
-  return storeDrafts(agent, task, input.emails, null);
+  return storeDrafts(agent, task, input.emails, null, readInboxSummary(input.inbox_summary));
 }
 
-export async function putLoopEmails(agent: Agent, input: { task_id: string; emails: EmailDraft[] }) {
+export async function putLoopEmails(agent: Agent, input: { task_id: string; emails: EmailDraft[]; inbox_summary?: string | null }) {
   const task = await heldTask(agent, input.task_id);
   if (!task.loop_run_id) throw new HubError("This task is not a loop step. Send the drafts with put_task_emails.", 400);
   if (task.expected_output !== "emails") throw new HubError("You can send email drafts only for the emails step you hold", 403);
@@ -199,7 +212,7 @@ export async function putLoopEmails(agent: Agent, input: { task_id: string; emai
   if (run.error) throw new HubError(run.error.message, 500);
   const loopId = (run.data as { loop_id?: string } | null)?.loop_id;
   if (!loopId) throw new HubError("You can send email drafts only for the emails step you hold", 403);
-  return storeDrafts(agent, task, input.emails, loopId);
+  return storeDrafts(agent, task, input.emails, loopId, readInboxSummary(input.inbox_summary));
 }
 
 export async function listTaskEmails(workspaceId: string, taskId: string): Promise<EmailHandoff[]> {
