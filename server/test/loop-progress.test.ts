@@ -66,7 +66,7 @@ test("just complete and progress is a finish setting, and new steps still defaul
   const option = COMPLETION_OPTIONS.find((item) => item.value === "progress");
   assert.equal(option?.label, "Just complete and progress");
   assert.match(option?.description ?? "", /moves on/);
-  const sql = readFileSync(new URL("../../supabase/migrations/20261214091000_loop_complete_and_progress.sql", import.meta.url), "utf8");
+  const sql = readFileSync(new URL("../../supabase/migrations/20261214094404_loop_complete_and_progress.sql", import.meta.url), "utf8");
   assert.match(sql, /completion_mode in \('approval', 'read', 'progress'\)/);
   assert.doesNotMatch(sql, /update\s+public\.loop_steps/i);
   assert.doesNotMatch(sql, /default 'progress'/);
