@@ -189,6 +189,12 @@ export async function emptyInboxTrash(userId: string, workspaceId: string) {
 
 interface Draft extends MailItem {}
 
+/** A finished image-selects step already has one approval message. Do not also mail the task summary. */
+export function imageSelectCoveredByApproval(task: { id?: unknown; expected_output?: unknown }, approvals: { previous_task_id?: unknown }[]): boolean {
+  if (task.expected_output !== "image_selects" || !task.id) return false;
+  return approvals.some((approval) => approval.previous_task_id === task.id);
+}
+
 async function collectInbox(userId: string, workspaceId: string, role: string): Promise<Draft[]> {
   const agents = await db.from("agents").select("id, name, owner_user_id, created_by").eq("workspace_id", workspaceId);
   if (agents.error) throw new HubError(agents.error.message, 500);
@@ -260,6 +266,7 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
   };
 
   const access = await loadApprovalAccess(workspaceId);
+  const approvalRows = (approvals.data ?? []) as { previous_task_id?: string | null }[];
   for (const task of taskRows.slice(0, 1000)) {
     const loopIdForTask = runLoop.get(String(task.loop_run_id || "")) || null;
     if (isParkedTask({ status: String(task.status || ""), scheduled_for: task.scheduled_for ? String(task.scheduled_for) : null, last_release_reason: task.last_release_reason ? String(task.last_release_reason) : null })) continue;
@@ -304,7 +311,8 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
       });
       continue;
     }
-    if (waiting || task.status === "done" || reopened) {
+    const coveredByImageApproval = imageSelectCoveredByApproval(task, approvalRows);
+    if ((waiting || task.status === "done" || reopened) && !coveredByImageApproval) {
       const stageMode = loopId && task.stage_index != null ? stepMode.get(`${loopId}:${Number(task.stage_index)}`) : null;
       if (task.status === "done" && !waiting && !reopened && isSilentProgress(stageMode)) continue;
       const copy = copyFor(task);

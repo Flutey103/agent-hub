@@ -29,7 +29,7 @@ export interface PreviousOutput {
   items: { title: string; body: string; note: string | null; edited_title?: string | null; edited_body?: string | null; images?: PickedImage[] }[]
   contacts: ContactHandoff[]
   emails: EmailHandoff[]
-  image_selects?: { id: string; text: string; url: string; alt: string; comment: string | null; status: "pending" | "approved" | "rework" }[]
+  image_selects?: { id: string; text: string; url: string; alt: string; comment: string | null; status: "pending" | "approved" | "rework"; selected?: boolean }[]
 }
 
 export const BRIEF_MIN = 8
@@ -347,7 +347,7 @@ export function formatPrevious(output: PreviousOutput): string {
   if (output.kind === "image_selects") {
     const rows = output.image_selects ?? []
     if (!rows.length) return "Previous output: no image selects were approved."
-    return `Previous output: the approved image selects.\n${rows.map((item) => `- ${item.text}${item.comment ? `\n  Comment: ${item.comment}` : ""}`).join("\n")}`
+    return `Previous output: the approved image selects. Use only these full-size images.\n${rows.map((item) => `- ${item.text}\n  Image: ${item.url}${item.comment ? `\n  Comment: ${item.comment}` : ""}`).join("\n")}`
   }
   if (output.kind === "emails") {
     if (!output.emails.length) return "Previous output: no email drafts were approved."

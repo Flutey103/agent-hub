@@ -10,6 +10,7 @@ export interface ReviewImageSelect {
   alt: string
   comment: string | null
   status: "pending" | "approved" | "rework"
+  selected?: boolean
 }
 
 export function ImageSelectReview({
@@ -23,21 +24,36 @@ export function ImageSelectReview({
   busy?: boolean
   reviewing?: boolean
   onRework?: (comments: { id: string; comment: string }[]) => void
-  onApprove?: () => void
+  onApprove?: (selectedIds: string[]) => void
 }) {
   const [comments, setComments] = useState<Record<string, string>>(() => Object.fromEntries(items.map((item) => [item.id, item.comment ?? ""])))
+  const [picked, setPicked] = useState<Record<string, boolean>>(() => Object.fromEntries(items.map((item) => [item.id, item.selected === true])))
   const [openId, setOpenId] = useState<string | null>(null)
   const open = items.find((item) => item.id === openId) ?? null
   const ready = items.some((item) => (comments[item.id] ?? "").trim())
+  const selectedIds = items.filter((item) => picked[item.id]).map((item) => item.id)
   return (
     <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">Check the images that should progress. Leave the others unchecked. A comment is sent back only for the images you write on.</p>
       <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {items.map((item) => (
           <li key={item.id} className="rounded-md border p-2">
-            <button type="button" className="block w-full overflow-hidden rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setOpenId(item.id)} aria-label={`Open image: ${item.alt || item.text}`}>
+            <button type="button" className="block w-full overflow-hidden rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setOpenId(item.id)} aria-label={`Open full image: ${item.alt || item.text}`}>
               <img src={item.url} alt={item.alt || item.text} className="aspect-square w-full object-cover" />
             </button>
             <p className="mt-2 whitespace-pre-wrap text-sm">{item.text}</p>
+            {reviewing ? (
+              <label className="mt-2 flex min-h-11 items-center gap-3 text-sm">
+                <input
+                  type="checkbox"
+                  className="size-5 shrink-0"
+                  checked={Boolean(picked[item.id])}
+                  onChange={(event) => setPicked((current) => ({ ...current, [item.id]: event.target.checked }))}
+                  aria-label={`Include ${item.text}`}
+                />
+                Include this one
+              </label>
+            ) : item.selected ? <p className="mt-2 text-sm text-muted-foreground">Included</p> : <p className="mt-2 text-sm text-muted-foreground">Not included</p>}
             {reviewing ? (
               <label className="mt-2 block text-sm">
                 Comment
@@ -53,9 +69,9 @@ export function ImageSelectReview({
             const comment = (comments[item.id] ?? "").trim()
             return comment ? [{ id: item.id, comment }] : []
           }))}>Submit rework ticket</Button>
-          <Button type="button" className="w-full" disabled={busy} onClick={() => onApprove?.()}>Approve</Button>
+          <Button type="button" className="w-full" disabled={busy || selectedIds.length === 0} onClick={() => onApprove?.(selectedIds)}>Approve selected</Button>
         </div>
-      ) : <p className="text-sm text-muted-foreground">Only an assigned reviewer can approve this set or send comments back.</p>}
+      ) : <p className="text-sm text-muted-foreground">Only an assigned reviewer can choose which images progress.</p>}
       <Dialog open={Boolean(open)} onOpenChange={(next) => !next && setOpenId(null)}>
         <DialogContent className="w-[min(100%-1.5rem,48rem)]">
           <DialogHeader>

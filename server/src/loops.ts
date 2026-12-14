@@ -825,7 +825,7 @@ async function previousOutput(task: Task): Promise<PreviousOutput> {
   }
   if (kind === "image_selects") {
     const imageSelects = await listTaskImageSelects(task.workspace_id, task.id);
-    return { kind, text: task.result_summary, files: [], items: [], contacts: [], emails: [], image_selects: imageSelects.filter((row) => row.status === "approved") };
+    return { kind, text: task.result_summary, files: [], items: [], contacts: [], emails: [], image_selects: imageSelects.filter((row) => row.status === "approved").map((row) => ({ ...row, selected: true })) };
   }
   if (kind === "checklist") {
     const items = await db.from("loop_checklist_items").select("id, title, body, edited_title, edited_body, note, selected").eq("task_id", task.id).eq("workspace_id", task.workspace_id);
@@ -1111,7 +1111,10 @@ async function openAgentStep(
 
 async function openApproval(loop: Loop, run: LoopRun, step: LoopStepRow, from: Task | null, reviewMode: CompletionMode = "approval"): Promise<string> {
   const reviewNote = typeof step.output_spec?.review_note === "string" ? step.output_spec.review_note.trim() : "";
-  const summary = [from?.result_summary?.trim(), reviewNote].filter(Boolean).join("\n\n") || step.instructions.trim() || "Please review this step.";
+  const written = from?.expected_output === "image_selects"
+    ? ((from as { inbox_summary?: string | null }).inbox_summary?.trim() || from.result_summary?.trim())
+    : from?.result_summary?.trim();
+  const summary = [written, reviewNote].filter(Boolean).join("\n\n") || step.instructions.trim() || "Please review this step.";
   const row = must(
     await db
       .from("loop_approvals")
@@ -1851,7 +1854,7 @@ export async function loopClaimExtras(task: Task) {
     const picks = previous?.kind === "checklist" && previous.items.length ? `These picked items are the input for this step.\n${formatPrevious(previous)}` : "";
     const attached = await loopDesignSystemId(task.workspace_id, run.loop_id);
     const approvedEmails = previous?.kind === "emails" ? previous.emails : await approvedEmailsBefore(task);
-    return { kind: "loop_step" as const, step_index: task.stage_index, instructions: [task.brief, picks].filter(Boolean).join("\n\n"), next_is_approval: false, completion_mode: "read" as const, design_system_id: attached, earlier: [], files: signedBare, comments, open_comments: comments.filter((comment) => comment.open).length, rework_notes: [], rework_count: 0, previous_output: previous, accepted_contacts: previous?.kind === "contacts" ? previous.contacts : [], approved_emails: approvedEmails };
+    return { kind: "loop_step" as const, step_index: task.stage_index, instructions: [task.brief, picks].filter(Boolean).join("\n\n"), next_is_approval: false, completion_mode: "read" as const, design_system_id: attached, earlier: [], files: signedBare, comments, open_comments: comments.filter((comment) => comment.open).length, rework_notes: [], rework_count: 0, image_select_feedback: task.loop_run_id ? await imageSelectFeedbackForRun(task.workspace_id, task.loop_run_id) : [], approved_image_selects: task.loop_run_id ? await approvedImageSelectsForRun(task.workspace_id, task.loop_run_id) : [], previous_output: previous, accepted_contacts: previous?.kind === "contacts" ? previous.contacts : [], approved_emails: approvedEmails };
   }
   const next = steps.find((step) => step.position === (task.stage_index ?? 0) + 1);
   const earlier = await earlierNotes(task.workspace_id, run.id);
@@ -1886,6 +1889,7 @@ export async function loopClaimExtras(task: Task) {
     rework_notes: reworkRows.filter((row) => row.step_position === task.stage_index),
     rework_count: reworkRows.filter((row) => row.step_position === task.stage_index).length,
     image_select_feedback: task.loop_run_id ? await imageSelectFeedbackForRun(task.workspace_id, task.loop_run_id) : [],
+    approved_image_selects: task.loop_run_id ? await approvedImageSelectsForRun(task.workspace_id, task.loop_run_id) : [],
     expected_output: asKind(task.expected_output ?? "brief"),
     output_spec: normalizeSpec(asKind(task.expected_output ?? "brief"), task.output_spec),
     previous_output: previous,

@@ -839,7 +839,8 @@ api.post("/workspaces/:workspaceId/tasks/:taskId/image-selects", async (c) => {
   const workspaceId = c.req.param("workspaceId");
   try {
     if (body.action === "approve") {
-      return c.json({ items: await approveImageSelects({ userId: user.id, workspaceId, taskId }) });
+      const selectedIds = Array.isArray(body.selected) ? body.selected.filter((id): id is string => typeof id === "string") : [];
+      return c.json({ items: await approveImageSelects({ userId: user.id, workspaceId, taskId, selectedIds }) });
     }
     const comments = Array.isArray(body.comments)
       ? body.comments.flatMap((item) => {
