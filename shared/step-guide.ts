@@ -17,7 +17,7 @@ export type StepStage = keyof typeof STEP_STAGE_HEADINGS
 const ORDER: StepStage[] = ["title", "instructions", "agent", "format", "document", "action", "review", "extras"]
 
 export function formatForcesApproval(output: string | null | undefined): boolean {
-  return output === "emails" || output === "contacts" || output === "checklist"
+  return output === "emails" || output === "contacts" || output === "checklist" || output === "image_selects"
 }
 
 /** Brief, PDF, Word, and CSV leave a file or written result that can be saved. Checklist, contacts, and email drafts do not. */
@@ -29,6 +29,7 @@ export function forcedActionReason(output: string | null | undefined): string {
   if (output === "contacts") return "Contacts always need review before anything happens with them."
   if (output === "emails") return "Email drafts always need review before anything happens with them."
   if (output === "checklist") return "A checklist always needs review before anything happens with them."
+  if (output === "image_selects") return "Image selects always need review before anything happens with them."
   return "This response always needs review before anything happens with it."
 }
 

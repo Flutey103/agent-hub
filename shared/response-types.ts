@@ -78,6 +78,17 @@ export const RESPONSE_TYPES = [
     review: "emails",
     export: "none",
   },
+  {
+    id: "image_selects",
+    label: "Image Selects",
+    blurb: "A set of images with the text that goes with each one. A person can comment on an item and send those comments back, or approve the set.",
+    loopExpectation: "Expected output: image selects. Send them with put_loop_image_selects. Each item needs text and an image (PNG, JPEG, WebP, or GIF, 5 MB). A person reviews the set, can comment on an item, and either approves the set or sends the comments back as a rework ticket.",
+    taskExpectation: "Expected output: image selects. Send them with put_task_image_selects. Each item needs text and an image. A person reviews the set.",
+    loopTool: "put_loop_image_selects",
+    taskTool: "put_task_image_selects",
+    review: "images",
+    export: "none",
+  },
 ] as const
 
 export type ResponseTypeId = (typeof RESPONSE_TYPES)[number]["id"]

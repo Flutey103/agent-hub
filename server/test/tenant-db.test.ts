@@ -89,7 +89,8 @@ async function database(): Promise<PGlite> {
     "supabase/migrations/20261214125848_email_drafts.sql",
     "supabase/migrations/20261214135327_inbox_summary.sql",
     "supabase/migrations/20261214162706_loop_step_stage_done.sql",
-    "supabase/migrations/20261214163800_loop_step_document_stage.sql",
+    "supabase/migrations/20261214164643_loop_step_document_stage.sql",
+    "supabase/migrations/20261214170000_image_selects.sql",
   ]) {
     await db.exec(readFileSync(resolve(root, file), "utf8"));
   }
@@ -781,6 +782,13 @@ test("an email drafts step cannot skip approval", { timeout: 120_000 }, async ()
     [workspace.rows[0].id, loop.rows[0].id],
   );
   assert.equal(saved.rows[0].completion_mode, "approval");
+  await assert.rejects(
+    () => db.query(
+      "insert into loop_steps (workspace_id, loop_id, position, kind, title, expected_output, completion_mode) values ($1, $2, 1, 'agent', 'Pick the posts', 'image_selects', 'read')",
+      [workspace.rows[0].id, loop.rows[0].id],
+    ),
+    (error: unknown) => error instanceof Error && /image_selects_need_approval|check constraint/i.test(error.message),
+  );
   await db.close();
 });
 

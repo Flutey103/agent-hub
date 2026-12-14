@@ -465,8 +465,8 @@ export default function WorkflowEditorPage() {
       ...step,
       expected_output: kind,
       output_spec: normalizeSpec(kind, step.output_spec),
-      completion_mode: kind === "contacts" || kind === "emails" || kind === "checklist" ? "approval" : step.completion_mode,
-      stage_done: kind === "contacts" || kind === "emails" || kind === "checklist" ? { ...step.stage_done, action: true } : step.stage_done,
+      completion_mode: kind === "contacts" || kind === "emails" || kind === "checklist" || kind === "image_selects" ? "approval" : step.completion_mode,
+      stage_done: kind === "contacts" || kind === "emails" || kind === "checklist" || kind === "image_selects" ? { ...step.stage_done, action: true } : step.stage_done,
     } : step)))
   }
 

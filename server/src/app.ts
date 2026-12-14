@@ -17,6 +17,7 @@ import { addFileComment, listFileComments, setCommentResolved } from "./file-com
 import { checklistImagesView } from "./checklist-images.js";
 import { listTaskContacts, saveContactDecisions } from "./loop-contacts.js";
 import { listTaskEmails, saveEmailDecisions } from "./loop-emails.js";
+import { approveImageSelects, listTaskImageSelects, saveImageSelectComments } from "./loop-image-selects.js";
 import { decisionAssignees, userCanDecide } from "./step-reviewers.js";
 import { listInboxReads, markInboxRead } from "./inbox-reads.js";
 import { deleteInboxItems, emptyInboxTrash, inboxUnreadCount, listInbox, restoreInboxItems, setInboxRead, setInboxStar } from "./inbox-mail.js";
@@ -810,6 +811,46 @@ api.get("/workspaces/:workspaceId/tasks/:taskId/files", async (c) => {
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
     return c.json({ files: await listTaskFiles(c.req.param("workspaceId"), c.req.param("taskId")) });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/tasks/:taskId/image-selects", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  const taskId = c.req.param("taskId");
+  const workspaceId = c.req.param("workspaceId");
+  try {
+    if (body.action === "approve") {
+      return c.json({ items: await approveImageSelects({ userId: user.id, workspaceId, taskId }) });
+    }
+    const comments = Array.isArray(body.comments)
+      ? body.comments.flatMap((item) => {
+          if (!item || typeof item !== "object") return [];
+          const row = item as { id?: unknown; comment?: unknown };
+          if (typeof row.id !== "string" || typeof row.comment !== "string") return [];
+          return [{ id: row.id, comment: row.comment }];
+        })
+      : [];
+    const saved = await saveImageSelectComments({ userId: user.id, workspaceId, taskId, comments });
+    await requestRework({ userId: user.id, workspaceId, loopRunId: saved.loopRunId, stepPosition: saved.stepPosition, note: saved.note });
+    return c.json({ items: saved.items, rework: true });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/tasks/:taskId/image-selects", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    const taskId = c.req.param("taskId");
+    const workspaceId = c.req.param("workspaceId");
+    return c.json({ items: await listTaskImageSelects(workspaceId, taskId), can_decide: userCanDecide(user.id, await decisionAssignees(workspaceId, taskId)) });
   } catch (error) {
     return toolError(c, error);
   }

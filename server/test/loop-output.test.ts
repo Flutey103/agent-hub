@@ -22,6 +22,7 @@ test("return type menu labels stay on one line", () => {
     checklist: "Checklist",
     contacts: "Contacts",
     emails: "Email drafts",
+    image_selects: "Image Selects",
   });
   for (const kind of OUTPUT_KINDS) {
     assert.equal(OUTPUT_PICKER[kind].includes("—"), false);

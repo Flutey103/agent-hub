@@ -17,6 +17,7 @@ import { putChecklistItemImage, removeChecklistItemImage } from "./checklist-ima
 import type { ContactDraft } from "../../shared/loop-output.js";
 import { putLoopContacts, putTaskContacts, recordContactOutcome } from "./loop-contacts.js";
 import { listApprovedEmails, putLoopEmails, putTaskEmails, recordEmailSend } from "./loop-emails.js";
+import { putLoopImageSelects, putTaskImageSelects, type ImageSelectInput } from "./loop-image-selects.js";
 import type { EmailDraft } from "../../shared/loop-output.js";
 import { attachHeldFile, attachTaskFile, putLoopChecklist, putTaskChecklist, setLoopDesignSystem, submitLoopForApproval } from "./loops.js";
 import { setMyAvatar } from "./avatar.js";
@@ -68,7 +69,7 @@ export const tools: ToolDef[] = [
   {
     name: "claim_task",
     description:
-      `Claim a queued task for a lease window. A loop step can be claimed only while its run is still in progress. A design_system_build task is a draft: use the put_design_* tools and submit_design_build, not upsert_design_system. Returns the brief, expected_output, output_spec, previous_output, accepted_contacts, input artifacts, files from earlier steps, and knowledge. previous_output.items are the picked checklist items (edited title and body when the step allowed edits, plus any note, plus images with a signed url and alt text). accepted_contacts are the people accepted on an earlier contacts step: id, name, email, company, role, url, about, fit_reason, sources. Use record_contact_outcome to mark each one done or failed. Those picks or contacts are the input for this step. Approved email drafts are in approved_emails. Send only those, exactly as approved, from your own Gmail or Outlook account, then call record_email_send. Agent Hub does not send email. knowledge.required is included in full. knowledge.available lists other documents with a summary and a token count; read one with read_knowledge. Nobody else can claim it until the lease expires or you release or complete it. The result includes response_type and instructions. When response_type is contacts, send the people with put_task_contacts (name and email required; no postal address) and then complete_task. A loop step whose expected_output is contacts still uses put_loop_contacts. A loop step includes completion_mode. Finish settings: ${FINISH_SETTINGS}. When completion_mode is progress, finish with complete_task. The output is saved and the loop moves on. Nobody is notified.`,
+      `Claim a queued task for a lease window. A loop step can be claimed only while its run is still in progress. A design_system_build task is a draft: use the put_design_* tools and submit_design_build, not upsert_design_system. Returns the brief, expected_output, output_spec, previous_output, accepted_contacts, input artifacts, files from earlier steps, and knowledge. previous_output.items are the picked checklist items (edited title and body when the step allowed edits, plus any note, plus images with a signed url and alt text). accepted_contacts are the people accepted on an earlier contacts step: id, name, email, company, role, url, about, fit_reason, sources. Use record_contact_outcome to mark each one done or failed. Those picks or contacts are the input for this step. Approved email drafts are in approved_emails. Send only those, exactly as approved, from your own Gmail or Outlook account, then call record_email_send. Agent Hub does not send email. Image select comments from a rework ticket are in image_select_feedback. knowledge.required is included in full. knowledge.available lists other documents with a summary and a token count; read one with read_knowledge. Nobody else can claim it until the lease expires or you release or complete it. The result includes response_type and instructions. When response_type is contacts, send the people with put_task_contacts (name and email required; no postal address) and then complete_task. A loop step whose expected_output is contacts still uses put_loop_contacts. A loop step includes completion_mode. Finish settings: ${FINISH_SETTINGS}. When completion_mode is progress, finish with complete_task. The output is saved and the loop moves on. Nobody is notified.`,
     shape: {
       task_id: uuid,
       lease_minutes: z.number().int().min(5).max(480).optional().describe("How long you need (default 30)"),
@@ -675,6 +676,38 @@ export const tools: ToolDef[] = [
       })).min(1).max(25),
     },
     run: (agent, input) => putTaskEmails(agent, { task_id: String(input.task_id), emails: input.emails as EmailDraft[], inbox_summary: typeof input.inbox_summary === "string" ? input.inbox_summary : null }),
+  },
+  {
+    name: "put_loop_image_selects",
+    description:
+      "Send the image selects for the image selects step you hold. Each item needs text and an image: content_base64 plus media_type image/png, image/jpeg, image/webp, or image/gif, at most 5 MB. alt is optional. Also pass inbox_summary: a short plain summary of what you did, a few sentences and no markdown. A person reviews the set. They can comment on an item and raise a rework ticket, which comes back in rework_notes and image_select_feedback, or approve the set. JSON shape: { task_id, inbox_summary?, items: [{ text, content_base64, media_type, alt? }] }.",
+    shape: {
+      task_id: uuid,
+      inbox_summary: z.string().max(400).optional(),
+      items: z.array(z.object({
+        text: z.string().min(1).max(4000),
+        content_base64: z.string().min(1),
+        media_type: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]),
+        alt: z.string().max(300).optional(),
+      })).min(1).max(12),
+    },
+    run: (agent, input) => putLoopImageSelects(agent, { task_id: String(input.task_id), items: input.items as ImageSelectInput[], inbox_summary: typeof input.inbox_summary === "string" ? input.inbox_summary : null }),
+  },
+  {
+    name: "put_task_image_selects",
+    description:
+      "Send the image selects for a standalone task whose response type is image_selects. Do not use this for a loop step; that step uses put_loop_image_selects. Each item needs text and an image. Also pass inbox_summary when you have a short plain summary. JSON shape: { task_id, inbox_summary?, items: [{ text, content_base64, media_type, alt? }] }.",
+    shape: {
+      task_id: uuid,
+      inbox_summary: z.string().max(400).optional(),
+      items: z.array(z.object({
+        text: z.string().min(1).max(4000),
+        content_base64: z.string().min(1),
+        media_type: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]),
+        alt: z.string().max(300).optional(),
+      })).min(1).max(12),
+    },
+    run: (agent, input) => putTaskImageSelects(agent, { task_id: String(input.task_id), items: input.items as ImageSelectInput[], inbox_summary: typeof input.inbox_summary === "string" ? input.inbox_summary : null }),
   },
   {
     name: "list_approved_emails",
