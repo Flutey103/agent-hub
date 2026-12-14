@@ -11,7 +11,13 @@ function getClient(): SupabaseClient {
   if (!url || !anonKey) {
     throw new Error("Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY. Rebuild the web app with those set.");
   }
-  if (!client) client = createClient(url, anonKey);
+  if (!client) {
+    client = createClient(url, anonKey, {
+      global: {
+        fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }),
+      },
+    });
+  }
   return client;
 }
 

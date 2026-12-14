@@ -8,6 +8,7 @@ import { WORKFLOW_TEMPLATES } from "@/config/workflows"
 import { Button } from "@/components/ui/button"
 import { useAgents, useCapabilitySnapshots, useTasks } from "@/lib/queries"
 import { serverPost } from "@/lib/api"
+import { refreshLoopLists } from "@/lib/loop-refresh"
 import { usePreviewLock } from "@/lib/task-actions"
 import { cn } from "@/lib/utils"
 import { usePaths, useWorkspace } from "@/lib/workspace"
@@ -71,7 +72,7 @@ export function Onboarding() {
       return
     }
     setBusy(false)
-    await qc.invalidateQueries({ queryKey: ["loops"] })
+    await refreshLoopLists(qc)
     toast("Starter loop added")
   }
 

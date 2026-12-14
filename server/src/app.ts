@@ -97,6 +97,7 @@ api.use("*", async (c, next) => {
   const cap = c.req.path.endsWith("/issues") ? ISSUE_BODY : MAX_BODY;
   if (Number.isFinite(length) && length > cap) return c.json({ error: "Payload too large" }, 413);
   await next();
+  if (!c.req.path.endsWith("/avatar")) c.header("cache-control", "private, no-store");
 });
 
 api.get("/health", (c) => {

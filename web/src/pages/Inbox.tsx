@@ -25,6 +25,7 @@ import { serverPost, serverSend } from "@/lib/api"
 import { demoRunAttachments, demoRuns, demoTaskRequests } from "@/lib/demo-data"
 import { useIsDesktop } from "@/lib/media"
 import { supabase } from "@/lib/supabase"
+import { refreshLoopLists } from "@/lib/loop-refresh"
 import { approveTask, refreshWork, requestTaskChanges, usePreviewLock } from "@/lib/task-actions"
 import { timeAgo, type Task } from "@/lib/types"
 import { cn, usePageTitle } from "@/lib/utils"
@@ -999,6 +1000,7 @@ function ApprovalCard({
           instructions: instructions.trim(),
           loop_run_id: approval.loop_run_id,
         })
+        await refreshLoopLists(qc)
       }
       if (kind === "approve") {
         const result = await serverPost<{ status?: string; label?: string }>(`/workspaces/${workspaceId}/loop-approvals/${approval.id}/approve`, {

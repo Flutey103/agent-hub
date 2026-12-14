@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { serverPost } from "./api"
+import { refreshLoopLists } from "./loop-refresh"
 import { useWorkspace } from "./workspace"
 
 export function usePreviewLock() {
@@ -18,8 +19,7 @@ export async function refreshWork(qc: ReturnType<typeof useQueryClient>) {
     qc.invalidateQueries({ queryKey: ["task"] }),
     qc.invalidateQueries({ queryKey: ["activity"] }),
     qc.invalidateQueries({ queryKey: ["handoff"] }),
-    qc.invalidateQueries({ queryKey: ["loops"] }),
-    qc.invalidateQueries({ queryKey: ["loop_runs"] }),
+    refreshLoopLists(qc),
   ])
 }
 
