@@ -33,15 +33,15 @@ test("contacts are validated, deduped, reviewed, and only accepted people reach 
     memory.rows("workspace_members").push({ workspace_id: WS, user_id: USER, role: "owner" });
     memory.rows("agents").push({ id: AGENT, workspace_id: WS, is_active: true, created_by: USER, capabilities: ["editing"] });
     memory.rows("loops").push({ id: LOOP, workspace_id: WS, name: "Prospects", slug: "prospects", is_active: true, stages: [] });
-    await assert.rejects(
-      () => saveLoopSteps({
-        userId: USER,
-        workspaceId: WS,
-        loopId: LOOP,
-        steps: [{ kind: "agent", title: "Research", agent_id: AGENT, expected_output: "contacts" }],
-      }),
-      (error: unknown) => error instanceof HubError && /review/.test(error.message),
-    );
+    const alone = await saveLoopSteps({
+      userId: USER,
+      workspaceId: WS,
+      loopId: LOOP,
+      steps: [{ kind: "agent", title: "Research", agent_id: AGENT, expected_output: "contacts" }],
+    });
+    assert.equal(alone.steps.length, 1);
+    assert.equal(alone.steps[0]?.completion_mode, "approval");
+    memory.rows("loop_steps").push({ id: "existing-review", workspace_id: WS, loop_id: LOOP, position: 9, kind: "approval", title: "Review the contacts" });
     await saveLoopSteps({
       userId: USER,
       workspaceId: WS,

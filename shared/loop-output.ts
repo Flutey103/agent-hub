@@ -19,6 +19,7 @@ export interface OutputSpec {
   max_items?: number
   pick?: "single" | "multi"
   allow_edits?: boolean
+  review_note?: string
 }
 
 export interface PreviousOutput {
@@ -51,30 +52,35 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, Math.trunc(value)))
 }
 
+function withReviewNote(spec: OutputSpec, source: Record<string, unknown>): OutputSpec {
+  const note = typeof source.review_note === "string" ? source.review_note.trim().slice(0, 2000) : ""
+  return note ? { ...spec, review_note: note } : spec
+}
+
 export function normalizeSpec(kind: OutputKind, raw: unknown): OutputSpec {
   const source = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
   if (kind === "csv") {
     const columns = Array.isArray(source.columns) ? source.columns.map((column) => String(column).trim()).filter(Boolean).slice(0, 40) : []
-    return columns.length ? { columns } : {}
+    return withReviewNote(columns.length ? { columns } : {}, source)
   }
   if (kind === "contacts" || kind === "emails") {
     const min = clamp(Number(source.min_items ?? 1), 1, CHECKLIST_HARD_CAP)
     let max = clamp(Number(source.max_items ?? (kind === "emails" ? 10 : 25)), 1, CHECKLIST_HARD_CAP)
     if (max < min) max = min
-    return { min_items: min, max_items: max }
+    return withReviewNote({ min_items: min, max_items: max }, source)
   }
   if (kind === "checklist") {
     const min = clamp(Number(source.min_items ?? 1), 1, CHECKLIST_HARD_CAP)
     let max = clamp(Number(source.max_items ?? 20), 1, CHECKLIST_HARD_CAP)
     if (max < min) max = min
-    return {
+    return withReviewNote({
       min_items: min,
       max_items: max,
       pick: source.pick === "single" ? "single" : "multi",
       allow_edits: source.allow_edits === true,
-    }
+    }, source)
   }
-  return {}
+  return withReviewNote({}, source)
 }
 
 export function missingOutputMessage(kind: OutputKind): string {

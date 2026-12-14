@@ -46,22 +46,21 @@ test("a csv header must match the columns, and a pdf must start with %PDF", () =
   assert.doesNotThrow(() => assertFileSignature("application/pdf", new TextEncoder().encode("%PDF-1.4")));
 });
 
-test("a checklist step must be followed by an approval, and zero picks are sent back", async () => {
+test("a checklist is reviewed on the step, and zero picks are sent back", async () => {
   const memory = new MemoryDb();
   setDbForTests(memory.client() as never);
   try {
     memory.rows("workspace_members").push({ workspace_id: WS, user_id: USER, role: "owner" });
     memory.rows("agents").push({ id: AGENT, workspace_id: WS, is_active: true, created_by: USER });
     memory.rows("loops").push({ id: LOOP, workspace_id: WS, name: "Weekly", slug: "weekly" });
-    await assert.rejects(
-      () => saveLoopSteps({
-        userId: USER,
-        workspaceId: WS,
-        loopId: LOOP,
-        steps: [{ kind: "agent", title: "Pick", agent_id: AGENT, expected_output: "checklist" }],
-      }),
-      (error: unknown) => error instanceof HubError && /approval/.test(error.message),
-    );
+    const alone = await saveLoopSteps({
+      userId: USER,
+      workspaceId: WS,
+      loopId: LOOP,
+      steps: [{ kind: "agent", title: "Pick", agent_id: AGENT, expected_output: "checklist" }],
+    });
+    assert.equal(alone.steps[0]?.completion_mode, "approval");
+    memory.rows("loop_steps").push({ id: "existing-review", workspace_id: WS, loop_id: LOOP, position: 9, kind: "approval", title: "Review" });
     await saveLoopSteps({
       userId: USER,
       workspaceId: WS,

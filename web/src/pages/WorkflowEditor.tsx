@@ -131,7 +131,6 @@ function CompletionModeField({ step, previous, onChange }: { step: DraftStep; pr
 }
 
 const emptyAgent = (): DraftStep => ({ kind: "agent", title: "", instructions: "", agent_id: "", expected_output: "brief", output_spec: {}, completion_mode: "read" })
-const emptyApproval = (): DraftStep => ({ kind: "approval", title: "Review the checklist", instructions: "", agent_id: "", expected_output: "brief", output_spec: {}, completion_mode: "read" })
 
 export default function WorkflowEditorPage() {
   const { id } = useParams()
@@ -212,8 +211,7 @@ export default function WorkflowEditorPage() {
       if (searchParams.get("template") === "prospect" && detail.data.steps.length === 0) {
         const agentId = agentsQuery.data?.[0]?.id ?? ""
         setSteps([
-          { kind: "agent", title: PROSPECT_LOOP.steps[0].title, instructions: PROSPECT_LOOP.steps[0].instructions, agent_id: agentId, expected_output: "contacts", output_spec: normalizeSpec("contacts", {}), completion_mode: "approval" },
-          { kind: "approval", title: PROSPECT_LOOP.steps[1].title, instructions: PROSPECT_LOOP.steps[1].instructions, agent_id: "", expected_output: "brief", output_spec: {}, completion_mode: "approval" },
+          { kind: "agent", title: PROSPECT_LOOP.steps[0].title, instructions: PROSPECT_LOOP.steps[0].instructions, agent_id: agentId, expected_output: "contacts", output_spec: normalizeSpec("contacts", { review_note: PROSPECT_LOOP.steps[1].instructions }), completion_mode: "approval" },
           { kind: "agent", title: PROSPECT_LOOP.steps[2].title, instructions: PROSPECT_LOOP.steps[2].instructions, agent_id: agentId, expected_output: "brief", output_spec: {}, completion_mode: "read" },
         ])
       } else {
@@ -397,24 +395,12 @@ export default function WorkflowEditorPage() {
   if (!demo && detail.error) return <ErrorText message={detail.error.message} />
 
   function setReturn(index: number, kind: OutputKind) {
-    const insertApproval = (kind === "checklist" || kind === "contacts" || kind === "emails") && steps[index + 1]?.kind !== "approval"
-    setSteps((current) => {
-      const next = current.map((step, item) => (item === index ? { ...step, expected_output: kind, output_spec: normalizeSpec(kind, step.output_spec), completion_mode: kind === "contacts" || kind === "emails" ? "approval" : step.completion_mode } : step))
-      if ((kind === "checklist" || kind === "contacts" || kind === "emails") && next[index + 1]?.kind !== "approval") {
-        const title = kind === "contacts" ? "Review the contacts" : kind === "emails" ? "Review the emails" : "Review the checklist"
-        next.splice(index + 1, 0, { ...emptyApproval(), title, completion_mode: kind === "emails" ? "approval" : "read" })
-      }
-      return next
-    })
-    if (insertApproval) {
-      setOpenSteps((current) => {
-        const next = new Set<number>()
-        for (const item of current) next.add(item > index ? item + 1 : item)
-        next.add(index + 1)
-        return next
-      })
-      requestAnimationFrame(() => document.getElementById(`loop-step-${index + 1}`)?.scrollIntoView({ block: "nearest" }))
-    }
+    setSteps((current) => current.map((step, item) => (item === index ? {
+      ...step,
+      expected_output: kind,
+      output_spec: normalizeSpec(kind, step.output_spec),
+      completion_mode: kind === "contacts" || kind === "emails" || kind === "checklist" ? "approval" : step.completion_mode,
+    } : step)))
   }
 
   function update(index: number, patch: Partial<DraftStep>) {
@@ -701,10 +687,15 @@ export default function WorkflowEditorPage() {
                 ) : (
                   <p className="text-sm text-muted-foreground">When this opens, the previous assistant's summary and files land in your inbox.</p>
                 )}
+                {needsHumanReview(step) && step.kind === "agent" ? (
+                  <Field label="Note for the reviewer" hint="Optional. Shown with the output when this step is reviewed.">
+                    <Textarea value={step.output_spec.review_note ?? ""} onChange={(event) => update(index, { output_spec: normalizeSpec(step.expected_output, { ...step.output_spec, review_note: event.target.value }) })} maxLength={2000} />
+                  </Field>
+                ) : null}
                 {needsHumanReview(step) ? (
                   <div>
                     <div className="mb-1.5 text-sm font-medium">Reviewers</div>
-                    <p className="mb-2 text-xs text-muted-foreground">Everyone selected has to approve before the loop continues. One rejection sends the step back. With nobody selected, the loop owner signs off.</p>
+                    <p className="mb-2 text-xs text-muted-foreground">{step.kind === "approval" ? "This older review step stays here. New reviews are chosen on the assistant step." : "Everyone selected has to approve before the loop continues. One rejection sends the step back. With nobody selected, the loop owner signs off."}</p>
                     <div className="flex flex-wrap gap-2">
                       {(members.data ?? []).map((member) => {
                         const selected = (step.reviewer_ids ?? []).includes(member.user_id)
@@ -743,12 +734,9 @@ export default function WorkflowEditorPage() {
           )
         })}
       </div>
-      <div className="mt-3 grid gap-2 sm:grid-cols-2">
-        <Button variant="outline" onClick={() => addStep(emptyAgent())}>
+      <div className="mt-3">
+        <Button variant="outline" className="w-full sm:w-auto" onClick={() => addStep(emptyAgent())}>
           Add step
-        </Button>
-        <Button variant="outline" onClick={() => addStep(emptyApproval())}>
-          Add approval
         </Button>
       </div>
       <Button className="mt-3 w-full sm:w-auto" disabled={busy} onClick={() => void save()}>

@@ -129,6 +129,7 @@ test("the editor saves and loads just complete and progress", async () => {
   setDbForTests(memory.client() as never);
   try {
     seed(memory);
+    memory.rows("loop_steps").push({ id: "old-review", workspace_id: WS, loop_id: LOOP, position: 2, kind: "approval", title: "Review", instructions: "" });
     const saved = await saveLoopSteps({
       userId: JORDAN,
       workspaceId: WS,

@@ -19,7 +19,7 @@ export interface ReviewProgress {
 
 export function needsHumanReview(step: { kind?: string | null; completion_mode?: unknown; expected_output?: string | null }): boolean {
   if (step.kind === "approval") return step.completion_mode !== "read" && step.completion_mode !== "progress"
-  if (step.expected_output === "contacts" || step.expected_output === "emails") return true
+  if (step.expected_output === "contacts" || step.expected_output === "emails" || step.expected_output === "checklist") return true
   return step.completion_mode === "approval"
 }
 
