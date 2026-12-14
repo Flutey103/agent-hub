@@ -224,8 +224,13 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
   if (approvals.error) throw new HubError(approvals.error.message, 500);
   const useApprovals = await db.from("agent_use_approvals").select("id, agent_id, owner_user_id, requester_user_id, status, title, created_at, kind, loop_id, decline_reason").eq("workspace_id", workspaceId);
   if (useApprovals.error) throw new HubError(useApprovals.error.message, 500);
-  const documents = await db.from("knowledge_documents").select("id, title, created_by_user").eq("workspace_id", workspaceId);
+  const withFolders = await db.from("knowledge_documents").select("id, title, created_by_user, folder_id").eq("workspace_id", workspaceId);
+  const documents = withFolders.error ? await db.from("knowledge_documents").select("id, title, created_by_user").eq("workspace_id", workspaceId) : withFolders;
   if (documents.error) throw new HubError(documents.error.message, 500);
+  const folders = withFolders.error ? { data: [], error: null } : await db.from("knowledge_folders").select("id, kind, owner_user_id").eq("workspace_id", workspaceId);
+  if (folders.error && !/does not exist|schema cache/i.test(folders.error.message)) throw new HubError(folders.error.message, 500);
+  const personalOwner = new Map(((folders.data ?? []) as { id: string; kind?: string; owner_user_id?: string | null }[]).filter((folder) => folder.kind === "personal").map((folder) => [folder.id, folder.owner_user_id ?? null]));
+  const hiddenKnowledge = new Set(((documents.data ?? []) as { id: string; folder_id?: string | null }[]).filter((document) => document.folder_id && personalOwner.has(String(document.folder_id)) && personalOwner.get(String(document.folder_id)) !== userId).map((document) => document.id));
   const documentTitle = new Map(((documents.data ?? []) as { id: string; title?: string }[]).map((document) => [document.id, document.title || "Knowledge"]));
   const documentAuthor = new Map(((documents.data ?? []) as { id: string; created_by_user?: string | null }[]).map((document) => [document.id, document.created_by_user ?? null]));
   const knowledge = await db.from("knowledge_versions").select("id, document_id, summary, status, created_at, created_by_agent, created_by_user").eq("workspace_id", workspaceId);
@@ -396,6 +401,7 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
   }
 
   for (const version of ((knowledge.data ?? []) as Record<string, unknown>[]).filter((row) => row.status === "pending" || row.status === "current" || row.status === "rejected").slice(0, 1000)) {
+    if (hiddenKnowledge.has(String(version.document_id || ""))) continue;
     const author = (version.created_by_user as string | null) || documentAuthor.get(String(version.document_id || "")) || null;
     if (!seesKnowledge(audience, { status: String(version.status || ""), created_by_user: author })) continue;
     push({

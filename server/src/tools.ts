@@ -9,6 +9,7 @@ import { addBoardTask } from "./board.js";
 import { storeCapabilityReport } from "./capability-sync.js";
 import { getDesignLogo, getDesignSystemForAgent, listDesignLogos, listDesignSystemsForAgent, saveDesignLogo, uploadDesignAsset, upsertDesignSystem } from "./design-systems.js";
 import { putDesignAsset, putDesignCard, putDesignComponent, putDesignGuide, putDesignScreen, putDesignTokens, submitDesignBuild } from "./design-build.js";
+import { createFolder, folderForHeldStep, listFoldersFor } from "./document-folders.js";
 import { createKnowledgeForAgent, readKnowledge, searchKnowledgeDocuments, updateKnowledgeForAgent, listKnowledge } from "./knowledge.js";
 import { noteToolCall } from "./check-ins.js";
 import { agentAddFileComment, replyToComment, setCommentResolved, listFileComments } from "./file-comments.js";
@@ -330,7 +331,7 @@ export const tools: ToolDef[] = [
     shape: { query: z.string().min(1), limit: z.number().int().min(1).max(50).optional() },
     run: async (agent, input) => {
       const found = await hub.searchKnowledge(agent, input as never);
-      const documents = agent.workspace_id ? await searchKnowledgeDocuments(agent.workspace_id, String(input.query), typeof input.limit === "number" ? input.limit : 10) : [];
+      const documents = agent.workspace_id ? await searchKnowledgeDocuments(agent.workspace_id, String(input.query), typeof input.limit === "number" ? input.limit : 10, agent.owner_user_id || agent.created_by) : [];
       return { ...found, documents, general: documents.filter((document) => document.kind === "general") };
     },
   },
@@ -338,7 +339,7 @@ export const tools: ToolDef[] = [
     name: "list_knowledge",
     description: "List knowledge documents and General sections in this workspace. Optional query matches the title, description, or summary. General sections have kind general. These are not task attachments or loop files.",
     shape: { query: z.string().max(200).optional() },
-    run: (agent, input) => listKnowledge(agent.workspace_id ?? "", typeof input.query === "string" ? input.query : ""),
+    run: (agent, input) => listKnowledge(agent.workspace_id ?? "", typeof input.query === "string" ? input.query : "", agent.owner_user_id || agent.created_by),
   },
   {
     name: "read_knowledge",
@@ -346,7 +347,7 @@ export const tools: ToolDef[] = [
     shape: { id: uuid, version: z.number().int().min(1).optional() },
     run: async (agent, input) => {
       if (!agent.workspace_id) throw new HubError("Agent is not bound to a workspace", 403);
-      const found = await readKnowledge(agent.workspace_id, String(input.id), typeof input.version === "number" ? input.version : undefined);
+      const found = await readKnowledge(agent.workspace_id, String(input.id), typeof input.version === "number" ? input.version : undefined, agent.owner_user_id || agent.created_by);
       return {
         id: found.document.id,
         title: found.document.title,
@@ -361,20 +362,77 @@ export const tools: ToolDef[] = [
   },
   {
     name: "create_knowledge",
-    description: "Create a new knowledge document. The first version becomes current. This does not change an existing document. To change one, use update_knowledge, which waits for a person to approve it.",
+    description: "Create a new knowledge document. The first version becomes current. This does not change an existing document. To change one, use update_knowledge, which waits for a person to approve it. Pass folder_id to store it in a shared folder or your owner's Personal folder. Omit folder_id on a loop step that has a save-document setting and the document goes there.",
     shape: {
       title: z.string().min(1).max(200),
       description: z.string().max(2000).optional(),
       markdown: z.string().min(1).max(200_000),
       summary: z.string().max(500).optional(),
+      folder_id: uuid.optional().describe("Folder to store the document in. Omit to use the loop step destination, or the top of the library."),
     },
-    run: (agent, input) =>
-      createKnowledgeForAgent(agent, {
+    run: async (agent, input) => {
+      const explicit = typeof input.folder_id === "string" ? input.folder_id : null;
+      const folderId = explicit ?? (agent.workspace_id ? await folderForHeldStep(agent.id, agent.workspace_id) : null);
+      return createKnowledgeForAgent(agent, {
         title: String(input.title),
         description: typeof input.description === "string" ? input.description : undefined,
         markdown: String(input.markdown),
         summary: typeof input.summary === "string" ? input.summary : undefined,
-      }),
+        folderId,
+      });
+    },
+  },
+  {
+    name: "list_document_folders",
+    description: "List document folders you can use. Personal is the folder of the person who connected you. Shared folders are visible to the workspace. Use an id with create_knowledge.",
+    shape: {},
+    run: async (agent) => {
+      const userId = agent.owner_user_id || agent.created_by;
+      if (!agent.workspace_id || !userId) throw new HubError("Agent is not bound to a workspace", 403);
+      const folders = await listFoldersFor(userId, agent.workspace_id);
+      return { folders: folders.map((folder) => ({ id: folder.id, name: folder.name, parent_id: folder.parent_id, kind: folder.kind })) };
+    },
+  },
+  {
+    name: "create_document_folder",
+    description: "Create a shared document folder. Pass parent_id to nest it. You cannot create another person's Personal folder.",
+    shape: {
+      name: z.string().min(1).max(80),
+      parent_id: uuid.optional(),
+    },
+    run: async (agent, input) => {
+      const userId = agent.owner_user_id || agent.created_by;
+      if (!agent.workspace_id || !userId) throw new HubError("Agent is not bound to a workspace", 403);
+      const folder = await createFolder({ userId, workspaceId: agent.workspace_id, name: String(input.name), parentId: typeof input.parent_id === "string" ? input.parent_id : null });
+      return { id: folder.id, name: folder.name, parent_id: folder.parent_id, kind: folder.kind };
+    },
+  },
+  {
+    name: "set_loop_document_folder",
+    description: "Choose where a loop step saves its written result. destination is none (do not save a document), personal (the loop owner's Personal folder), or folder (a shared folder id). A missing folder later saves the document at the top of the library.",
+    shape: {
+      loop_id: uuid,
+      position: z.number().int().min(0),
+      destination: z.enum(["none", "personal", "folder"]),
+      folder_id: uuid.optional(),
+    },
+    run: async (agent, input) => {
+      const userId = agent.owner_user_id || agent.created_by;
+      if (!agent.workspace_id || !userId) throw new HubError("Agent is not bound to a workspace", 403);
+      const { requireMembership } = await import("./tenant.js");
+      await requireMembership(userId, agent.workspace_id);
+      const destination = input.destination === "personal" || input.destination === "folder" ? input.destination : "none";
+      const folderId = destination === "folder" && typeof input.folder_id === "string" ? input.folder_id : null;
+      if (folderId) {
+        const folder = await db.from("knowledge_folders").select("id, kind").eq("id", folderId).eq("workspace_id", agent.workspace_id).maybeSingle();
+        if (folder.error) throw new HubError(folder.error.message, 500);
+        if (!folder.data || (folder.data as { kind?: string }).kind === "personal") throw new HubError("Choose a shared folder, or Personal", 400);
+      }
+      const updated = await db.from("loop_steps").update({ document_destination: destination, document_folder_id: folderId }).eq("loop_id", String(input.loop_id)).eq("workspace_id", agent.workspace_id).eq("position", input.position).select("position, document_destination, document_folder_id").maybeSingle();
+      if (updated.error) throw new HubError(updated.error.message, 500);
+      if (!updated.data) throw new HubError("Not found", 404);
+      return updated.data;
+    },
   },
   {
     name: "update_knowledge",

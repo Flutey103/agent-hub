@@ -20,6 +20,7 @@ import { listInboxReads, markInboxRead } from "./inbox-reads.js";
 import { deleteInboxItems, emptyInboxTrash, inboxUnreadCount, listInbox, restoreInboxItems, setInboxRead, setInboxStar } from "./inbox-mail.js";
 import { isInboxType, type MailQuery } from "../../shared/inbox-mail.js";
 import { createIssue, listMyIssues } from "./issues.js";
+import { createFolder, deleteFolder, ensurePersonalFolder, listFoldersFor, moveDocument, updateFolder } from "./document-folders.js";
 import { approveLoopApproval, archiveLoop, completeHumanTask, createNamedLoop, dismissLoopDelivery, listLoopDetail, listOpenApprovals, listTaskChecklist, listTaskFiles, requestLoopDeliveryChanges, requestRework, respondToLoopApproval, reviseLoopStepInstructions, saveLoopSchedule, saveLoopSteps, saveTaskChecklistPicks, setLoopPaused, startLoop } from "./loops.js";
 import { decideUseApproval, listAgentDirectory, listUseApprovals } from "./agent-ownership.js";
 import { acceptInvite, createInvite, listInvites, listPeople, previewInvite, promoteMember, removeMember, renameWorkspace, resendInvite, revokeInvite } from "./invites.js";
@@ -724,7 +725,7 @@ api.post("/workspaces/:workspaceId/loops/:loopId/steps", async (c) => {
       loopId: c.req.param("loopId"),
       steps: steps.flatMap((step) => {
         if (!step || typeof step !== "object") return [];
-        const row = step as { kind?: unknown; title?: unknown; instructions?: unknown; agent_id?: unknown; expected_output?: unknown; output_spec?: unknown; completion_mode?: unknown };
+        const row = step as { kind?: unknown; title?: unknown; instructions?: unknown; agent_id?: unknown; expected_output?: unknown; output_spec?: unknown; completion_mode?: unknown; document_destination?: unknown; document_folder_id?: unknown };
         if ((row.kind !== "agent" && row.kind !== "approval") || typeof row.title !== "string") return [];
         return [{
           kind: row.kind,
@@ -734,6 +735,8 @@ api.post("/workspaces/:workspaceId/loops/:loopId/steps", async (c) => {
           expected_output: typeof row.expected_output === "string" ? row.expected_output : undefined,
           output_spec: row.output_spec,
           completion_mode: row.completion_mode,
+          document_destination: row.document_destination,
+          document_folder_id: typeof row.document_folder_id === "string" ? row.document_folder_id : null,
         }];
       }),
     });
@@ -1009,12 +1012,91 @@ api.get("/workspaces/:workspaceId/analytics/check-ins", async (c) => {
   }
 });
 
+api.get("/workspaces/:workspaceId/document-folders", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json({ folders: await listFoldersFor(user.id, c.req.param("workspaceId")) });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/document-folders", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    return c.json(await createFolder({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      name: typeof body.name === "string" ? body.name : "",
+      parentId: typeof body.parent_id === "string" ? body.parent_id : null,
+    }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/document-folders/:folderId", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    return c.json(await updateFolder({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      folderId: c.req.param("folderId"),
+      name: typeof body.name === "string" ? body.name : undefined,
+      parentId: body.parent_id === null ? null : typeof body.parent_id === "string" ? body.parent_id : undefined,
+    }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/document-folders/:folderId/delete", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    return c.json(await deleteFolder({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      folderId: c.req.param("folderId"),
+      confirm: body.confirm === true,
+    }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/knowledge/:documentId/folder", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    return c.json(await moveDocument({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      documentId: c.req.param("documentId"),
+      folderId: typeof body.folder_id === "string" ? body.folder_id : null,
+    }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
 api.get("/workspaces/:workspaceId/knowledge", async (c) => {
   const user = await authenticateUser(c.req.raw);
   if (user instanceof Response) return user;
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
-    return c.json(await knowledgeLibrary(c.req.param("workspaceId"), c.req.query("q") ?? ""));
+    return c.json(await knowledgeLibrary(c.req.param("workspaceId"), c.req.query("q") ?? "", user.id));
   } catch (error) {
     return toolError(c, error);
   }
@@ -1106,7 +1188,7 @@ api.get("/workspaces/:workspaceId/knowledge/:documentId", async (c) => {
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
     const version = Number(c.req.query("version") ?? "");
-    return c.json(await readKnowledge(c.req.param("workspaceId"), c.req.param("documentId"), Number.isFinite(version) && version > 0 ? version : undefined));
+    return c.json(await readKnowledge(c.req.param("workspaceId"), c.req.param("documentId"), Number.isFinite(version) && version > 0 ? version : undefined, user.id));
   } catch (error) {
     return toolError(c, error);
   }
@@ -1119,6 +1201,8 @@ api.post("/workspaces/:workspaceId/knowledge", async (c) => {
   if (body instanceof Response) return body;
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
+    const requested = typeof body.folder_id === "string" ? body.folder_id : null;
+    const folderId = requested === "personal" ? await ensurePersonalFolder(c.req.param("workspaceId"), user.id) : requested;
     return c.json(await createKnowledge({
       workspaceId: c.req.param("workspaceId"),
       title: typeof body.title === "string" ? body.title : "",
@@ -1127,6 +1211,7 @@ api.post("/workspaces/:workspaceId/knowledge", async (c) => {
       summary: typeof body.summary === "string" ? body.summary : undefined,
       source: "manual",
       userId: user.id,
+      folderId,
     }));
   } catch (error) {
     return toolError(c, error);

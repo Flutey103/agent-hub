@@ -10,7 +10,7 @@ import {
 import { db, HubError } from "./db.js";
 import { extractMarkdown } from "./ingest.js";
 import { readLoopObject, storeLoopObject } from "./loop-files.js";
-import { requireWorkspaceAdmin } from "./tenant.js";
+import { requireMembership, requireWorkspaceAdmin } from "./tenant.js";
 import type { Agent } from "./types.js";
 
 const ENTITIES = new Set(["workspace", "board", "loop", "loop_step", "task"]);
@@ -27,6 +27,8 @@ interface DocumentRow {
   auto_accept: boolean;
   created_by_user: string | null;
   created_by_agent: string | null;
+  folder_id?: string | null;
+  source_task_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -89,6 +91,7 @@ function present(document: DocumentRow, version: VersionRow | null) {
     kind: document.kind ?? "document",
     sort_order: document.sort_order ?? 0,
     section_key: document.section_key ?? null,
+    folder_id: document.folder_id ?? null,
     markdown: document.kind === "general" ? (version?.markdown ?? "") : undefined,
     auto_accept: document.auto_accept,
     created_by_user: document.created_by_user,
@@ -123,23 +126,48 @@ export async function approvedKnowledge(workspaceId: string, ids: string[]): Pro
   return unique.map((id) => ({ id, title: allowed.get(id) ?? "Document" }));
 }
 
-export async function knowledgeLibrary(workspaceId: string, query = "") {
-  const associations = await associationsIn(workspaceId);
-  return { documents: await listKnowledge(workspaceId, query), associations };
+async function folderOwners(workspaceId: string): Promise<Map<string, { kind: string; owner_user_id: string | null }>> {
+  const listed = await db.from("knowledge_folders").select("id, kind, owner_user_id").eq("workspace_id", workspaceId);
+  if (listed.error) throw new HubError(listed.error.message, 500);
+  return new Map(((listed.data ?? []) as { id: string; kind?: string; owner_user_id?: string | null }[]).map((folder) => [folder.id, { kind: folder.kind ?? "shared", owner_user_id: folder.owner_user_id ?? null }]));
 }
 
-export async function listKnowledge(workspaceId: string, query = "") {
-  const [documents, versions] = await Promise.all([documentsIn(workspaceId), versionsIn(workspaceId)]);
+function documentVisible(document: DocumentRow, folders: Map<string, { kind: string; owner_user_id: string | null }>, viewerId?: string | null): boolean {
+  if (!document.folder_id) return true;
+  const folder = folders.get(document.folder_id);
+  if (!folder || folder.kind !== "personal") return true;
+  return Boolean(viewerId) && folder.owner_user_id === viewerId;
+}
+
+export async function knowledgeLibrary(workspaceId: string, query = "", viewerId?: string | null) {
+  const associations = await associationsIn(workspaceId);
+  const documents = await listKnowledge(workspaceId, query, viewerId);
+  const visibleIds = new Set(documents.map((document) => document.id));
+  return { documents, folders: await listFolderRows(workspaceId, viewerId), associations: associations.filter((item) => visibleIds.has(item.document_id)) };
+}
+
+async function listFolderRows(workspaceId: string, viewerId?: string | null) {
+  const listed = await db.from("knowledge_folders").select("id, parent_id, name, owner_user_id, kind").eq("workspace_id", workspaceId).order("name");
+  if (listed.error) throw new HubError(listed.error.message, 500);
+  return ((listed.data ?? []) as { id: string; parent_id?: string | null; name: string; owner_user_id?: string | null; kind?: string }[])
+    .filter((folder) => folder.kind !== "personal" || folder.owner_user_id === viewerId)
+    .map((folder) => ({ id: folder.id, parent_id: folder.parent_id ?? null, name: folder.name, owner_user_id: folder.owner_user_id ?? null, kind: folder.kind ?? "shared" }));
+}
+
+export async function listKnowledge(workspaceId: string, query = "", viewerId?: string | null) {
+  const [documents, versions, folders] = await Promise.all([documentsIn(workspaceId), versionsIn(workspaceId), folderOwners(workspaceId)]);
   const needle = query.trim().toLowerCase();
   return documents
+    .filter((document) => documentVisible(document, folders, viewerId))
     .map((document) => present(document, versions.find((version) => version.id === document.current_version_id) ?? null))
     .filter((document) => !needle || `${document.title} ${document.description} ${document.version?.summary ?? ""}`.toLowerCase().includes(needle));
 }
 
-export async function readKnowledge(workspaceId: string, documentId: string, versionNumber?: number) {
+export async function readKnowledge(workspaceId: string, documentId: string, versionNumber?: number, viewerId?: string | null) {
   const documents = await documentsIn(workspaceId);
+  const folders = await folderOwners(workspaceId);
   const document = documents.find((item) => item.id === documentId);
-  if (!document) throw new HubError("Not found", 404);
+  if (!document || !documentVisible(document, folders, viewerId)) throw new HubError("Not found", 404);
   const versions = (await versionsIn(workspaceId)).filter((version) => version.document_id === documentId);
   const chosen = versionNumber ? versions.find((version) => version.version === versionNumber) : versions.find((version) => version.id === document.current_version_id);
   if (!chosen) throw new HubError("Not found", 404);
@@ -147,12 +175,13 @@ export async function readKnowledge(workspaceId: string, documentId: string, ver
   return { document, version: chosen, versions, associations };
 }
 
-export async function searchKnowledgeDocuments(workspaceId: string, query: string, limit = 10) {
+export async function searchKnowledgeDocuments(workspaceId: string, query: string, limit = 10, viewerId?: string | null) {
   const needle = query.trim();
   if (!needle) return [];
-  const [documents, versions] = await Promise.all([documentsIn(workspaceId), versionsIn(workspaceId)]);
-  const titles = new Map(documents.map((document) => [document.id, document]));
+  const [documents, versions, folders] = await Promise.all([documentsIn(workspaceId), versionsIn(workspaceId), folderOwners(workspaceId)]);
+  const titles = new Map(documents.filter((document) => documentVisible(document, folders, viewerId)).map((document) => [document.id, document]));
   return versions
+    .filter((version) => titles.has(version.document_id))
     .filter((version) => version.status === "current")
     .filter((version) => `${titles.get(version.document_id)?.title ?? ""} ${version.summary} ${version.markdown}`.toLowerCase().includes(needle.toLowerCase()))
     .slice(0, limit)
@@ -237,8 +266,22 @@ export async function createKnowledge(input: {
   kind?: "document" | "general";
   sectionKey?: string | null;
   sortOrder?: number;
+  folderId?: string | null;
+  sourceTaskId?: string | null;
 }) {
-  if (input.userId && !input.agentId) await requireWorkspaceAdmin(input.userId, input.workspaceId);
+  let ownPersonal = false;
+  if (input.folderId) {
+    const folder = await db.from("knowledge_folders").select("id, kind, owner_user_id").eq("id", input.folderId).eq("workspace_id", input.workspaceId).maybeSingle();
+    if (folder.error) throw new HubError(folder.error.message, 500);
+    const row = folder.data as { kind?: string; owner_user_id?: string | null } | null;
+    if (!row) throw new HubError("Not found", 404);
+    ownPersonal = row.kind === "personal" && row.owner_user_id === (input.userId ?? null);
+    if (row.kind === "personal" && !ownPersonal) throw new HubError("Not found", 404);
+  }
+  if (input.userId && !input.agentId) {
+    if (ownPersonal) await requireMembership(input.userId, input.workspaceId);
+    else await requireWorkspaceAdmin(input.userId, input.workspaceId);
+  }
   const title = input.title.trim();
   if (title.length < 1 || title.length > 200) throw new HubError("Title must be 1-200 characters.", 400);
   const now = new Date().toISOString();
@@ -254,6 +297,8 @@ export async function createKnowledge(input: {
       auto_accept: input.autoAccept === true,
       created_by_user: input.userId ?? null,
       created_by_agent: input.agentId ?? null,
+      folder_id: input.folderId ?? null,
+      source_task_id: input.sourceTaskId ?? null,
       created_at: now,
       updated_at: now,
     })
@@ -490,7 +535,7 @@ export async function knowledgeForClaim(input: {
   });
 }
 
-export async function createKnowledgeForAgent(agent: Agent, input: { title: string; description?: string; markdown: string; summary?: string }) {
+export async function createKnowledgeForAgent(agent: Agent, input: { title: string; description?: string; markdown: string; summary?: string; folderId?: string | null }) {
   if (!agent.workspace_id) throw new HubError("Agent is not bound to a workspace", 403);
   return createKnowledge({
     workspaceId: agent.workspace_id,
@@ -500,6 +545,8 @@ export async function createKnowledgeForAgent(agent: Agent, input: { title: stri
     summary: input.summary,
     source: "agent",
     agentId: agent.id,
+    userId: agent.owner_user_id || agent.created_by,
+    folderId: input.folderId ?? null,
   });
 }
 

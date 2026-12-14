@@ -42,6 +42,8 @@ interface DraftStep {
   use_approval_status?: "pending" | "approved" | "declined" | "revoked" | null
   use_approval_id?: string | null
   completion_mode?: CompletionMode
+  document_destination?: "none" | "personal" | "folder"
+  document_folder_id?: string | null
   reviewer_ids?: string[]
   can_request_rework?: boolean
 }
@@ -90,6 +92,24 @@ function SpawnedTasks({ runs, spawned }: { runs: { id: string }[]; spawned: { id
         ))}
       </ul>
     </div>
+  )
+}
+
+function DocumentDestinationField({ step, folders, onChange }: { step: DraftStep; folders: { id: string; name: string; kind: string; parent_id: string | null }[]; onChange: (destination: "none" | "personal" | "folder", folderId: string | null) => void }) {
+  const shared = folders.filter((folder) => folder.kind !== "personal")
+  const value = step.document_destination === "folder" ? step.document_folder_id || "none" : step.document_destination || "none"
+  return (
+    <Field label="Save document to" hint="Optional. When this step finishes, its written result is saved in Knowledge. None leaves that as it is today.">
+      <Select
+        value={value}
+        onValueChange={(next) => {
+          if (next === "personal") onChange("personal", null)
+          else if (next === "none") onChange("none", null)
+          else onChange("folder", next)
+        }}
+        options={[{ value: "none", label: "Don't save a document" }, { value: "personal", label: "Personal" }, ...shared.map((folder) => ({ value: folder.id, label: folder.name }))]}
+      />
+    </Field>
   )
 }
 
@@ -151,6 +171,11 @@ export default function WorkflowEditorPage() {
   const [openSteps, setOpenSteps] = useState<Set<number>>(() => new Set([0]))
   const [invalidSteps, setInvalidSteps] = useState<number[]>([])
 
+  const folderQuery = useQuery({
+    queryKey: ["document-folders", workspaceId, demo],
+    enabled: Boolean(workspaceId) && !demo,
+    queryFn: () => serverSend<{ folders: { id: string; name: string; kind: string; parent_id: string | null }[] }>("GET", `/workspaces/${workspaceId}/document-folders`),
+  })
   const detail = useQuery({
     queryKey: ["loop-detail", workspaceId, id, demo],
     enabled: Boolean(id) && !demo,
@@ -189,7 +214,7 @@ export default function WorkflowEditorPage() {
           { kind: "agent", title: PROSPECT_LOOP.steps[2].title, instructions: PROSPECT_LOOP.steps[2].instructions, agent_id: agentId, expected_output: "brief", output_spec: {}, completion_mode: "read" },
         ])
       } else {
-        setSteps(detail.data.steps.map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions ?? "", agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), use_approval_status: step.use_approval_status ?? null, use_approval_id: (step as { use_approval_id?: string | null }).use_approval_id ?? null, completion_mode: completionMode(step.completion_mode), reviewer_ids: step.reviewer_ids ?? [], can_request_rework: step.can_request_rework === true })))
+        setSteps(detail.data.steps.map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions ?? "", agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), use_approval_status: step.use_approval_status ?? null, use_approval_id: (step as { use_approval_id?: string | null }).use_approval_id ?? null, completion_mode: completionMode(step.completion_mode), document_destination: step.document_destination === "personal" || step.document_destination === "folder" ? step.document_destination : "none", document_folder_id: step.document_folder_id ?? null, reviewer_ids: step.reviewer_ids ?? [], can_request_rework: step.can_request_rework === true })))
       }
       setLoaded(true)
     }
@@ -351,6 +376,8 @@ export default function WorkflowEditorPage() {
           expected_output: step.kind === "agent" ? step.expected_output : "brief",
           output_spec: step.kind === "agent" ? step.output_spec : {},
           completion_mode: completionMode(step.completion_mode),
+          document_destination: step.document_destination === "personal" || step.document_destination === "folder" ? step.document_destination : "none",
+          document_folder_id: step.document_folder_id ?? null,
           reviewer_ids: step.reviewer_ids ?? [],
         })),
       })
@@ -560,6 +587,7 @@ export default function WorkflowEditorPage() {
                   <Textarea value={step.instructions} onChange={(event) => update(index, { instructions: event.target.value })} maxLength={8000} />
                 </Field>
                 <CompletionModeField step={step} previous={steps[index - 1]} onChange={(mode) => update(index, { completion_mode: mode })} />
+                {step.kind === "agent" ? <DocumentDestinationField step={step} folders={folderQuery.data?.folders ?? []} onChange={(destination, folderId) => update(index, { document_destination: destination, document_folder_id: folderId })} /> : null}
                 {step.kind === "agent" ? (
                   <div>
                     <div className="mb-1.5 text-sm font-medium">Assistant</div>

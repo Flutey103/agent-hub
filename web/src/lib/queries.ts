@@ -260,7 +260,7 @@ export function useKnowledgeLibrary() {
     queryKey: ["knowledge", workspaceId, demo],
     queryFn: async () => {
       if (demo) return inDemoWorkspace(workspaceId) ? { documents: demoKnowledgeDocuments, associations: demoKnowledgeAssociations } : { documents: [], associations: [] }
-      return serverSend<{ documents: typeof demoKnowledgeDocuments; associations: typeof demoKnowledgeAssociations }>("GET", `/workspaces/${workspaceId}/knowledge`)
+      return serverSend<{ documents: typeof demoKnowledgeDocuments; associations: typeof demoKnowledgeAssociations; folders?: { id: string; parent_id: string | null; name: string; owner_user_id: string | null; kind: string }[] }>("GET", `/workspaces/${workspaceId}/knowledge`)
     },
   })
 }

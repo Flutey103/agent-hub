@@ -68,6 +68,10 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
     this.returning = true;
     return this;
   }
+  is(column: string, value: unknown): this {
+    this.filters.push((row) => (value === null ? row[column] == null : row[column] === value));
+    return this;
+  }
   eq(column: string, value: unknown): this {
     this.filters.push((row) => row[column] === value);
     return this;
