@@ -20,7 +20,7 @@ import { Select } from "@/components/ui/menu"
 import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverPost, serverSend } from "@/lib/api"
 import { RunHistory } from "@/components/run-history"
-import { useAgentDirectory, useAgentUseApprovals, useLoopSteps, useLoops, useMembers } from "@/lib/queries"
+import { useAgentDirectory, useAgentUseApprovals, useDesignSystems, useLoopSteps, useLoops, useMembers } from "@/lib/queries"
 import { supabase } from "@/lib/supabase"
 import { refreshLoopLists } from "@/lib/loop-refresh"
 import { usePreviewLock } from "@/lib/task-actions"
@@ -96,7 +96,7 @@ function SpawnedTasks({ runs, spawned }: { runs: { id: string }[]; spawned: { id
 }
 
 function DocumentDestinationField({ step, folders, onChange }: { step: DraftStep; folders: { id: string; name: string; kind: string; parent_id: string | null }[]; onChange: (destination: "none" | "personal" | "folder", folderId: string | null) => void }) {
-  const shared = folders.filter((folder) => folder.kind !== "personal")
+  const shared = folders.filter((folder) => folder.kind !== "personal" && folder.kind !== "design")
   const value = step.document_destination === "folder" ? step.document_folder_id || "none" : step.document_destination || "none"
   return (
     <Field label="Save document to" hint="Optional. When this step finishes, its written result is saved in Knowledge. None leaves that as it is today.">
@@ -171,6 +171,7 @@ export default function WorkflowEditorPage() {
   const [openSteps, setOpenSteps] = useState<Set<number>>(() => new Set([0]))
   const [invalidSteps, setInvalidSteps] = useState<number[]>([])
 
+  const designSystems = useDesignSystems()
   const folderQuery = useQuery({
     queryKey: ["document-folders", workspaceId, demo],
     enabled: Boolean(workspaceId) && !demo,
@@ -182,7 +183,7 @@ export default function WorkflowEditorPage() {
     refetchOnMount: "always",
     queryFn: () =>
       serverSend<{
-        loop: { name: string; is_active?: boolean; overlap_policy?: "wait" | "stack"; max_queued?: number; schedule_kind?: LoopSchedule["kind"]; schedule_interval?: number | null; schedule_time?: string | null; schedule_days?: number[] | null; schedule_timezone?: string | null; cron?: string | null }
+        loop: { name: string; is_active?: boolean; design_system_id?: string | null; overlap_policy?: "wait" | "stack"; max_queued?: number; schedule_kind?: LoopSchedule["kind"]; schedule_interval?: number | null; schedule_time?: string | null; schedule_days?: number[] | null; schedule_timezone?: string | null; cron?: string | null }
         steps: DraftStep[]
         runs: { id: string; status: string; current_stage: number; started_at: string; completed_at?: string | null; waiting_on?: string | null }[]
         approvals: DetailApproval[]
@@ -456,6 +457,23 @@ export default function WorkflowEditorPage() {
           </div>
         }
       />
+      {!sample && id ? (
+        <Field label="Design system" hint="Optional. Steps in this loop receive this design system. It stays in Design systems, not in documents or Personal.">
+          <Select
+            value={detail.data?.loop.design_system_id || "none"}
+            onValueChange={(value) => {
+              if (locked("Choosing a design system")) return
+              setBusy(true)
+              void serverPost(`/workspaces/${workspaceId}/loops/${id}/design-system`, { design_system_id: value === "none" ? null : value })
+                .then(() => qc.invalidateQueries({ queryKey: ["loop-detail", workspaceId, id] }))
+                .then(() => toast(value === "none" ? "No design system on this loop" : "Design system attached"))
+                .catch((saveError: Error) => setError(saveError.message))
+                .finally(() => setBusy(false))
+            }}
+            options={[{ value: "none", label: "None" }, ...(designSystems.data ?? []).map((system) => ({ value: system.id, label: system.is_default ? `${system.name} (default)` : system.name }))]}
+          />
+        </Field>
+      ) : null}
       {detail.data?.runs?.some((run) => run.waiting_on === "approval") ? (
         <p className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">This run is waiting on the assistant owner's approval. It has not failed.</p>
       ) : null}

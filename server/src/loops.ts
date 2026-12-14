@@ -1181,7 +1181,7 @@ export async function saveLoopSteps(
       const folder = await db.from("knowledge_folders").select("id, kind").eq("id", documentFolderId).eq("workspace_id", input.workspaceId).maybeSingle();
       if (folder.error) throw new HubError(folder.error.message, 500);
       const found = folder.data as { kind?: string } | null;
-      if (!found || found.kind === "personal") throw new HubError("Choose a shared folder, or Personal", 400);
+      if (!found || found.kind !== "shared") throw new HubError("Choose a shared folder, or Personal", 400);
     }
     rows.push({ workspace_id: input.workspaceId, loop_id: input.loopId, position, kind: "agent", title, instructions, agent_id: row.id, expected_output: kind, output_spec: spec, completion_mode: mode, document_destination: destination, document_folder_id: documentFolderId });
   }
@@ -1769,7 +1769,8 @@ export async function loopClaimExtras(task: Task) {
     const comments = await commentsForFiles(task.workspace_id, signedBare.map((file) => file.id));
     const previous = await previousStepOutput(task);
     const picks = previous?.kind === "checklist" && previous.items.length ? `These picked items are the input for this step.\n${formatPrevious(previous)}` : "";
-    return { kind: "loop_step" as const, step_index: task.stage_index, instructions: [task.brief, picks].filter(Boolean).join("\n\n"), next_is_approval: false, completion_mode: "read" as const, earlier: [], files: signedBare, comments, open_comments: comments.filter((comment) => comment.open).length, rework_notes: [], rework_count: 0, previous_output: previous, accepted_contacts: previous?.kind === "contacts" ? previous.contacts : [] };
+    const attached = await loopDesignSystemId(task.workspace_id, run.loop_id);
+    return { kind: "loop_step" as const, step_index: task.stage_index, instructions: [task.brief, picks].filter(Boolean).join("\n\n"), next_is_approval: false, completion_mode: "read" as const, design_system_id: attached, earlier: [], files: signedBare, comments, open_comments: comments.filter((comment) => comment.open).length, rework_notes: [], rework_count: 0, previous_output: previous, accepted_contacts: previous?.kind === "contacts" ? previous.contacts : [] };
   }
   const next = steps.find((step) => step.position === (task.stage_index ?? 0) + 1);
   const earlier = await earlierNotes(task.workspace_id, run.id);
@@ -1796,6 +1797,7 @@ export async function loopClaimExtras(task: Task) {
     instructions: [current?.instructions, picks].filter(Boolean).join("\n\n") || task.brief,
     next_is_approval: next?.kind === "approval",
     completion_mode: completionMode(current?.completion_mode),
+    design_system_id: await loopDesignSystemId(task.workspace_id, run.loop_id),
     earlier,
     files: signed,
     comments,
@@ -1807,6 +1809,25 @@ export async function loopClaimExtras(task: Task) {
     previous_output: previous,
     accepted_contacts: previous?.kind === "contacts" ? previous.contacts : await acceptedContactsBefore(task),
   };
+}
+
+async function loopDesignSystemId(workspaceId: string, loopId: string): Promise<string | null> {
+  const found = await db.from("loops").select("design_system_id").eq("id", loopId).eq("workspace_id", workspaceId).maybeSingle();
+  if (found.error) throw new HubError(found.error.message, 500);
+  return (found.data as { design_system_id?: string | null } | null)?.design_system_id ?? null;
+}
+
+export async function setLoopDesignSystem(input: { userId: string; workspaceId: string; loopId: string; designSystemId: string | null }) {
+  await requireMembership(input.userId, input.workspaceId);
+  if (input.designSystemId) {
+    const system = await db.from("design_systems").select("id").eq("id", input.designSystemId).eq("workspace_id", input.workspaceId).maybeSingle();
+    if (system.error) throw new HubError(system.error.message, 500);
+    if (!system.data) throw new HubError("Not found", 404);
+  }
+  const updated = await db.from("loops").update({ design_system_id: input.designSystemId }).eq("id", input.loopId).eq("workspace_id", input.workspaceId).select("id, design_system_id").maybeSingle();
+  if (updated.error) throw new HubError(updated.error.message, 500);
+  if (!updated.data) throw new HubError("Not found", 404);
+  return updated.data as { id: string; design_system_id: string | null };
 }
 
 async function acceptedContactsBefore(task: Task) {

@@ -135,7 +135,7 @@ async function folderOwners(workspaceId: string): Promise<Map<string, { kind: st
 function documentVisible(document: DocumentRow, folders: Map<string, { kind: string; owner_user_id: string | null }>, viewerId?: string | null): boolean {
   if (!document.folder_id) return true;
   const folder = folders.get(document.folder_id);
-  if (!folder || folder.kind !== "personal") return true;
+  if (!folder || folder.kind === "design" || folder.kind !== "personal") return true;
   return Boolean(viewerId) && folder.owner_user_id === viewerId;
 }
 
@@ -150,7 +150,7 @@ async function listFolderRows(workspaceId: string, viewerId?: string | null) {
   const listed = await db.from("knowledge_folders").select("id, parent_id, name, owner_user_id, kind").eq("workspace_id", workspaceId).order("name");
   if (listed.error) throw new HubError(listed.error.message, 500);
   return ((listed.data ?? []) as { id: string; parent_id?: string | null; name: string; owner_user_id?: string | null; kind?: string }[])
-    .filter((folder) => folder.kind !== "personal" || folder.owner_user_id === viewerId)
+    .filter((folder) => folder.kind !== "design" && (folder.kind !== "personal" || folder.owner_user_id === viewerId))
     .map((folder) => ({ id: folder.id, parent_id: folder.parent_id ?? null, name: folder.name, owner_user_id: folder.owner_user_id ?? null, kind: folder.kind ?? "shared" }));
 }
 
@@ -159,7 +159,7 @@ export async function listKnowledge(workspaceId: string, query = "", viewerId?: 
   const needle = query.trim().toLowerCase();
   return documents
     .filter((document) => documentVisible(document, folders, viewerId))
-    .map((document) => present(document, versions.find((version) => version.id === document.current_version_id) ?? null))
+    .map((document) => present(folders.get(document.folder_id ?? "")?.kind === "design" ? { ...document, folder_id: null } : document, versions.find((version) => version.id === document.current_version_id) ?? null))
     .filter((document) => !needle || `${document.title} ${document.description} ${document.version?.summary ?? ""}`.toLowerCase().includes(needle));
 }
 

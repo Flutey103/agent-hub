@@ -297,6 +297,7 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
   }
   const loop = await loopClaimExtras(task);
   if (!loop) return attachDesign(built, design);
+  const loopDesign = loop.design_system_id ? await logosForClaim(workspaceId, { title: task.title, brief: task.brief, systemKind: task.system_kind }, loop.design_system_id) : design;
   return attachDesign({
     task: {
       ...built.task,
@@ -325,7 +326,7 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
       ? "This is a loop step set to just complete and progress. Read knowledge.required, the instructions, earlier steps, files, comments (open ones are flagged), and any rework note. Save files with put_loop_file. Finish with complete_task. The loop moves on. Nobody is asked to read or approve this step."
       : "This is a loop step. Read knowledge.required, the instructions, earlier steps, files, comments (open ones are flagged), and any rework note. Save files with put_loop_file. Finish with complete_task. The summary is given to the next step.",
     knowledge,
-  }, design);
+  }, loopDesign);
 }
 
 function taskListPreview(brief: string, expected: string | null | undefined, loop: boolean): string {

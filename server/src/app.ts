@@ -21,7 +21,7 @@ import { deleteInboxItems, emptyInboxTrash, inboxUnreadCount, listInbox, restore
 import { isInboxType, type MailQuery } from "../../shared/inbox-mail.js";
 import { createIssue, listMyIssues } from "./issues.js";
 import { createFolder, deleteFolder, ensurePersonalFolder, listFoldersFor, moveDocument, updateFolder } from "./document-folders.js";
-import { approveLoopApproval, archiveLoop, completeHumanTask, createNamedLoop, dismissLoopDelivery, listLoopDetail, listOpenApprovals, listTaskChecklist, listTaskFiles, requestLoopDeliveryChanges, requestRework, respondToLoopApproval, reviseLoopStepInstructions, saveLoopSchedule, saveLoopSteps, saveTaskChecklistPicks, setLoopPaused, startLoop } from "./loops.js";
+import { approveLoopApproval, archiveLoop, completeHumanTask, createNamedLoop, dismissLoopDelivery, listLoopDetail, listOpenApprovals, listTaskChecklist, listTaskFiles, requestLoopDeliveryChanges, requestRework, respondToLoopApproval, reviseLoopStepInstructions, saveLoopSchedule, saveLoopSteps, saveTaskChecklistPicks, setLoopDesignSystem, setLoopPaused, startLoop } from "./loops.js";
 import { decideUseApproval, listAgentDirectory, listUseApprovals } from "./agent-ownership.js";
 import { acceptInvite, createInvite, listInvites, listPeople, previewInvite, promoteMember, removeMember, renameWorkspace, resendInvite, revokeInvite } from "./invites.js";
 import { approveTaskRequest, cancelHumanTask, createHumanTask, declineTaskRequest, dismissHumanTask, editHumanTask, finishHumanTask, listTaskRequestsForUser, markTaskRequestSeen, moveHumanTask, requestHumanChanges, sendHumanTaskBack, setTaskArchived, updateAgentFields, withdrawTaskRequest } from "./task-requests.js";
@@ -1671,6 +1671,23 @@ api.post("/workspaces/:workspaceId/loops/:loopId/schedule", async (c) => {
         },
       }),
     );
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/loops/:loopId/design-system", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    return c.json(await setLoopDesignSystem({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      loopId: c.req.param("loopId"),
+      designSystemId: typeof body.design_system_id === "string" ? body.design_system_id : null,
+    }));
   } catch (error) {
     return toolError(c, error);
   }

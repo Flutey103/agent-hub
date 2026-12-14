@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { setDbForTests, HubError } from "../src/db.js";
-import { createFolder, deleteFolder, fileLoopStepDocument, listFoldersFor, moveDocument } from "../src/document-folders.js";
-import { advanceLoop, saveLoopSteps } from "../src/loops.js";
+import { createFolder, deleteFolder, fileLoopStepDocument, isDocumentDestination, listFoldersFor, moveDocument } from "../src/document-folders.js";
+import { advanceLoop, saveLoopSteps, setLoopDesignSystem } from "../src/loops.js";
 import type { Task } from "../src/types.js";
 import { MemoryDb } from "./memory-db.js";
 
@@ -28,7 +28,7 @@ function seed(memory: MemoryDb) {
 }
 
 test("the folder migration keeps personal rows private and leaves existing documents unfiled", () => {
-  const sql = readFileSync(new URL("../../supabase/migrations/20261214120000_document_folders.sql", import.meta.url), "utf8");
+  const sql = readFileSync(new URL("../../supabase/migrations/20261214103148_document_folders.sql", import.meta.url), "utf8");
   assert.match(sql, /force row level security/);
   assert.match(sql, /kind = 'shared' or owner_user_id = \(select auth\.uid\(\)\)/);
   assert.match(sql, /folder_id is null or \(select private\.knowledge_folder_visible\(folder_id\)\)/);
@@ -36,6 +36,38 @@ test("the folder migration keeps personal rows private and leaves existing docum
   assert.doesNotMatch(sql, /create or replace function private\.create_profile_for_user/i);
   assert.doesNotMatch(sql, /create or replace function private\.reassign_agents_on_user_delete/i);
   assert.match(sql, /reassign_personal_folders_on_user_delete/);
+});
+
+test("design systems are not a document destination", () => {
+  assert.equal(isDocumentDestination({ kind: "design" }), false);
+  assert.equal(isDocumentDestination({ kind: "shared" }), true);
+  assert.equal(isDocumentDestination({ kind: "personal" }), true);
+  const sql = readFileSync(new URL("../../supabase/migrations/20261214114500_design_system_area.sql", import.meta.url), "utf8");
+  assert.match(sql, /reject_document_in_design_folder/);
+  assert.match(sql, /kind in \('shared', 'personal', 'design'\)/);
+  assert.doesNotMatch(sql, /delete from public\.knowledge_documents/i);
+  assert.match(sql, /set folder_id = null/);
+});
+
+test("a document cannot move into Design systems, and a loop can attach one", async () => {
+  const memory = new MemoryDb();
+  setDbForTests(memory.client() as never);
+  try {
+    seed(memory);
+    memory.rows("knowledge_folders").push({ id: "design-area", workspace_id: WS, parent_id: null, name: "Design systems", owner_user_id: null, kind: "design" });
+    memory.rows("knowledge_documents").push({ id: "doc-1", workspace_id: WS, title: "Notes", kind: "document", folder_id: null });
+    memory.rows("design_systems").push({ id: "system-1", workspace_id: WS, name: "Inovus Medical Design System", slug: "inovus", is_default: true });
+    await assert.rejects(() => moveDocument({ userId: JORDAN, workspaceId: WS, documentId: "doc-1", folderId: "design-area" }), (error: unknown) => error instanceof HubError && error.status === 400);
+    assert.equal(memory.rows("knowledge_documents")[0]?.folder_id, null);
+    const listed = await listFoldersFor(JORDAN, WS);
+    assert.equal(listed.some((folder) => folder.kind === "design"), false);
+    const attached = await setLoopDesignSystem({ userId: JORDAN, workspaceId: WS, loopId: LOOP, designSystemId: "system-1" });
+    assert.equal(attached.design_system_id, "system-1");
+    const cleared = await setLoopDesignSystem({ userId: JORDAN, workspaceId: WS, loopId: LOOP, designSystemId: null });
+    assert.equal(cleared.design_system_id, null);
+  } finally {
+    setDbForTests(null);
+  }
 });
 
 test("folders can be nested, and another member cannot see Personal", async () => {

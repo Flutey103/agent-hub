@@ -8,7 +8,7 @@ export interface FolderRow {
   parent_id: string | null;
   name: string;
   owner_user_id: string | null;
-  kind: "shared" | "personal";
+  kind: "shared" | "personal" | "design";
   created_at?: string;
 }
 
@@ -19,8 +19,14 @@ function cleanName(name: string): string {
 }
 
 export function folderVisible(folder: { kind?: string | null; owner_user_id?: string | null }, userId: string): boolean {
+  if (folder.kind === "design") return false;
   if (folder.kind === "personal") return folder.owner_user_id === userId;
   return true;
+}
+
+/** Shared folders and a person's own Personal folder can hold documents. Design systems cannot. */
+export function isDocumentDestination(folder: { kind?: string | null }): boolean {
+  return folder.kind === "shared" || folder.kind === "personal";
 }
 
 async function foldersIn(workspaceId: string): Promise<FolderRow[]> {
@@ -31,7 +37,7 @@ async function foldersIn(workspaceId: string): Promise<FolderRow[]> {
 
 export async function listFoldersFor(userId: string, workspaceId: string): Promise<FolderRow[]> {
   await requireMembership(userId, workspaceId);
-  return (await foldersIn(workspaceId)).filter((folder) => folderVisible(folder, userId));
+  return (await foldersIn(workspaceId)).filter((folder) => folder.kind !== "design" && folderVisible(folder, userId));
 }
 
 export async function ensurePersonalFolder(workspaceId: string, userId: string): Promise<string> {
@@ -74,7 +80,7 @@ export async function createFolder(input: { userId: string; workspaceId: string;
   const parentId = input.parentId ?? null;
   if (parentId) {
     const parent = await loadFolder(input.workspaceId, parentId);
-    if (!parent || !folderVisible(parent, input.userId)) throw new HubError("Not found", 404);
+    if (!parent || parent.kind === "design" || !folderVisible(parent, input.userId)) throw new HubError("Not found", 404);
     if (parent.kind === "personal") {
       owner = input.userId;
       kind = "personal";
@@ -94,7 +100,7 @@ export async function createFolder(input: { userId: string; workspaceId: string;
 export async function updateFolder(input: { userId: string; workspaceId: string; folderId: string; name?: string; parentId?: string | null }): Promise<FolderRow> {
   await requireMembership(input.userId, input.workspaceId);
   const folder = await loadFolder(input.workspaceId, input.folderId);
-  if (!folder || !folderVisible(folder, input.userId)) throw new HubError("Not found", 404);
+  if (!folder || folder.kind === "design" || !folderVisible(folder, input.userId)) throw new HubError("Not found", 404);
   if (folder.kind === "personal" && folder.owner_user_id !== input.userId) throw new HubError("Not found", 404);
   const patch: { name?: string; parent_id?: string | null; updated_at: string } = { updated_at: new Date().toISOString() };
   if (typeof input.name === "string") patch.name = cleanName(input.name);
@@ -105,6 +111,7 @@ export async function updateFolder(input: { userId: string; workspaceId: string;
       const parent = await loadFolder(input.workspaceId, parentId);
       if (!parent || !folderVisible(parent, input.userId)) throw new HubError("Not found", 404);
       if (folder.kind === "personal" && parent.owner_user_id !== input.userId) throw new HubError("A personal folder stays inside Personal", 400);
+      if (parent.kind === "design") throw new HubError("Folders cannot sit inside Design systems", 400);
       if (folder.kind === "shared" && parent.kind === "personal") throw new HubError("A shared folder cannot sit inside Personal", 400);
     }
     assertNoCycle(await foldersIn(input.workspaceId), folder.id, parentId);
@@ -118,7 +125,7 @@ export async function updateFolder(input: { userId: string; workspaceId: string;
 export async function deleteFolder(input: { userId: string; workspaceId: string; folderId: string; confirm?: boolean }): Promise<{ id: string; moved_documents: number; moved_folders: number }> {
   await requireMembership(input.userId, input.workspaceId);
   const folder = await loadFolder(input.workspaceId, input.folderId);
-  if (!folder || !folderVisible(folder, input.userId)) throw new HubError("Not found", 404);
+  if (!folder || folder.kind === "design" || !folderVisible(folder, input.userId)) throw new HubError("Not found", 404);
   if (folder.kind === "personal" && !folder.parent_id) throw new HubError("Personal stays. Move the documents out if you do not want them there.", 400);
   const folders = await foldersIn(input.workspaceId);
   const children = folders.filter((item) => item.parent_id === folder.id);
@@ -155,7 +162,9 @@ export async function moveDocument(input: { userId: string; workspaceId: string;
   let folderId: string | null = null;
   if (input.folderId) {
     const target = await loadFolder(input.workspaceId, input.folderId);
-    if (!target || !folderVisible(target, input.userId)) throw new HubError("Not found", 404);
+    if (!target) throw new HubError("Not found", 404);
+    if (target.kind === "design") throw new HubError("Design systems are not a place for documents", 400);
+    if (!folderVisible(target, input.userId)) throw new HubError("Not found", 404);
     folderId = target.id;
   }
   const updated = await db.from("knowledge_documents").update({ folder_id: folderId, updated_at: new Date().toISOString() }).eq("id", row.id).eq("workspace_id", input.workspaceId);
@@ -199,8 +208,9 @@ export async function fileLoopStepDocument(
     if (step.document_folder_id) {
       const folder = await loadFolder(loop.workspace_id, step.document_folder_id);
       if (folder && folder.kind === "shared") folderId = folder.id;
+      if (folder && folder.kind === "design") note = "Design systems are not a place for documents, so this was saved at the top.";
     }
-    if (!folderId) note = "The chosen folder was removed, so this was saved at the top.";
+    if (!folderId && !note) note = "The chosen folder was removed, so this was saved at the top.";
   }
   const title = `${loop.name}: ${step.title?.trim() || "Step"}`.slice(0, 200);
   const owner = destination === "personal" ? await loopOwnerId(loop.workspace_id, step.agent_id ?? null) : null;

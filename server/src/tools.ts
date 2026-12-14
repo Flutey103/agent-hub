@@ -16,7 +16,7 @@ import { agentAddFileComment, replyToComment, setCommentResolved, listFileCommen
 import { putChecklistItemImage, removeChecklistItemImage } from "./checklist-images.js";
 import type { ContactDraft } from "../../shared/loop-output.js";
 import { putLoopContacts, putTaskContacts, recordContactOutcome } from "./loop-contacts.js";
-import { attachHeldFile, attachTaskFile, putLoopChecklist, putTaskChecklist, submitLoopForApproval } from "./loops.js";
+import { attachHeldFile, attachTaskFile, putLoopChecklist, putTaskChecklist, setLoopDesignSystem, submitLoopForApproval } from "./loops.js";
 import { setMyAvatar } from "./avatar.js";
 import { waitUntil } from "./context.js";
 import { db, HubError } from "./db.js";
@@ -126,9 +126,27 @@ export const tools: ToolDef[] = [
   },
   {
     name: "list_design_systems",
-    description: "List the shared design systems in this workspace, including each system's logos (name, description, use instructions, format, dimensions, and a signed URL). Use get_design_system to read the tokens before front-end work. The default system is the one to follow unless the brief names another. Call get_design_logo when a logo URL has expired.",
+    description: "List the design systems in this workspace. They live only in the Design systems area, never in documents or a Personal folder. Each system includes its logos. Use get_design_system to read the tokens. Attach one to a loop with set_loop_design_system. Call get_design_logo when a logo URL has expired.",
     shape: {},
     run: (agent) => listDesignSystemsForAgent(agent),
+  },
+  {
+    name: "set_loop_design_system",
+    description: "Attach a design system to a loop, or pass design_system_id null to clear it. The system stays in Design systems. Steps in the loop then receive that system when they are claimed. Omit a system that is not in this workspace.",
+    shape: {
+      loop_id: uuid,
+      design_system_id: uuid.nullable().optional(),
+    },
+    run: async (agent, input) => {
+      const userId = agent.owner_user_id || agent.created_by;
+      if (!agent.workspace_id || !userId) throw new HubError("Agent is not bound to a workspace", 403);
+      return setLoopDesignSystem({
+        userId,
+        workspaceId: agent.workspace_id,
+        loopId: String(input.loop_id),
+        designSystemId: typeof input.design_system_id === "string" ? input.design_system_id : null,
+      });
+    },
   },
   {
     name: "get_design_system",
@@ -426,7 +444,7 @@ export const tools: ToolDef[] = [
       if (folderId) {
         const folder = await db.from("knowledge_folders").select("id, kind").eq("id", folderId).eq("workspace_id", agent.workspace_id).maybeSingle();
         if (folder.error) throw new HubError(folder.error.message, 500);
-        if (!folder.data || (folder.data as { kind?: string }).kind === "personal") throw new HubError("Choose a shared folder, or Personal", 400);
+        if (!folder.data || (folder.data as { kind?: string }).kind !== "shared") throw new HubError("Choose a shared folder, or Personal", 400);
       }
       const updated = await db.from("loop_steps").update({ document_destination: destination, document_folder_id: folderId }).eq("loop_id", String(input.loop_id)).eq("workspace_id", agent.workspace_id).eq("position", input.position).select("position, document_destination, document_folder_id").maybeSingle();
       if (updated.error) throw new HubError(updated.error.message, 500);
