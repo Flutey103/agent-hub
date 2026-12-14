@@ -22,6 +22,9 @@ import { db, HubError } from "./db.js";
 import * as hub from "./hub.js";
 import type { Agent, BoardTaskSource } from "./types.js";
 import { listAccessibleWorkspaces, resolveToolWorkspace, type WorkspaceEcho } from "./workspace-access.js";
+import { COMPLETION_OPTIONS } from "../../shared/loop-result.js";
+
+const FINISH_SETTINGS = COMPLETION_OPTIONS.map((option) => `${option.label} (${option.value})`).join(", ");
 
 export interface ToolDef {
   name: string;
@@ -62,7 +65,7 @@ export const tools: ToolDef[] = [
   {
     name: "claim_task",
     description:
-      "Claim a queued task for a lease window. A loop step can be claimed only while its run is still in progress. A design_system_build task is a draft: use the put_design_* tools and submit_design_build, not upsert_design_system. Returns the brief, expected_output, output_spec, previous_output, accepted_contacts, input artifacts, files from earlier steps, and knowledge. previous_output.items are the picked checklist items (edited title and body when the step allowed edits, plus any note, plus images with a signed url and alt text). accepted_contacts are the people accepted on an earlier contacts step: id, name, email, company, role, url, about, fit_reason, sources. Use record_contact_outcome to mark each one done or failed. Those picks or contacts are the input for this step. knowledge.required is included in full. knowledge.available lists other documents with a summary and a token count; read one with read_knowledge. Nobody else can claim it until the lease expires or you release or complete it. The result includes response_type and instructions. When response_type is contacts, send the people with put_task_contacts (name and email required; no postal address) and then complete_task. A loop step whose expected_output is contacts still uses put_loop_contacts.",
+      `Claim a queued task for a lease window. A loop step can be claimed only while its run is still in progress. A design_system_build task is a draft: use the put_design_* tools and submit_design_build, not upsert_design_system. Returns the brief, expected_output, output_spec, previous_output, accepted_contacts, input artifacts, files from earlier steps, and knowledge. previous_output.items are the picked checklist items (edited title and body when the step allowed edits, plus any note, plus images with a signed url and alt text). accepted_contacts are the people accepted on an earlier contacts step: id, name, email, company, role, url, about, fit_reason, sources. Use record_contact_outcome to mark each one done or failed. Those picks or contacts are the input for this step. knowledge.required is included in full. knowledge.available lists other documents with a summary and a token count; read one with read_knowledge. Nobody else can claim it until the lease expires or you release or complete it. The result includes response_type and instructions. When response_type is contacts, send the people with put_task_contacts (name and email required; no postal address) and then complete_task. A loop step whose expected_output is contacts still uses put_loop_contacts. A loop step includes completion_mode. Finish settings: ${FINISH_SETTINGS}. When completion_mode is progress, finish with complete_task. The output is saved and the loop moves on. Nobody is notified.`,
     shape: {
       task_id: uuid,
       lease_minutes: z.number().int().min(5).max(480).optional().describe("How long you need (default 30)"),
@@ -98,7 +101,7 @@ export const tools: ToolDef[] = [
   {
     name: "complete_task",
     description:
-      "Finish a task you hold and write a handoff note. The summary is what the person reads. Use outcome failed if it cannot be done and the task goes to the human inbox. For review tasks, set verdict. A system_capability_sync task is finished by report_capabilities. Pass that same JSON as the summary only when report_capabilities is unavailable. A design_system_share task is finished by upsert_design_system. Pass that same JSON as the summary only when upsert_design_system is unavailable.",
+      "Finish a task you hold and write a handoff note. The summary is what the person reads. Use outcome failed if it cannot be done and the task goes to the human inbox. For review tasks, set verdict. A system_capability_sync task is finished by report_capabilities. Pass that same JSON as the summary only when report_capabilities is unavailable. A design_system_share task is finished by upsert_design_system. Pass that same JSON as the summary only when upsert_design_system is unavailable. A loop step set to progress (Just complete and progress) is finished here. The output is saved, the loop moves on, and nobody is notified.",
     shape: {
       task_id: uuid,
       summary: z.string().min(1).describe("What you did and what the next agent needs to know"),
@@ -608,7 +611,7 @@ export const tools: ToolDef[] = [
   {
     name: "submit_for_approval",
     description:
-      "Finish the loop step you hold when the next step is a person's approval. The summary is the message in their inbox, together with the files you attached with put_loop_file and the files from earlier steps. Do not use this for ordinary tasks. If the next step is not an approval, use complete_task.",
+      "Finish the loop step you hold when the next step is a person's approval. The summary is the message in their inbox, together with the files you attached with put_loop_file and the files from earlier steps. Do not use this for ordinary tasks. If the next step is not an approval, use complete_task. A step set to Just complete and progress uses complete_task. That finish setting does not open an approval.",
     shape: {
       task_id: uuid,
       summary: z.string().min(1).max(8000).describe("What the person should read before they approve or send the work back"),

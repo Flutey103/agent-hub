@@ -250,7 +250,7 @@ export function Select({
           }
         }}
       >
-        <span className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="flex min-w-0 flex-1 items-center gap-2 truncate">
           {selected?.avatar ? <AgentAvatar name={selected.avatar.name} avatarUrl={selected.avatar.url} seed={selected.avatar.seed} size="sm" /> : null}
           <SelectPrimitive.Value placeholder={placeholder} />
         </span>
@@ -273,7 +273,7 @@ export function Select({
                 {items.map((option) => (
                   <SelectPrimitive.Item key={option.value} value={option.value} className="flex min-h-11 cursor-pointer items-center gap-2 rounded-sm px-3 text-sm outline-none data-[highlighted]:bg-accent">
                     {option.avatar ? <AgentAvatar name={option.avatar.name} avatarUrl={option.avatar.url} seed={option.avatar.seed} size="sm" /> : showAvatars ? <span className="size-5 shrink-0" /> : null}
-                    <SelectPrimitive.ItemText>{option.label}</SelectPrimitive.ItemText>
+                    <SelectPrimitive.ItemText className="min-w-0 flex-1 whitespace-normal text-left">{option.label}</SelectPrimitive.ItemText>
                     <SelectPrimitive.ItemIndicator className="ml-auto">
                       <Check className="size-4" />
                     </SelectPrimitive.ItemIndicator>

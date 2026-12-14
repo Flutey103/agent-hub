@@ -27,7 +27,7 @@ import { cn, usePageTitle } from "@/lib/utils"
 import { loadMismatch } from "../../../shared/analytics"
 import { checkInSummary, hasCheckInSchedule } from "@/lib/check-in"
 import { useCanAdmin, usePaths, useWorkspace } from "@/lib/workspace"
-import { completionMode, type CompletionMode } from "../../../shared/loop-result"
+import { COMPLETION_OPTIONS, completionDescription, completionLabel, completionMode, type CompletionMode } from "../../../shared/loop-result"
 import { needsHumanReview } from "../../../shared/step-reviewers"
 import { PROSPECT_LOOP } from "@/config/workflows"
 
@@ -97,11 +97,11 @@ function CompletionModeField({ step, previous, onChange }: { step: DraftStep; pr
   if (contacts) return <p className="text-sm text-muted-foreground">Contacts keep accept or reject. Each person is accepted or rejected before the loop continues.</p>
   const mode = completionMode(step.completion_mode)
   return (
-    <Field label="When this finishes" hint={mode === "read" ? "Shown in your inbox to read. The loop does not wait. You can create a task from it." : "The loop waits until you approve it, or you send it back."}>
+    <Field label="When this finishes" hint={completionDescription(mode)}>
       <Select
         value={mode}
-        onValueChange={(value) => onChange(value === "read" ? "read" : "approval")}
-        options={[{ value: "approval", label: "Needs approval" }, { value: "read", label: "Just read" }]}
+        onValueChange={(value) => onChange(completionMode(value))}
+        options={COMPLETION_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
       />
     </Field>
   )
@@ -521,9 +521,9 @@ export default function WorkflowEditorPage() {
                     <span className="block truncate text-sm font-medium">{short}</span>
                     <span className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
                       <span>{step.kind === "approval" ? "You" : owner?.name ?? "No assistant"}</span>
-                      {step.kind === "agent" ? <span>{OUTPUT_PICKER[step.expected_output]}</span> : <span>{completionMode(step.completion_mode) === "read" ? "Just read" : "Needs approval"}</span>}
-                      {step.kind === "agent" && steps[index + 1]?.kind === "approval" ? <span>{completionMode(steps[index + 1]?.completion_mode) === "read" ? "Then you read it" : "Then you approve"}</span> : null}
-                      {step.kind === "agent" && index === steps.length - 1 && completionMode(step.completion_mode) === "read" ? <span>Just read</span> : null}
+                      {step.kind === "agent" ? <span>{OUTPUT_PICKER[step.expected_output]}</span> : <span>{completionLabel(step.completion_mode)}</span>}
+                      {step.kind === "agent" && steps[index + 1]?.kind === "approval" ? <span>{completionMode(steps[index + 1]?.completion_mode) === "progress" ? "Then it continues" : completionMode(steps[index + 1]?.completion_mode) === "read" ? "Then you read it" : "Then you approve"}</span> : null}
+                      {step.kind === "agent" && (index === steps.length - 1 || completionMode(step.completion_mode) === "progress") ? <span>{completionLabel(step.completion_mode)}</span> : null}
                       {step.use_approval_status === "pending" ? <span className="basis-full font-medium text-amber-800 dark:text-amber-200">{loopApprovalLine(useApprovals.data ?? [], step, id) ?? "Waiting on the owner's approval"}</span> : null}
                       {step.use_approval_status === "approved" ? <span>{loopApprovalLine(useApprovals.data ?? [], step, id) ?? "Owner approved"}</span> : null}
                       {step.use_approval_status === "declined" || step.use_approval_status === "revoked" ? <span className="basis-full font-medium text-red-700 dark:text-red-300">{loopApprovalLine(useApprovals.data ?? [], step, id) ?? "Owner declined. This step will not run."}</span> : null}
