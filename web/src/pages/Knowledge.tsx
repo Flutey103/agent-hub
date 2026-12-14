@@ -10,6 +10,7 @@ import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { Button } from "@/components/ui/button"
 import { Field, Input, Textarea } from "@/components/ui/input"
 import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
+import { DocumentBrowser } from "@/components/document-folders"
 import { DesignSystemPanel } from "@/components/design-system-panel"
 import { GeneralSections } from "@/components/general-sections"
 import { serverPost } from "@/lib/api"
@@ -69,14 +70,8 @@ function LibraryScreen() {
       </div>
       {library.isLoading ? <LoadingBlock /> : null}
       {library.error ? <ErrorText message={(library.error as Error).message} /> : null}
+      {kind !== "design" ? <DocumentBrowser documents={documents} folders={library.data?.folders ?? []} /> : null}
       <div className="grid gap-3 sm:grid-cols-2">
-        {kind !== "design" ? documents.map((document) => (
-          <Link key={document.id} to={paths.knowledgeDoc(document.id)} className="rounded-lg border p-3 hover:bg-accent">
-            <div className="text-sm font-medium">{document.title}</div>
-            <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{document.version?.summary}</p>
-            <div className="mt-2 text-xs text-muted-foreground">{document.version?.token_count ?? 0} tokens · {document.created_by_agent ? "Assistant" : "You"}</div>
-          </Link>
-        )) : null}
         {kind !== "knowledge" ? designs.map((system) => (
           <Link key={system.id} to={`${paths.knowledge}?system=${system.id}`} className="rounded-lg border p-3 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <div className="text-sm font-medium">{system.name}</div>
@@ -115,7 +110,7 @@ function toBase64(bytes: Uint8Array): string {
 function AddDocumentButton() {
   const canAdmin = useCanAdmin()
   const { workspaceId } = useWorkspace()
-  if (!canAdmin) return <p className="text-sm text-muted-foreground">Only an admin can add documents.</p>
+  const personalOnly = !canAdmin
   const paths = usePaths()
   const navigate = useNavigate()
   const qc = useQueryClient()
@@ -155,7 +150,7 @@ function AddDocumentButton() {
     setBusy(true)
     setError(null)
     try {
-      const saved = await serverPost<{ id: string }>(`/workspaces/${workspaceId}/knowledge`, { title: title.trim(), markdown })
+      const saved = await serverPost<{ id: string }>(`/workspaces/${workspaceId}/knowledge`, { title: title.trim(), markdown, folder_id: personalOnly ? "personal" : null })
       await finish(saved)
     } catch (writeError) {
       setError((writeError as Error).message)
@@ -199,7 +194,7 @@ function AddDocumentButton() {
 
   return (
     <>
-      <Button className="w-full sm:w-auto" onClick={() => setOpen(true)}>Add document</Button>
+      <Button className="w-full sm:w-auto" onClick={() => { setMode(personalOnly ? "write" : "choose"); setOpen(true) }}>Add document</Button>
       <ResponsiveDialog open={open} onOpenChange={close} title="Add document" description="Upload a file or write Markdown. It is stored once and can be used from many places.">
         {mode === "choose" ? (
           <div className="grid gap-2">

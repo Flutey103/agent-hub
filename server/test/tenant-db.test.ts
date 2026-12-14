@@ -84,6 +84,7 @@ async function database(): Promise<PGlite> {
     "supabase/migrations/20261210120000_workspace_billing.sql",
     "supabase/migrations/20261210160000_inbox_read_at_default.sql",
     "supabase/migrations/20261210180000_self_serve_workspaces.sql",
+    "supabase/migrations/20261214120000_document_folders.sql",
   ]) {
     await db.exec(readFileSync(resolve(root, file), "utf8"));
   }
@@ -707,5 +708,37 @@ test("deleting the only person in a workspace that has assistants is refused", {
   assert.equal(still.rows[0].owner_user_id, USER_A);
   const user = await db.query<{ n: number }>("select count(*)::int as n from auth.users where id = $1", [USER_A]);
   assert.equal(user.rows[0].n, 1);
+  await db.close();
+});
+
+test("a personal folder is visible only to its owner", { timeout: 120_000 }, async () => {
+  const db = await database();
+  const workspace = await db.query<{ id: string }>("select id from workspaces where created_by = $1 and archived_at is null", [USER_A]);
+  await db.query(`insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'member')`, [workspace.rows[0].id, USER_B]);
+  const personal = await db.query<{ id: string; owner_user_id: string }>(
+    "select id, owner_user_id from knowledge_folders where workspace_id = $1 and kind = 'personal'",
+    [workspace.rows[0].id],
+  );
+  const mine = personal.rows.find((row) => row.owner_user_id === USER_A);
+  const theirs = personal.rows.find((row) => row.owner_user_id === USER_B);
+  assert.ok(mine && theirs);
+  await db.query(`insert into knowledge_documents (workspace_id, title, folder_id) values ($1, 'Private note', $2)`, [workspace.rows[0].id, mine.id]);
+  await db.query(`insert into knowledge_folders (workspace_id, name, kind) values ($1, 'Sales reports', 'shared')`, [workspace.rows[0].id]);
+  await db.transaction(async (tx) => {
+    await tx.query(`select set_config('request.jwt.claim.sub', $1, true)`, [USER_B]);
+    await tx.exec("set local role authenticated");
+    const docs = await tx.query<{ n: number }>("select count(*)::int as n from knowledge_documents where title = 'Private note'");
+    assert.equal(docs.rows[0].n, 0);
+    const hidden = await tx.query<{ n: number }>("select count(*)::int as n from knowledge_folders where id = $1", [mine.id]);
+    assert.equal(hidden.rows[0].n, 0);
+    const shared = await tx.query<{ n: number }>("select count(*)::int as n from knowledge_folders where name = 'Sales reports'");
+    assert.equal(shared.rows[0].n, 1);
+  });
+  await db.transaction(async (tx) => {
+    await tx.query(`select set_config('request.jwt.claim.sub', $1, true)`, [USER_A]);
+    await tx.exec("set local role authenticated");
+    const docs = await tx.query<{ n: number }>("select count(*)::int as n from knowledge_documents where title = 'Private note'");
+    assert.equal(docs.rows[0].n, 1);
+  });
   await db.close();
 });

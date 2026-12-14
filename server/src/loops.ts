@@ -11,6 +11,7 @@ import { assertChecklistImageRoom, discardChecklistImages, prepareChecklistImage
 import { DOCX_TYPE, assertLoopFileInput, docxPreview, signLoopObject, storeLoopObject, textPreview } from "./loop-files.js";
 import { acceptedContactsForRun, assertContactsDecided, listTaskContacts } from "./loop-contacts.js";
 import { BRIEF_MIN, CHECKLIST_HARD_CAP, OUTPUT_EXPECTATION, asKind, formatPrevious, missingOutputMessage, normalizeSpec, type OutputKind, type OutputSpec, type PreviousOutput } from "../../shared/loop-output.js";
+import { fileLoopStepDocument } from "./document-folders.js";
 import { completionMode, isSilentProgress, type CompletionMode } from "../../shared/loop-result.js";
 import { latestArtifactByKey, logActivity } from "./hub.js";
 import { prepareLoopStepApprovals, stepIsBlocked } from "./agent-ownership.js";
@@ -35,6 +36,8 @@ export interface LoopStepRow {
   use_approval_id?: string | null;
   approval_fingerprint?: string | null;
   completion_mode?: CompletionMode | null;
+  document_destination?: "none" | "personal" | "folder" | null;
+  document_folder_id?: string | null;
 }
 
 export interface LoopApprovalRow {
@@ -516,6 +519,7 @@ async function stepsFor(loopId: string, workspaceId: string): Promise<LoopStepRo
 async function advanceStructured(loop: Loop, run: LoopRun, task: Task, steps: LoopStepRow[]) {
   const current = steps.find((step) => step.position === (task.stage_index ?? 0));
   const next = steps.find((step) => step.position === (task.stage_index ?? 0) + 1);
+  if (current) await fileLoopStepDocument(loop, current, task);
   if (next?.kind === "approval") {
     await openStep(loop, run, steps, next, task);
     return;
@@ -1135,7 +1139,7 @@ export async function saveLoopSteps(
     userId: string;
     workspaceId: string;
     loopId: string;
-    steps: { kind: "agent" | "approval"; title: string; instructions?: string; agent_id?: string | null; expected_output?: string; output_spec?: unknown; completion_mode?: unknown; reviewer_ids?: string[] }[];
+    steps: { kind: "agent" | "approval"; title: string; instructions?: string; agent_id?: string | null; expected_output?: string; output_spec?: unknown; completion_mode?: unknown; reviewer_ids?: string[]; document_destination?: unknown; document_folder_id?: string | null }[];
   },
 ) {
   await requireMembership(input.userId, input.workspaceId);
@@ -1161,8 +1165,10 @@ export async function saveLoopSteps(
     const previous = position > 0 ? input.steps[position - 1] : undefined;
     const contactsGate = asKind(step.expected_output) === "contacts" || (step.kind === "approval" && asKind(previous?.expected_output) === "contacts");
     const mode = contactsGate ? "approval" : completionMode(step.completion_mode);
+    const destination = step.document_destination === "personal" || step.document_destination === "folder" ? step.document_destination : "none";
+    const documentFolderId = destination === "folder" && step.document_folder_id ? step.document_folder_id : null;
     if (step.kind === "approval") {
-      rows.push({ workspace_id: input.workspaceId, loop_id: input.loopId, position, kind: "approval", title, instructions, agent_id: null, expected_output: "brief", output_spec: {}, completion_mode: mode });
+      rows.push({ workspace_id: input.workspaceId, loop_id: input.loopId, position, kind: "approval", title, instructions, agent_id: null, expected_output: "brief", output_spec: {}, completion_mode: mode, document_destination: "none", document_folder_id: null });
       continue;
     }
     if (step.kind !== "agent" || !step.agent_id) throw new HubError("Each assistant step needs an assistant", 400);
@@ -1171,7 +1177,13 @@ export async function saveLoopSteps(
     const row = agent.data as { id: string; is_active: boolean } | null;
     if (!row) throw new HubError("Not found", 404);
     if (!row.is_active) throw new HubError("That assistant is inactive", 400);
-    rows.push({ workspace_id: input.workspaceId, loop_id: input.loopId, position, kind: "agent", title, instructions, agent_id: row.id, expected_output: kind, output_spec: spec, completion_mode: mode });
+    if (documentFolderId) {
+      const folder = await db.from("knowledge_folders").select("id, kind").eq("id", documentFolderId).eq("workspace_id", input.workspaceId).maybeSingle();
+      if (folder.error) throw new HubError(folder.error.message, 500);
+      const found = folder.data as { kind?: string } | null;
+      if (!found || found.kind === "personal") throw new HubError("Choose a shared folder, or Personal", 400);
+    }
+    rows.push({ workspace_id: input.workspaceId, loop_id: input.loopId, position, kind: "agent", title, instructions, agent_id: row.id, expected_output: kind, output_spec: spec, completion_mode: mode, document_destination: destination, document_folder_id: documentFolderId });
   }
   const gates = await prepareLoopStepApprovals({
     userId: input.userId,
