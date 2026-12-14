@@ -24,7 +24,7 @@ import { deleteInboxItems, emptyInboxTrash, inboxUnreadCount, listInbox, restore
 import { isInboxType, type MailQuery } from "../../shared/inbox-mail.js";
 import { createIssue, listMyIssues } from "./issues.js";
 import { createFolder, deleteFolder, ensurePersonalFolder, listFoldersFor, moveDocument, updateFolder } from "./document-folders.js";
-import { approveLoopApproval, archiveLoop, completeHumanTask, createNamedLoop, dismissLoopDelivery, listLoopDetail, listOpenApprovals, listTaskChecklist, listTaskFiles, requestLoopDeliveryChanges, requestRework, respondToLoopApproval, reviseLoopStepInstructions, saveLoopSchedule, saveLoopSteps, saveTaskChecklistPicks, setLoopDesignSystem, setLoopPaused, startLoop } from "./loops.js";
+import { approveLoopApproval, archiveLoop, completeHumanTask, createNamedLoop, dismissLoopDelivery, listLoopDetail, listOpenApprovals, listTaskChecklist, listTaskFiles, renameLoop, requestLoopDeliveryChanges, requestRework, respondToLoopApproval, reviseLoopStepInstructions, saveLoopSchedule, saveLoopSteps, saveTaskChecklistPicks, setLoopDesignSystem, setLoopPaused, startLoop } from "./loops.js";
 import { decideUseApproval, listAgentDirectory, listUseApprovals } from "./agent-ownership.js";
 import { acceptInvite, createInvite, listInvites, listPeople, previewInvite, promoteMember, removeMember, renameWorkspace, resendInvite, revokeInvite } from "./invites.js";
 import { approveTaskRequest, cancelHumanTask, createHumanTask, declineTaskRequest, dismissHumanTask, editHumanTask, finishHumanTask, listTaskRequestsForUser, markTaskRequestSeen, moveHumanTask, requestHumanChanges, sendHumanTaskBack, setTaskArchived, updateAgentFields, withdrawTaskRequest } from "./task-requests.js";
@@ -709,6 +709,20 @@ api.post("/workspaces/:workspaceId/loops", async (c) => {
   if (body instanceof Response) return body;
   try {
     const loop = await createNamedLoop({ userId: user.id, workspaceId: c.req.param("workspaceId"), name: typeof body.name === "string" ? body.name : "" });
+    return c.json({ loop });
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.on(["POST", "PATCH"], "/workspaces/:workspaceId/loops/:loopId", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  const raw = typeof body.name === "string" ? body.name : typeof body.title === "string" ? body.title : "";
+  try {
+    const loop = await renameLoop({ userId: user.id, workspaceId: c.req.param("workspaceId"), loopId: c.req.param("loopId"), name: raw });
     return c.json({ loop });
   } catch (error) {
     return toolError(c, error);
