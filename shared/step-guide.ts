@@ -31,8 +31,8 @@ export function stagesForStep(step: { kind?: string | null; expected_output?: st
 export function stageCanContinue(stage: StepStage, step: {
   title?: string
   instructions?: string
-  agent_id?: string
-  kind?: string
+  agent_id?: string | null
+  kind?: string | null
   expected_output?: string | null
 }): boolean {
   if (stage === "title") return Boolean(step.title?.trim())
@@ -62,4 +62,42 @@ export function stageSummary(stage: StepStage, input: {
   if (stage === "action") return input.forced ? "Needs approval" : completionLabel(input.completionMode)
   if (stage === "review") return input.reviewerNames?.length ? input.reviewerNames.join(", ") : "Loop owner"
   return "Optional"
+}
+
+export type StageDone = Partial<Record<StepStage, true>>
+
+type StageStep = {
+  kind?: string | null
+  title?: string
+  instructions?: string
+  agent_id?: string | null
+  expected_output?: string | null
+  completion_mode?: unknown
+  stage_done?: unknown
+  use_approval_status?: string | null
+}
+
+/** Keep only stages the user marked that still have the details that stage needs. An omitted value marks every valid stage, which is how older saves stay complete. */
+export function stageDoneForSave(step: StageStep, raw: unknown): StageDone {
+  const applicable = stagesForStep(step)
+  const source = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null
+  const done: StageDone = {}
+  for (const stage of applicable) {
+    const marked = source ? source[stage] === true : stageCanContinue(stage, step)
+    if (marked && stageCanContinue(stage, step)) done[stage] = true
+  }
+  return done
+}
+
+export function activationBlockers(steps: StageStep[]): string[] {
+  if (!steps.length) return ["Add a step before turning this loop on."]
+  const lines: string[] = []
+  steps.forEach((step, index) => {
+    const title = step.title?.trim() || `Step ${index + 1}`
+    const missing = stagesForStep(step).filter((stage) => stageDoneForSave(step, step.stage_done ?? {})[stage] !== true)
+    if (missing.length) lines.push(`${title} still needs: ${missing.map((stage) => STEP_STAGE_HEADINGS[stage]).join(", ")}.`)
+    if (step.use_approval_status === "pending") lines.push(`${title} is waiting on the assistant owner's sign-off.`)
+    if (step.use_approval_status === "declined" || step.use_approval_status === "revoked") lines.push(`${title} was not signed off by the assistant's owner.`)
+  })
+  return lines
 }

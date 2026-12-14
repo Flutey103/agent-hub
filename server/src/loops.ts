@@ -18,6 +18,7 @@ import { latestArtifactByKey, logActivity } from "./hub.js";
 import { prepareLoopStepApprovals, stepIsBlocked } from "./agent-ownership.js";
 import { assertCanSign, assigneesForStep, fallbackOwner, progressFor, recordSignoff, replaceStepReviewers, reviewersByStep, signoffsForApproval, workspaceOwnerId } from "./step-reviewers.js";
 import { needsHumanReview, resolveAssignees, reviewProgress } from "../../shared/step-reviewers.js";
+import { activationBlockers, stageDoneForSave } from "../../shared/step-guide.js";
 import { REWORK_MARKER, STALE_HOLD, STALE_MARKER, SUPERSEDED_MARKER, canRequestRework, isParkedTask } from "../../shared/rework.js";
 import { requireMembership, requireWorkspaceAdmin } from "./tenant.js";
 import type { Agent, Loop, LoopRun, LoopStage, Task } from "./types.js";
@@ -37,6 +38,7 @@ export interface LoopStepRow {
   use_approval_id?: string | null;
   approval_fingerprint?: string | null;
   completion_mode?: CompletionMode | null;
+  stage_done?: Record<string, unknown> | null;
   document_destination?: "none" | "personal" | "folder" | null;
   document_folder_id?: string | null;
 }
@@ -456,6 +458,9 @@ export async function setLoopPaused(input: { userId: string; workspaceId: string
   if (!loop) throw new HubError("Not found", 404);
   if (loop.archived_at) throw new HubError("This loop was deleted", 404);
   if (!input.paused) {
+    const steps = await stepsFor(input.loopId, input.workspaceId);
+    const blockers = activationBlockers(steps);
+    if (blockers.length) throw new HubError(blockers.join(" "), 400);
     if (isManualLoop(loop) && (loop.overlap_policy ?? "wait") === "wait" && (await runningRunId(loop.id, loop.workspace_id))) {
       throw new HubError("A run is already in progress. This loop waits until that run finishes.", 409);
     }
@@ -1156,7 +1161,7 @@ export async function saveLoopSteps(
     userId: string;
     workspaceId: string;
     loopId: string;
-    steps: { kind: "agent" | "approval"; title: string; instructions?: string; agent_id?: string | null; expected_output?: string; output_spec?: unknown; completion_mode?: unknown; reviewer_ids?: string[]; document_destination?: unknown; document_folder_id?: string | null }[];
+    steps: { kind: "agent" | "approval"; title: string; instructions?: string; agent_id?: string | null; expected_output?: string; output_spec?: unknown; completion_mode?: unknown; reviewer_ids?: string[]; document_destination?: unknown; document_folder_id?: string | null; stage_done?: unknown }[];
   },
 ) {
   await requireMembership(input.userId, input.workspaceId);
@@ -1186,22 +1191,28 @@ export async function saveLoopSteps(
     const destination = step.document_destination === "personal" || step.document_destination === "folder" ? step.document_destination : "none";
     const documentFolderId = destination === "folder" && step.document_folder_id ? step.document_folder_id : null;
     if (step.kind === "approval") {
-      rows.push({ workspace_id: input.workspaceId, loop_id: input.loopId, position, kind: "approval", title, instructions, agent_id: null, expected_output: "brief", output_spec: {}, completion_mode: mode, document_destination: "none", document_folder_id: null });
+      const stageDone = stageDoneForSave({ kind: "approval", title, instructions, completion_mode: mode, stage_done: step.stage_done }, step.stage_done);
+      rows.push({ workspace_id: input.workspaceId, loop_id: input.loopId, position, kind: "approval", title, instructions, agent_id: null, expected_output: "brief", output_spec: {}, completion_mode: mode, stage_done: stageDone, document_destination: "none", document_folder_id: null });
       continue;
     }
-    if (step.kind !== "agent" || !step.agent_id) throw new HubError("Each assistant step needs an assistant", 400);
-    const agent = await db.from("agents").select("id, is_active").eq("id", step.agent_id).eq("workspace_id", input.workspaceId).maybeSingle();
-    if (agent.error) throw new HubError(agent.error.message, 500);
-    const row = agent.data as { id: string; is_active: boolean } | null;
-    if (!row) throw new HubError("Not found", 404);
-    if (!row.is_active) throw new HubError("That assistant is inactive", 400);
+    if (step.kind !== "agent") throw new HubError("Each assistant step needs an assistant", 400);
+    let agentId: string | null = null;
+    if (step.agent_id) {
+      const agent = await db.from("agents").select("id, is_active").eq("id", step.agent_id).eq("workspace_id", input.workspaceId).maybeSingle();
+      if (agent.error) throw new HubError(agent.error.message, 500);
+      const row = agent.data as { id: string; is_active: boolean } | null;
+      if (!row) throw new HubError("Not found", 404);
+      if (!row.is_active) throw new HubError("That assistant is inactive", 400);
+      agentId = row.id;
+    }
     if (documentFolderId) {
       const folder = await db.from("knowledge_folders").select("id, kind").eq("id", documentFolderId).eq("workspace_id", input.workspaceId).maybeSingle();
       if (folder.error) throw new HubError(folder.error.message, 500);
       const found = folder.data as { kind?: string } | null;
       if (!found || found.kind !== "shared") throw new HubError("Choose a shared folder, or Personal", 400);
     }
-    rows.push({ workspace_id: input.workspaceId, loop_id: input.loopId, position, kind: "agent", title, instructions, agent_id: row.id, expected_output: kind, output_spec: spec, completion_mode: mode, document_destination: destination, document_folder_id: documentFolderId });
+    const stageDone = stageDoneForSave({ kind: "agent", title, instructions, agent_id: agentId, expected_output: kind, completion_mode: mode, stage_done: step.stage_done }, step.stage_done);
+    rows.push({ workspace_id: input.workspaceId, loop_id: input.loopId, position, kind: "agent", title, instructions, agent_id: agentId, expected_output: kind, output_spec: spec, completion_mode: mode, stage_done: stageDone, document_destination: destination, document_folder_id: documentFolderId });
   }
   const gates = await prepareLoopStepApprovals({
     userId: input.userId,

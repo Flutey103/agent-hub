@@ -88,6 +88,7 @@ async function database(): Promise<PGlite> {
     "supabase/migrations/20261214120124_design_system_area.sql",
     "supabase/migrations/20261214125848_email_drafts.sql",
     "supabase/migrations/20261214135327_inbox_summary.sql",
+    "supabase/migrations/20261214180000_loop_step_stage_done.sql",
   ]) {
     await db.exec(readFileSync(resolve(root, file), "utf8"));
   }
@@ -779,5 +780,46 @@ test("an email drafts step cannot skip approval", { timeout: 120_000 }, async ()
     [workspace.rows[0].id, loop.rows[0].id],
   );
   assert.equal(saved.rows[0].completion_mode, "approval");
+  await db.close();
+});
+
+test("turning a loop on waits until every step is marked complete", { timeout: 120_000 }, async () => {
+  const db = await database();
+  const workspace = await db.query<{ id: string }>("select id from workspaces where created_by = $1 and archived_at is null", [USER_A]);
+  const active = await db.query<{ id: string; is_active: boolean }>(
+    "insert into loops (workspace_id, slug, name, stages, is_active) values ($1, 'already-on', 'Already on', '[]'::jsonb, true) returning id, is_active",
+    [workspace.rows[0].id],
+  );
+  assert.equal(active.rows[0].is_active, true);
+  const loop = await db.query<{ id: string }>(
+    "insert into loops (workspace_id, slug, name, stages, is_active) values ($1, 'draft-loop', 'Draft loop', '[]'::jsonb, false) returning id",
+    [workspace.rows[0].id],
+  );
+  await db.query(
+    "insert into loop_steps (workspace_id, loop_id, position, kind, title, instructions, expected_output, completion_mode, stage_done) values ($1, $2, 0, 'agent', 'Only a title', '', 'brief', 'read', '{\"title\": true}'::jsonb)",
+    [workspace.rows[0].id, loop.rows[0].id],
+  );
+  await assert.rejects(
+    () => db.query("update loops set is_active = true where id = $1", [loop.rows[0].id]),
+    (error: unknown) => error instanceof Error && /not ready to turn on/.test(error.message),
+  );
+  const stillOff = await db.query<{ is_active: boolean }>("select is_active from loops where id = $1", [loop.rows[0].id]);
+  assert.equal(stillOff.rows[0].is_active, false);
+  const stillOn = await db.query<{ is_active: boolean }>("select is_active from loops where id = $1", [active.rows[0].id]);
+  assert.equal(stillOn.rows[0].is_active, true);
+  await db.query(
+    `update loop_steps set instructions = 'Write the note.', agent_id = (select id from agents where workspace_id = $1 limit 1), stage_done = '{"title": true, "instructions": true, "agent": true, "format": true, "action": true, "extras": true}'::jsonb where loop_id = $2`,
+    [workspace.rows[0].id, loop.rows[0].id],
+  );
+  const agent = await db.query<{ id: string | null }>("select agent_id as id from loop_steps where loop_id = $1", [loop.rows[0].id]);
+  if (!agent.rows[0].id) {
+    const created = await db.query<{ id: string }>(
+      "insert into agents (workspace_id, slug, name, provider, created_by) values ($1, 'draft-agent', 'Draft agent', 'anthropic', $2) returning id",
+      [workspace.rows[0].id, USER_A],
+    );
+    await db.query("update loop_steps set agent_id = $1 where loop_id = $2", [created.rows[0].id, loop.rows[0].id]);
+  }
+  const turnedOn = await db.query<{ is_active: boolean }>("update loops set is_active = true where id = $1 returning is_active", [loop.rows[0].id]);
+  assert.equal(turnedOn.rows[0].is_active, true);
   await db.close();
 });

@@ -727,7 +727,7 @@ api.post("/workspaces/:workspaceId/loops/:loopId/steps", async (c) => {
       loopId: c.req.param("loopId"),
       steps: steps.flatMap((step) => {
         if (!step || typeof step !== "object") return [];
-        const row = step as { kind?: unknown; title?: unknown; instructions?: unknown; agent_id?: unknown; expected_output?: unknown; output_spec?: unknown; completion_mode?: unknown; document_destination?: unknown; document_folder_id?: unknown };
+        const row = step as { kind?: unknown; title?: unknown; instructions?: unknown; agent_id?: unknown; expected_output?: unknown; output_spec?: unknown; completion_mode?: unknown; document_destination?: unknown; document_folder_id?: unknown; stage_done?: unknown };
         if ((row.kind !== "agent" && row.kind !== "approval") || typeof row.title !== "string") return [];
         return [{
           kind: row.kind,
@@ -739,6 +739,7 @@ api.post("/workspaces/:workspaceId/loops/:loopId/steps", async (c) => {
           completion_mode: row.completion_mode,
           document_destination: row.document_destination,
           document_folder_id: typeof row.document_folder_id === "string" ? row.document_folder_id : null,
+          stage_done: Object.prototype.hasOwnProperty.call(row, "stage_done") ? row.stage_done : undefined,
         }];
       }),
     });

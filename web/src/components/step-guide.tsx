@@ -24,6 +24,7 @@ interface GuideStep {
   document_destination?: "none" | "personal" | "folder"
   document_folder_id?: string | null
   reviewer_ids?: string[]
+  stage_done?: Partial<Record<StepStage, true>>
 }
 
 type MemberChoice = { user_id: string; role: string }
@@ -64,29 +65,25 @@ export function StepGuide({
 }) {
   const stages = stagesForStep(step)
   const [current, setCurrent] = useState<StepStage | null>(fresh ? "title" : null)
-  const [done, setDone] = useState<Set<StepStage>>(() => (fresh ? new Set() : new Set(stagesForStep(step))))
   const [problem, setProblem] = useState<string | null>(null)
   useEffect(() => {
     if (!nudge) return
     setCurrent(nudge)
     setProblem(nudge === "title" ? "Give the step a title." : "Choose who gets the task.")
   }, [nudge])
-  useEffect(() => {
-    if (!current || stageCanContinue(current, step)) return
-    setDone((previous) => {
-      if (!previous.has(current)) return previous
-      const next = new Set(previous)
-      next.delete(current)
-      return next
-    })
-  }, [current, step])
+  const done = new Set(stages.filter((stage) => step.stage_done?.[stage]))
   const forced = formatForcesApproval(step.expected_output)
   const owner = agents.find((agent) => agent.id === step.agent_id)
   const reviewerNames = (step.reviewer_ids ?? []).map((id) => memberLabel(id, members, memberNames, userId))
-  const reachedIndex = fresh
-    ? Math.max(0, ...[...done, current].flatMap((stage) => (stage ? [stages.indexOf(stage)] : [])).filter((index) => index >= 0))
-    : stages.length - 1
-  const reached = stages.slice(0, reachedIndex + 1)
+
+  function change(patch: Partial<GuideStep>) {
+    const next = { ...step, ...patch, stage_done: { ...step.stage_done, ...patch.stage_done } }
+    const stage_done = { ...next.stage_done }
+    for (const stage of stagesForStep(next)) {
+      if (stage_done?.[stage] && !stageCanContinue(stage, next)) delete stage_done[stage]
+    }
+    onChange({ ...patch, stage_done })
+  }
 
   function summary(stage: StepStage): string {
     return stageSummary(stage, {
@@ -105,26 +102,25 @@ export function StepGuide({
     setCurrent(stage)
   }
 
-  function continueFrom(stage: StepStage) {
+  function markComplete(stage: StepStage) {
     if (!stageCanContinue(stage, step)) {
-      setProblem(stage === "title" ? "Give the step a title." : "Choose who gets the task.")
+      setProblem(stageNeed(stage))
       return
     }
-    if (stage === "action" && formatForcesApproval(step.expected_output)) onChange({ completion_mode: "approval" })
     setProblem(null)
-    const list = stagesForStep(step)
-    const next = list[list.indexOf(stage) + 1] ?? null
-    setDone((previous) => new Set(previous).add(stage))
-    setCurrent(next)
+    const stage_done = { ...step.stage_done, [stage]: true as const }
+    if (stage === "action" && formatForcesApproval(step.expected_output)) change({ stage_done, completion_mode: "approval" })
+    else change({ stage_done })
+    setCurrent(null)
   }
 
   return (
     <div className="space-y-2">
-      {reached.map((stage) => {
+      {stages.map((stage) => {
         const openStage = current === stage
         const complete = done.has(stage)
         const number = stages.indexOf(stage) + 1
-        if (!openStage && (!fresh || done.has(stage))) {
+        if (!openStage) {
           return (
             <button
               key={stage}
@@ -138,11 +134,10 @@ export function StepGuide({
                 <span className="block text-sm font-medium">{STEP_STAGE_HEADINGS[stage]}</span>
                 <span className="block truncate text-sm text-muted-foreground">{summary(stage)}</span>
               </span>
-              <span className="text-xs text-muted-foreground">Edit</span>
+              <span className="text-xs text-muted-foreground">{complete ? "Edit" : "Open"}</span>
             </button>
           )
         }
-        if (!openStage) return null
         const ready = stageCanContinue(stage, step)
         return (
           <section key={stage} className="space-y-3 rounded-md border p-3" aria-labelledby={`step-stage-${stage}`}>
@@ -152,18 +147,18 @@ export function StepGuide({
             </div>
             {stage === "title" ? (
               <Field label="Title">
-                <Input value={step.title} onChange={(event) => onChange({ title: event.target.value })} maxLength={200} aria-label="Give the step a title" />
+                <Input value={step.title} onChange={(event) => change({ title: event.target.value })} maxLength={200} aria-label="Give the step a title" />
               </Field>
             ) : null}
             {stage === "instructions" ? (
               <Field label="Instructions">
-                <Textarea value={step.instructions} onChange={(event) => onChange({ instructions: event.target.value })} maxLength={8000} aria-label="Tell the agent what you want them to do" />
+                <Textarea value={step.instructions} onChange={(event) => change({ instructions: event.target.value })} maxLength={8000} aria-label="Tell the agent what you want them to do" />
               </Field>
             ) : null}
-            {stage === "agent" ? <AgentPicker step={step} agents={agents} userId={userId} onChange={onChange} /> : null}
-            {stage === "format" ? <FormatPicker step={step} onReturn={onReturn} onChange={onChange} /> : null}
-            {stage === "action" ? <ActionPicker step={step} forced={forced} onChange={onChange} /> : null}
-            {stage === "review" ? <ReviewPicker step={step} members={members} memberNames={memberNames} userId={userId} onChange={onChange} /> : null}
+            {stage === "agent" ? <AgentPicker step={step} agents={agents} userId={userId} onChange={change} /> : null}
+            {stage === "format" ? <FormatPicker step={step} onReturn={onReturn} onChange={change} /> : null}
+            {stage === "action" ? <ActionPicker step={step} forced={forced} onChange={change} /> : null}
+            {stage === "review" ? <ReviewPicker step={step} members={members} memberNames={memberNames} userId={userId} onChange={change} /> : null}
             {stage === "extras" ? (
               <Extras
                 step={step}
@@ -173,12 +168,12 @@ export function StepGuide({
                 onDesignSystem={onDesignSystem}
                 loopId={loopId}
                 stepId={stepId}
-                onChange={onChange}
+                onChange={change}
               />
             ) : null}
             {problem ? <p className="text-sm text-destructive" role="alert">{problem}</p> : null}
             {!ready ? <p id={`step-stage-${stage}-need`} className="text-sm text-muted-foreground">{stageNeed(stage)}</p> : null}
-            <Button type="button" className="w-full sm:w-auto" disabled={!ready} aria-describedby={!ready ? `step-stage-${stage}-need` : undefined} onClick={() => continueFrom(stage)}>Mark as complete</Button>
+            <Button type="button" className="w-full sm:w-auto" disabled={!ready} aria-describedby={!ready ? `step-stage-${stage}-need` : undefined} onClick={() => markComplete(stage)}>Mark as complete</Button>
           </section>
         )
       })}

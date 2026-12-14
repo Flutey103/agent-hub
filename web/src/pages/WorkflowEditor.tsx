@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
 import { scheduleOf, type LoopSchedule } from "../../../shared/loop-schedule"
 import { OUTPUT_PICKER, asKind, invalidLoopStepIndexes, normalizeSpec, type OutputKind, type OutputSpec } from "../../../shared/loop-output"
+import { activationBlockers, stageDoneForSave, type StageDone } from "../../../shared/step-guide"
 import { StepGuide } from "@/components/step-guide"
 import { LoopScheduleForm } from "@/components/loop-schedule-form"
 import { demoApprovals, demoLoopSteps, demoLoops, demoRuns, demoTasks } from "@/lib/demo-data"
@@ -46,6 +47,7 @@ interface DraftStep {
   can_request_rework?: boolean
   /** Keeps the staged form with this step when the list is reordered. Not saved. */
   local_key: string
+  stage_done?: StageDone
 }
 
 interface DetailFile {
@@ -112,7 +114,23 @@ function CompletionModeField({ step, previous, onChange }: { step: DraftStep; pr
   )
 }
 
-const emptyAgent = (): DraftStep => ({ kind: "agent", title: "", instructions: "", agent_id: "", expected_output: "brief", output_spec: {}, completion_mode: "read", local_key: crypto.randomUUID() })
+const emptyAgent = (): DraftStep => ({ kind: "agent", title: "", instructions: "", agent_id: "", expected_output: "brief", output_spec: {}, completion_mode: "read", local_key: crypto.randomUUID(), stage_done: {} })
+
+function savedShape(step: DraftStep) {
+  return {
+    kind: step.kind,
+    title: step.title,
+    instructions: step.instructions,
+    agent_id: step.agent_id,
+    expected_output: step.expected_output,
+    output_spec: step.output_spec,
+    completion_mode: step.completion_mode ?? "read",
+    document_destination: step.document_destination ?? "none",
+    document_folder_id: step.document_folder_id ?? null,
+    reviewer_ids: step.reviewer_ids ?? [],
+    stage_done: step.stage_done ?? {},
+  }
+}
 
 function remapIndexes(indexes: Set<number>, from: number, to: number): Set<number> {
   const next = new Set<number>()
@@ -151,6 +169,8 @@ export default function WorkflowEditorPage() {
   const [name, setName] = useState(() => (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("template") === "prospect" ? PROSPECT_LOOP.name : ""))
   const [steps, setSteps] = useState<DraftStep[]>([])
   const [freshSteps, setFreshSteps] = useState<Set<number>>(new Set())
+  const [baseline, setBaseline] = useState("")
+  const [savedNotice, setSavedNotice] = useState(false)
   const [searchParams] = useSearchParams()
   const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -191,7 +211,10 @@ export default function WorkflowEditorPage() {
   useEffect(() => {
     if (loaded || creating) return
     if (sample) {
-      setSteps(demoLoopSteps.filter((step) => step.loop_id === id).map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions, agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), completion_mode: completionMode((step as { completion_mode?: string }).completion_mode), can_request_rework: true, local_key: step.id })))
+      setSteps(demoLoopSteps.filter((step) => step.loop_id === id).map((step) => {
+        const draft = { kind: step.kind, title: step.title, instructions: step.instructions, agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), completion_mode: completionMode((step as { completion_mode?: string }).completion_mode) }
+        return { ...draft, can_request_rework: true, local_key: step.id, stage_done: stageDoneForSave(draft, undefined) }
+      }))
       setName(sampleLoop?.name ?? "")
       setLoaded(true)
       return
@@ -202,11 +225,14 @@ export default function WorkflowEditorPage() {
       if (searchParams.get("template") === "prospect" && detail.data.steps.length === 0) {
         const agentId = agentsQuery.data?.[0]?.id ?? ""
         setSteps([
-          { kind: "agent", title: PROSPECT_LOOP.steps[0].title, instructions: PROSPECT_LOOP.steps[0].instructions, agent_id: agentId, expected_output: "contacts", output_spec: normalizeSpec("contacts", { review_note: PROSPECT_LOOP.steps[1].instructions }), completion_mode: "approval", local_key: crypto.randomUUID() },
-          { kind: "agent", title: PROSPECT_LOOP.steps[2].title, instructions: PROSPECT_LOOP.steps[2].instructions, agent_id: agentId, expected_output: "brief", output_spec: {}, completion_mode: "read", local_key: crypto.randomUUID() },
+          { kind: "agent", title: PROSPECT_LOOP.steps[0].title, instructions: PROSPECT_LOOP.steps[0].instructions, agent_id: agentId, expected_output: "contacts", output_spec: normalizeSpec("contacts", { review_note: PROSPECT_LOOP.steps[1].instructions }), completion_mode: "approval", local_key: crypto.randomUUID(), stage_done: {} },
+          { kind: "agent", title: PROSPECT_LOOP.steps[2].title, instructions: PROSPECT_LOOP.steps[2].instructions, agent_id: agentId, expected_output: "brief", output_spec: {}, completion_mode: "read", local_key: crypto.randomUUID(), stage_done: {} },
         ])
       } else {
-        setSteps(detail.data.steps.map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions ?? "", agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), use_approval_status: step.use_approval_status ?? null, use_approval_id: (step as { use_approval_id?: string | null }).use_approval_id ?? null, completion_mode: completionMode(step.completion_mode), document_destination: step.document_destination === "personal" || step.document_destination === "folder" ? step.document_destination : "none", document_folder_id: step.document_folder_id ?? null, reviewer_ids: step.reviewer_ids ?? [], can_request_rework: step.can_request_rework === true, local_key: step.id ?? crypto.randomUUID() })))
+        setSteps(detail.data.steps.map((step) => {
+          const draft = { kind: step.kind, title: step.title, instructions: step.instructions ?? "", agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), completion_mode: completionMode(step.completion_mode) }
+          return { ...draft, output_spec: normalizeSpec(draft.expected_output, (step as { output_spec?: unknown }).output_spec), use_approval_status: step.use_approval_status ?? null, use_approval_id: (step as { use_approval_id?: string | null }).use_approval_id ?? null, document_destination: step.document_destination === "personal" || step.document_destination === "folder" ? step.document_destination : "none", document_folder_id: step.document_folder_id ?? null, reviewer_ids: step.reviewer_ids ?? [], can_request_rework: step.can_request_rework === true, local_key: step.id ?? crypto.randomUUID(), stage_done: stageDoneForSave(draft, (step as { stage_done?: unknown }).stage_done ?? {}) }
+        }))
       }
       setLoaded(true)
     }
@@ -232,6 +258,40 @@ export default function WorkflowEditorPage() {
       setScheduleReady(true)
     }
   }, [creating, detail.data, detail.isFetchedAfterMount, id, sample, scheduleReady])
+
+  const signature = JSON.stringify(steps.map(savedShape))
+  const dirty = baseline !== "" && signature !== baseline
+  useEffect(() => {
+    if (!loaded || baseline) return
+    setBaseline(JSON.stringify(steps.map(savedShape)))
+  }, [baseline, loaded, steps])
+  useEffect(() => {
+    if (dirty) setSavedNotice(false)
+  }, [dirty])
+  useEffect(() => {
+    if (!dirty) return
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ""
+    }
+    const onClick = (event: MouseEvent) => {
+      const anchor = (event.target as HTMLElement | null)?.closest("a")
+      if (!anchor) return
+      const href = anchor.getAttribute("href")
+      if (!href || href.startsWith("#")) return
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+      if (!window.confirm("This loop has unsaved changes. Leave without saving?")) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    }
+    window.addEventListener("beforeunload", warn)
+    document.addEventListener("click", onClick, true)
+    return () => {
+      window.removeEventListener("beforeunload", warn)
+      document.removeEventListener("click", onClick, true)
+    }
+  }, [dirty])
 
   if (creating) {
     return (
@@ -358,9 +418,9 @@ export default function WorkflowEditorPage() {
   async function save() {
     const invalid = invalidLoopStepIndexes(steps)
     if (invalid.length) {
-      const missingTitle = !steps[invalid[0]]?.title.trim()
       setInvalidSteps(invalid)
-      setError(missingTitle ? "Every step needs a title." : "Choose an assistant for each step that is not an approval.")
+      setError("Every step needs a title.")
+      setSavedNotice(false)
       revealStep(invalid[0])
       return
     }
@@ -374,7 +434,8 @@ export default function WorkflowEditorPage() {
           kind: step.kind,
           title: step.title.trim(),
           instructions: step.instructions.trim(),
-          agent_id: step.kind === "agent" ? step.agent_id : null,
+          agent_id: step.kind === "agent" && step.agent_id ? step.agent_id : null,
+          stage_done: step.stage_done ?? {},
           expected_output: step.kind === "agent" ? step.expected_output : "brief",
           output_spec: step.kind === "agent" ? step.output_spec : {},
           completion_mode: completionMode(step.completion_mode),
@@ -385,8 +446,11 @@ export default function WorkflowEditorPage() {
       })
       await refreshLoopLists(qc)
       setFreshSteps(new Set())
+      setBaseline(JSON.stringify(steps.map(savedShape)))
+      setSavedNotice(true)
       toast("Steps saved")
     } catch (saveError) {
+      setSavedNotice(false)
       setError((saveError as Error).message)
     } finally {
       setBusy(false)
@@ -427,6 +491,11 @@ export default function WorkflowEditorPage() {
             active={sample ? Boolean(sampleLoop?.is_active) : Boolean(detail.data?.loop.is_active)}
             disabled={busy}
             onChange={(active) => {
+              const blockers = activationBlockers(steps)
+              if (active && blockers.length) {
+                setError(blockers.join(" "))
+                return
+              }
               const owner = agents.find((agent) => agent.id === steps.find((step) => step.kind === "agent")?.agent_id)
               const summary = owner ? checkInSummary(owner) : null
               const warning = !owner ? null : !hasCheckInSchedule(owner) ? `${owner.name} has no check-in schedule.` : summary?.overdue ? `${owner.name} is overdue for a check-in.` : null
@@ -448,6 +517,11 @@ export default function WorkflowEditorPage() {
           </div>
         }
       />
+      {!(sample ? Boolean(sampleLoop?.is_active) : Boolean(detail.data?.loop.is_active)) && activationBlockers(steps).length ? (
+        <ul className="mb-3 space-y-1 rounded-md border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100" aria-label="What is blocking this loop">
+          {activationBlockers(steps).map((line) => <li key={line}>{line}</li>)}
+        </ul>
+      ) : null}
       {detail.data?.runs?.some((run) => run.waiting_on === "approval") ? (
         <p className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">This run is waiting on the assistant owner's approval. It has not failed.</p>
       ) : null}
@@ -623,9 +697,13 @@ export default function WorkflowEditorPage() {
           Add step
         </Button>
       </div>
-      <Button className="mt-3 w-full sm:w-auto" disabled={busy} onClick={() => void save()}>
-        {busy ? "Saving…" : "Save steps"}
-      </Button>
+      <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+        <Button className="w-full sm:w-auto" disabled={busy} onClick={() => void save()}>
+          {busy ? "Saving…" : "Save steps"}
+        </Button>
+        {savedNotice ? <p className="text-sm text-muted-foreground" role="status">Saved.</p> : null}
+        {dirty ? <p className="text-sm text-amber-800 dark:text-amber-200" role="status">Unsaved changes.</p> : null}
+      </div>
       <section className="mt-8">
         <h2 className="text-sm font-medium">Run history</h2>
         <p className="mt-1 text-xs text-muted-foreground">Each run opens into the steps. A step still links to its task, files, and rework note.</p>
