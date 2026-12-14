@@ -6,7 +6,6 @@ import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
 import { scheduleOf, type LoopSchedule } from "../../../shared/loop-schedule"
 import { OUTPUT_PICKER, asKind, invalidLoopStepIndexes, normalizeSpec, type OutputKind, type OutputSpec } from "../../../shared/loop-output"
-import { KnowledgeLinks } from "@/components/knowledge-links"
 import { StepGuide } from "@/components/step-guide"
 import { LoopScheduleForm } from "@/components/loop-schedule-form"
 import { demoApprovals, demoLoopSteps, demoLoops, demoRuns, demoTasks } from "@/lib/demo-data"
@@ -153,7 +152,6 @@ export default function WorkflowEditorPage() {
   const [steps, setSteps] = useState<DraftStep[]>([])
   const [freshSteps, setFreshSteps] = useState<Set<number>>(new Set())
   const [searchParams] = useSearchParams()
-  const [tab, setTab] = useState<"steps" | "knowledge">("steps")
   const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -450,23 +448,6 @@ export default function WorkflowEditorPage() {
           </div>
         }
       />
-      {!sample && id ? (
-        <Field label="Design system" hint="Optional. Steps in this loop receive this design system. It stays in Design systems, not in documents or Personal.">
-          <Select
-            value={detail.data?.loop.design_system_id || "none"}
-            onValueChange={(value) => {
-              if (locked("Choosing a design system")) return
-              setBusy(true)
-              void serverPost(`/workspaces/${workspaceId}/loops/${id}/design-system`, { design_system_id: value === "none" ? null : value })
-                .then(() => qc.invalidateQueries({ queryKey: ["loop-detail", workspaceId, id] }))
-                .then(() => toast(value === "none" ? "No design system on this loop" : "Design system attached"))
-                .catch((saveError: Error) => setError(saveError.message))
-                .finally(() => setBusy(false))
-            }}
-            options={[{ value: "none", label: "None" }, ...(designSystems.data ?? []).map((system) => ({ value: system.id, label: system.is_default ? `${system.name} (default)` : system.name }))]}
-          />
-        </Field>
-      ) : null}
       {detail.data?.runs?.some((run) => run.waiting_on === "approval") ? (
         <p className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">This run is waiting on the assistant owner's approval. It has not failed.</p>
       ) : null}
@@ -483,12 +464,6 @@ export default function WorkflowEditorPage() {
         return null
       })()}
       {error ? <ErrorText message={error} /> : null}
-      <div className="mb-4 flex gap-2">
-        <Button variant={tab === "steps" ? "secondary" : "outline"} onClick={() => setTab("steps")}>Steps</Button>
-        <Button variant={tab === "knowledge" ? "secondary" : "outline"} onClick={() => setTab("knowledge")}>Knowledge</Button>
-      </div>
-      {tab === "knowledge" && id ? <KnowledgeLinks entityType="loop" entityId={id} inherit={["workspace", "board"]} /> : null}
-      {tab === "steps" ? <>
       <LoopScheduleForm value={schedule} onChange={setSchedule} overlap={overlap} maxQueued={maxQueued} onOverlap={(next, cap) => { setOverlap(next); setMaxQueued(cap) }} />
       {overlap === "stack" && schedule.kind !== "manual" && id ? (
         <div className="mt-3 space-y-2">
@@ -603,6 +578,7 @@ export default function WorkflowEditorPage() {
                     folders={folderQuery.data?.folders ?? []}
                     designSystems={designSystems.data ?? []}
                     designSystemId={detail.data?.loop.design_system_id ?? null}
+                    loopId={id}
                     onDesignSystem={!sample && id ? (value) => {
                       if (locked("Choosing a design system")) return
                       setBusy(true)
@@ -650,7 +626,6 @@ export default function WorkflowEditorPage() {
       <Button className="mt-3 w-full sm:w-auto" disabled={busy} onClick={() => void save()}>
         {busy ? "Saving…" : "Save steps"}
       </Button>
-      </> : null}
       <section className="mt-8">
         <h2 className="text-sm font-medium">Run history</h2>
         <p className="mt-1 text-xs text-muted-foreground">Each run opens into the steps. A step still links to its task, files, and rework note.</p>
