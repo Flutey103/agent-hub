@@ -1,0 +1,364 @@
+import { useEffect, useState } from "react"
+import { agentPickerLabel, sortAgentsForPicker } from "../../../shared/agent-label"
+import { OUTPUT_BLURB, OUTPUT_KINDS, OUTPUT_PICKER, asKind, normalizeSpec, type OutputKind, type OutputSpec } from "../../../shared/loop-output"
+import { COMPLETION_OPTIONS, completionDescription, completionMode, type CompletionMode } from "../../../shared/loop-result"
+import { formatForcesApproval, stageCanContinue, stageSummary, stagesForStep, STEP_STAGE_HEADINGS, type StepStage } from "../../../shared/step-guide"
+import { AgentAvatar } from "@/components/agent-avatar"
+import { KnowledgeLinks } from "@/components/knowledge-links"
+import { Button } from "@/components/ui/button"
+import { Field, Input, Textarea } from "@/components/ui/input"
+import { Select } from "@/components/ui/menu"
+import { checkInSummary, hasCheckInSchedule } from "@/lib/check-in"
+import type { Agent } from "@/lib/types"
+import { cn } from "@/lib/utils"
+
+interface GuideStep {
+  kind: "agent" | "approval"
+  title: string
+  instructions: string
+  agent_id: string
+  expected_output: OutputKind
+  output_spec: OutputSpec
+  completion_mode?: CompletionMode
+  document_destination?: "none" | "personal" | "folder"
+  document_folder_id?: string | null
+  reviewer_ids?: string[]
+}
+
+type MemberChoice = { user_id: string; role: string }
+type FolderChoice = { id: string; name: string; kind: string; parent_id: string | null }
+
+export function StepGuide({
+  step,
+  fresh,
+  nudge,
+  agents,
+  userId,
+  members,
+  memberNames,
+  folders,
+  designSystems,
+  designSystemId,
+  onDesignSystem,
+  stepId,
+  onChange,
+  onReturn,
+}: {
+  step: GuideStep
+  fresh: boolean
+  nudge?: "title" | "agent" | null
+  agents: Agent[]
+  userId?: string | null
+  members: MemberChoice[]
+  memberNames: { user_id: string; display_name: string | null }[]
+  folders: FolderChoice[]
+  designSystems: { id: string; name: string; is_default?: boolean }[]
+  designSystemId: string | null
+  onDesignSystem?: (id: string | null) => void
+  stepId?: string | null
+  onChange: (patch: Partial<GuideStep>) => void
+  onReturn: (kind: OutputKind) => void
+}) {
+  const stages = stagesForStep(step)
+  const [current, setCurrent] = useState<StepStage | null>(fresh ? "title" : null)
+  const [done, setDone] = useState<Set<StepStage>>(() => (fresh ? new Set() : new Set(stagesForStep(step))))
+  const [problem, setProblem] = useState<string | null>(null)
+  useEffect(() => {
+    if (!nudge) return
+    setCurrent(nudge)
+    setProblem(nudge === "title" ? "Give the step a title." : "Choose who gets the task.")
+  }, [nudge])
+  const forced = formatForcesApproval(step.expected_output)
+  const owner = agents.find((agent) => agent.id === step.agent_id)
+  const reviewerNames = (step.reviewer_ids ?? []).map((id) => memberLabel(id, members, memberNames, userId))
+  const reachedIndex = fresh
+    ? Math.max(0, ...[...done, current].flatMap((stage) => (stage ? [stages.indexOf(stage)] : [])).filter((index) => index >= 0))
+    : stages.length - 1
+  const reached = stages.slice(0, reachedIndex + 1)
+
+  function summary(stage: StepStage): string {
+    return stageSummary(stage, {
+      title: step.title,
+      instructions: step.instructions,
+      agentName: owner?.name,
+      formatLabel: OUTPUT_PICKER[step.expected_output],
+      completionMode: forced ? "approval" : step.completion_mode,
+      forced,
+      reviewerNames,
+    })
+  }
+
+  function open(stage: StepStage) {
+    setProblem(null)
+    setCurrent(stage)
+  }
+
+  function continueFrom(stage: StepStage) {
+    if (!stageCanContinue(stage, step)) {
+      setProblem(stage === "title" ? "Give the step a title." : "Choose who gets the task.")
+      return
+    }
+    if (stage === "action" && formatForcesApproval(step.expected_output)) onChange({ completion_mode: "approval" })
+    setProblem(null)
+    const list = stagesForStep(step)
+    const next = list[list.indexOf(stage) + 1] ?? null
+    setDone((previous) => new Set(previous).add(stage))
+    setCurrent(next)
+  }
+
+  return (
+    <div className="space-y-2">
+      {reached.map((stage) => {
+        const openStage = current === stage
+        if (!openStage && (!fresh || done.has(stage))) {
+          return (
+            <button
+              key={stage}
+              type="button"
+              className="flex min-h-11 w-full items-center gap-3 rounded-md border px-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              aria-expanded={false}
+              onClick={() => open(stage)}
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium">{STEP_STAGE_HEADINGS[stage]}</span>
+                <span className="block truncate text-sm text-muted-foreground">{summary(stage)}</span>
+              </span>
+              <span className="text-xs text-muted-foreground">Edit</span>
+            </button>
+          )
+        }
+        if (!openStage) return null
+        return (
+          <section key={stage} className="space-y-3 rounded-md border p-3" aria-labelledby={`step-stage-${stage}`}>
+            <h3 id={`step-stage-${stage}`} className="text-sm font-medium">{STEP_STAGE_HEADINGS[stage]}</h3>
+            {stage === "title" ? (
+              <Field label="Title">
+                <Input value={step.title} onChange={(event) => onChange({ title: event.target.value })} maxLength={200} aria-label="Give the step a title" />
+              </Field>
+            ) : null}
+            {stage === "instructions" ? (
+              <Field label="Instructions">
+                <Textarea value={step.instructions} onChange={(event) => onChange({ instructions: event.target.value })} maxLength={8000} aria-label="Tell the agent what you want them to do" />
+              </Field>
+            ) : null}
+            {stage === "agent" ? <AgentPicker step={step} agents={agents} userId={userId} onChange={onChange} /> : null}
+            {stage === "format" ? <FormatPicker step={step} onReturn={onReturn} onChange={onChange} /> : null}
+            {stage === "action" ? <ActionPicker step={step} forced={forced} onChange={onChange} /> : null}
+            {stage === "review" ? <ReviewPicker step={step} members={members} memberNames={memberNames} userId={userId} onChange={onChange} /> : null}
+            {stage === "extras" ? (
+              <Extras
+                step={step}
+                folders={folders}
+                designSystems={designSystems}
+                designSystemId={designSystemId}
+                onDesignSystem={onDesignSystem}
+                stepId={stepId}
+                onChange={onChange}
+              />
+            ) : null}
+            {problem ? <p className="text-sm text-destructive" role="alert">{problem}</p> : null}
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Button type="button" className="w-full sm:w-auto" onClick={() => continueFrom(stage)}>Continue</Button>
+              {stage === "extras" ? <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={() => continueFrom(stage)}>Skip</Button> : null}
+            </div>
+          </section>
+        )
+      })}
+      {current === null ? <p className="text-sm text-muted-foreground">Tap a line to change it.</p> : null}
+    </div>
+  )
+}
+
+function AgentPicker({ step, agents, userId, onChange }: { step: GuideStep; agents: Agent[]; userId?: string | null; onChange: (patch: Partial<GuideStep>) => void }) {
+  const owner = agents.find((agent) => agent.id === step.agent_id)
+  return (
+    <div>
+      <div className="flex flex-wrap gap-2" role="listbox" aria-label="Who gets the task?">
+        {sortAgentsForPicker(agents, userId).map((agent) => {
+          const label = agentPickerLabel({ name: agent.name, ownerUserId: agent.owner_user_id ?? agent.created_by, ownerName: agent.owner_name, viewerId: userId })
+          const theirs = Boolean((agent.owner_user_id ?? agent.created_by) && (agent.owner_user_id ?? agent.created_by) !== userId)
+          return (
+            <button
+              key={agent.id}
+              type="button"
+              role="option"
+              aria-selected={step.agent_id === agent.id}
+              onClick={() => onChange({ agent_id: agent.id })}
+              className={cn("inline-flex min-h-11 items-center gap-2 rounded-md border px-3 text-sm", step.agent_id === agent.id && "border-foreground")}
+            >
+              <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="sm" />
+              <span className="min-w-0 text-left">
+                <span className="block">{label}</span>
+                {theirs ? <span className="block text-xs text-muted-foreground">Their owner approves</span> : null}
+              </span>
+            </button>
+          )
+        })}
+        {agents.length === 0 ? <p className="text-sm text-muted-foreground">Connect an assistant before assigning a step.</p> : null}
+      </div>
+      {owner ? (
+        <p className="mt-2 text-xs text-muted-foreground">
+          Responsible: {owner.name}. {checkInSummary(owner).line}
+          {checkInSummary(owner).overdue ? " Overdue." : ""}
+          {!hasCheckInSchedule(owner) ? " This step waits until you set a check-in schedule." : ""}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+function FormatPicker({ step, onReturn, onChange }: { step: GuideStep; onReturn: (kind: OutputKind) => void; onChange: (patch: Partial<GuideStep>) => void }) {
+  const [options, setOptions] = useState(false)
+  return (
+    <div className="grid gap-2">
+      <Field label="Return type" hint={OUTPUT_BLURB[step.expected_output]}>
+        <Select
+          value={step.expected_output}
+          onValueChange={(value) => onReturn(asKind(value))}
+          options={OUTPUT_KINDS.map((kind) => ({ value: kind, label: OUTPUT_PICKER[kind] }))}
+        />
+      </Field>
+      {step.expected_output === "csv" || step.expected_output === "checklist" || step.expected_output === "contacts" || step.expected_output === "emails" ? (
+        <div>
+          <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={() => setOptions((open) => !open)}>{options ? "Hide options" : "Options"}</Button>
+          {options ? (
+            <div className="mt-2 grid gap-2">
+              {step.expected_output === "csv" ? (
+                <Field label="CSV columns" hint="One column name per line. Leave empty to accept any header.">
+                  <Textarea value={(step.output_spec.columns ?? []).join("\n")} onChange={(event) => onChange({ output_spec: { columns: event.target.value.split("\n").map((column) => column.trim()).filter(Boolean) } })} />
+                </Field>
+              ) : step.expected_output === "contacts" || step.expected_output === "emails" ? (
+                <>
+                  <Field label={step.expected_output === "emails" ? "Minimum drafts" : "Minimum contacts"}>
+                    <Input type="number" min={1} max={50} value={step.output_spec.min_items ?? 1} onChange={(event) => onChange({ output_spec: normalizeSpec(step.expected_output, { ...step.output_spec, min_items: Number(event.target.value) }) })} />
+                  </Field>
+                  <Field label={step.expected_output === "emails" ? "Maximum drafts" : "Maximum contacts"}>
+                    <Input type="number" min={1} max={50} value={step.output_spec.max_items ?? (step.expected_output === "emails" ? 10 : 25)} onChange={(event) => onChange({ output_spec: normalizeSpec(step.expected_output, { ...step.output_spec, max_items: Number(event.target.value) }) })} />
+                  </Field>
+                </>
+              ) : (
+                <>
+                  <Field label="Minimum items">
+                    <Input type="number" min={1} max={50} value={step.output_spec.min_items ?? 1} onChange={(event) => onChange({ output_spec: normalizeSpec("checklist", { ...step.output_spec, min_items: Number(event.target.value) }) })} />
+                  </Field>
+                  <Field label="Maximum items">
+                    <Input type="number" min={1} max={50} value={step.output_spec.max_items ?? 20} onChange={(event) => onChange({ output_spec: normalizeSpec("checklist", { ...step.output_spec, max_items: Number(event.target.value) }) })} />
+                  </Field>
+                  <Field label="Picks">
+                    <Select value={step.output_spec.pick ?? "multi"} onValueChange={(value) => onChange({ output_spec: { ...step.output_spec, pick: value === "single" ? "single" : "multi" } })} options={[{ value: "multi", label: "Several items" }, { value: "single", label: "One item" }]} />
+                  </Field>
+                  <label className="flex min-h-11 items-center gap-2 text-sm">
+                    <input type="checkbox" checked={step.output_spec.allow_edits === true} onChange={(event) => onChange({ output_spec: { ...step.output_spec, allow_edits: event.target.checked } })} />
+                    Allow edits while approving
+                  </label>
+                </>
+              )}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function ActionPicker({ step, forced, onChange }: { step: GuideStep; forced: boolean; onChange: (patch: Partial<GuideStep>) => void }) {
+  if (forced) {
+    const why = step.expected_output === "emails"
+      ? "Email drafts wait for a person. Each draft is approved, rejected, or edited before the loop continues. Just read and Just complete and progress are not available."
+      : step.expected_output === "contacts"
+        ? "Contacts keep accept or reject. Each person is accepted or rejected before the loop continues."
+        : "A checklist waits until a person picks the items. Just read and Just complete and progress are not available."
+    return <p className="text-sm text-muted-foreground">{why}</p>
+  }
+  const mode = completionMode(step.completion_mode)
+  return (
+    <Field label="When this finishes" hint={completionDescription(mode)}>
+      <Select value={mode} onValueChange={(value) => onChange({ completion_mode: completionMode(value) })} options={COMPLETION_OPTIONS.map((option) => ({ value: option.value, label: option.label }))} />
+    </Field>
+  )
+}
+
+function ReviewPicker({ step, members, memberNames, userId, onChange }: { step: GuideStep; members: MemberChoice[]; memberNames: { user_id: string; display_name: string | null }[]; userId?: string | null; onChange: (patch: Partial<GuideStep>) => void }) {
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">Everyone selected has to approve before the loop continues. One rejection sends the step back. With nobody selected, the loop owner signs off.</p>
+      <div className="flex flex-wrap gap-2">
+        {members.map((member) => {
+          const selected = (step.reviewer_ids ?? []).includes(member.user_id)
+          return (
+            <button
+              key={member.user_id}
+              type="button"
+              aria-pressed={selected}
+              className={cn("inline-flex min-h-11 items-center rounded-md border px-3 text-sm", selected && "border-foreground bg-accent")}
+              onClick={() => onChange({ reviewer_ids: selected ? (step.reviewer_ids ?? []).filter((id) => id !== member.user_id) : [...(step.reviewer_ids ?? []), member.user_id] })}
+            >
+              {memberLabel(member.user_id, members, memberNames, userId)}
+            </button>
+          )
+        })}
+      </div>
+      <Field label="Note for the reviewer" hint="Optional. Shown with the output when this step is reviewed.">
+        <Textarea value={step.output_spec.review_note ?? ""} onChange={(event) => onChange({ output_spec: normalizeSpec(step.expected_output, { ...step.output_spec, review_note: event.target.value }) })} maxLength={2000} />
+      </Field>
+    </div>
+  )
+}
+
+function Extras({
+  step,
+  folders,
+  designSystems,
+  designSystemId,
+  onDesignSystem,
+  stepId,
+  onChange,
+}: {
+  step: GuideStep
+  folders: FolderChoice[]
+  designSystems: { id: string; name: string; is_default?: boolean }[]
+  designSystemId: string | null
+  onDesignSystem?: (id: string | null) => void
+  stepId?: string | null
+  onChange: (patch: Partial<GuideStep>) => void
+}) {
+  const shared = folders.filter((folder) => folder.kind !== "personal" && folder.kind !== "design")
+  const destination = step.document_destination === "folder" ? step.document_folder_id || "none" : step.document_destination || "none"
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">Optional. Skip this if the step does not need either.</p>
+      {onDesignSystem ? (
+        <Field label="Design system" hint="Optional. Steps in this loop receive this design system. It stays in Design systems, not in documents or Personal.">
+          <Select
+            value={designSystemId || "none"}
+            onValueChange={(value) => onDesignSystem(value === "none" ? null : value)}
+            options={[{ value: "none", label: "None" }, ...designSystems.map((system) => ({ value: system.id, label: system.is_default ? `${system.name} (default)` : system.name }))]}
+          />
+        </Field>
+      ) : null}
+      <Field label="Save document to" hint="Optional. When this step finishes, its written result is saved in Knowledge. None leaves that as it is today.">
+        <Select
+          value={destination}
+          onValueChange={(next) => {
+            if (next === "personal") onChange({ document_destination: "personal", document_folder_id: null })
+            else if (next === "none") onChange({ document_destination: "none", document_folder_id: null })
+            else onChange({ document_destination: "folder", document_folder_id: next })
+          }}
+          options={[{ value: "none", label: "Don't save a document" }, { value: "personal", label: "Personal" }, ...shared.map((folder) => ({ value: folder.id, label: folder.name }))]}
+        />
+      </Field>
+      {stepId ? <KnowledgeLinks entityType="loop_step" entityId={stepId} title="Knowledge for this step" /> : <p className="text-sm text-muted-foreground">Save the loop first, then you can attach knowledge to this step.</p>}
+    </div>
+  )
+}
+
+function memberLabel(id: string, members: MemberChoice[], names: { user_id: string; display_name: string | null }[], userId?: string | null): string {
+  if (id === userId) return "You"
+  const named = names.find((profile) => profile.user_id === id)?.display_name?.trim()
+  if (named) return named
+  const role = members.find((member) => member.user_id === id)?.role
+  if (role === "owner") return "Owner"
+  if (role === "admin") return "Admin"
+  return "Member"
+}
+

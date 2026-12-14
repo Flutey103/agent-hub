@@ -3,14 +3,13 @@ import { ChevronDown } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
-import { agentPickerLabel, sortAgentsForPicker } from "../../../shared/agent-label"
 import { productName } from "../../../shared/brand"
 import { scheduleOf, type LoopSchedule } from "../../../shared/loop-schedule"
-import { OUTPUT_BLURB, OUTPUT_KINDS, OUTPUT_PICKER, asKind, invalidLoopStepIndexes, normalizeSpec, type OutputKind, type OutputSpec } from "../../../shared/loop-output"
+import { OUTPUT_PICKER, asKind, invalidLoopStepIndexes, normalizeSpec, type OutputKind, type OutputSpec } from "../../../shared/loop-output"
 import { KnowledgeLinks } from "@/components/knowledge-links"
+import { StepGuide } from "@/components/step-guide"
 import { LoopScheduleForm } from "@/components/loop-schedule-form"
 import { demoApprovals, demoLoopSteps, demoLoops, demoRuns, demoTasks } from "@/lib/demo-data"
-import { AgentAvatar } from "@/components/agent-avatar"
 import { loopApprovalLine } from "@/components/approval-card"
 import { ActivateSwitch } from "@/components/activate-switch"
 import { Button } from "@/components/ui/button"
@@ -29,10 +28,10 @@ import { loadMismatch } from "../../../shared/analytics"
 import { checkInSummary, hasCheckInSchedule } from "@/lib/check-in"
 import { useCanAdmin, usePaths, useWorkspace } from "@/lib/workspace"
 import { COMPLETION_OPTIONS, completionDescription, completionLabel, completionMode, type CompletionMode } from "../../../shared/loop-result"
-import { needsHumanReview } from "../../../shared/step-reviewers"
 import { PROSPECT_LOOP } from "@/config/workflows"
 
 interface DraftStep {
+  id?: string
   kind: "agent" | "approval"
   title: string
   instructions: string
@@ -46,6 +45,8 @@ interface DraftStep {
   document_folder_id?: string | null
   reviewer_ids?: string[]
   can_request_rework?: boolean
+  /** Keeps the staged form with this step when the list is reordered. Not saved. */
+  local_key: string
 }
 
 interface DetailFile {
@@ -95,24 +96,6 @@ function SpawnedTasks({ runs, spawned }: { runs: { id: string }[]; spawned: { id
   )
 }
 
-function DocumentDestinationField({ step, folders, onChange }: { step: DraftStep; folders: { id: string; name: string; kind: string; parent_id: string | null }[]; onChange: (destination: "none" | "personal" | "folder", folderId: string | null) => void }) {
-  const shared = folders.filter((folder) => folder.kind !== "personal" && folder.kind !== "design")
-  const value = step.document_destination === "folder" ? step.document_folder_id || "none" : step.document_destination || "none"
-  return (
-    <Field label="Save document to" hint="Optional. When this step finishes, its written result is saved in Knowledge. None leaves that as it is today.">
-      <Select
-        value={value}
-        onValueChange={(next) => {
-          if (next === "personal") onChange("personal", null)
-          else if (next === "none") onChange("none", null)
-          else onChange("folder", next)
-        }}
-        options={[{ value: "none", label: "Don't save a document" }, { value: "personal", label: "Personal" }, ...shared.map((folder) => ({ value: folder.id, label: folder.name }))]}
-      />
-    </Field>
-  )
-}
-
 function CompletionModeField({ step, previous, onChange }: { step: DraftStep; previous?: DraftStep; onChange: (mode: CompletionMode) => void }) {
   const contacts = (step.kind === "agent" && step.expected_output === "contacts") || (step.kind === "approval" && previous?.expected_output === "contacts")
   const emails = (step.kind === "agent" && step.expected_output === "emails") || (step.kind === "approval" && previous?.expected_output === "emails")
@@ -130,7 +113,17 @@ function CompletionModeField({ step, previous, onChange }: { step: DraftStep; pr
   )
 }
 
-const emptyAgent = (): DraftStep => ({ kind: "agent", title: "", instructions: "", agent_id: "", expected_output: "brief", output_spec: {}, completion_mode: "read" })
+const emptyAgent = (): DraftStep => ({ kind: "agent", title: "", instructions: "", agent_id: "", expected_output: "brief", output_spec: {}, completion_mode: "read", local_key: crypto.randomUUID() })
+
+function remapIndexes(indexes: Set<number>, from: number, to: number): Set<number> {
+  const next = new Set<number>()
+  for (const item of indexes) {
+    if (item === from) next.add(to)
+    else if (item === to) next.add(from)
+    else next.add(item)
+  }
+  return next
+}
 
 export default function WorkflowEditorPage() {
   const { id } = useParams()
@@ -158,6 +151,7 @@ export default function WorkflowEditorPage() {
   })
   const [name, setName] = useState(() => (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("template") === "prospect" ? PROSPECT_LOOP.name : ""))
   const [steps, setSteps] = useState<DraftStep[]>([])
+  const [freshSteps, setFreshSteps] = useState<Set<number>>(new Set())
   const [searchParams] = useSearchParams()
   const [tab, setTab] = useState<"steps" | "knowledge">("steps")
   const [loaded, setLoaded] = useState(false)
@@ -168,7 +162,6 @@ export default function WorkflowEditorPage() {
   const [maxQueued, setMaxQueued] = useState(5)
   const [scheduleReady, setScheduleReady] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [optionsFor, setOptionsFor] = useState<number | null>(null)
   const [openSteps, setOpenSteps] = useState<Set<number>>(() => new Set([0]))
   const [invalidSteps, setInvalidSteps] = useState<number[]>([])
 
@@ -200,7 +193,7 @@ export default function WorkflowEditorPage() {
   useEffect(() => {
     if (loaded || creating) return
     if (sample) {
-      setSteps(demoLoopSteps.filter((step) => step.loop_id === id).map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions, agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), completion_mode: completionMode((step as { completion_mode?: string }).completion_mode), can_request_rework: true })))
+      setSteps(demoLoopSteps.filter((step) => step.loop_id === id).map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions, agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), completion_mode: completionMode((step as { completion_mode?: string }).completion_mode), can_request_rework: true, local_key: step.id })))
       setName(sampleLoop?.name ?? "")
       setLoaded(true)
       return
@@ -211,11 +204,11 @@ export default function WorkflowEditorPage() {
       if (searchParams.get("template") === "prospect" && detail.data.steps.length === 0) {
         const agentId = agentsQuery.data?.[0]?.id ?? ""
         setSteps([
-          { kind: "agent", title: PROSPECT_LOOP.steps[0].title, instructions: PROSPECT_LOOP.steps[0].instructions, agent_id: agentId, expected_output: "contacts", output_spec: normalizeSpec("contacts", { review_note: PROSPECT_LOOP.steps[1].instructions }), completion_mode: "approval" },
-          { kind: "agent", title: PROSPECT_LOOP.steps[2].title, instructions: PROSPECT_LOOP.steps[2].instructions, agent_id: agentId, expected_output: "brief", output_spec: {}, completion_mode: "read" },
+          { kind: "agent", title: PROSPECT_LOOP.steps[0].title, instructions: PROSPECT_LOOP.steps[0].instructions, agent_id: agentId, expected_output: "contacts", output_spec: normalizeSpec("contacts", { review_note: PROSPECT_LOOP.steps[1].instructions }), completion_mode: "approval", local_key: crypto.randomUUID() },
+          { kind: "agent", title: PROSPECT_LOOP.steps[2].title, instructions: PROSPECT_LOOP.steps[2].instructions, agent_id: agentId, expected_output: "brief", output_spec: {}, completion_mode: "read", local_key: crypto.randomUUID() },
         ])
       } else {
-        setSteps(detail.data.steps.map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions ?? "", agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), use_approval_status: step.use_approval_status ?? null, use_approval_id: (step as { use_approval_id?: string | null }).use_approval_id ?? null, completion_mode: completionMode(step.completion_mode), document_destination: step.document_destination === "personal" || step.document_destination === "folder" ? step.document_destination : "none", document_folder_id: step.document_folder_id ?? null, reviewer_ids: step.reviewer_ids ?? [], can_request_rework: step.can_request_rework === true })))
+        setSteps(detail.data.steps.map((step) => ({ kind: step.kind, title: step.title, instructions: step.instructions ?? "", agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), use_approval_status: step.use_approval_status ?? null, use_approval_id: (step as { use_approval_id?: string | null }).use_approval_id ?? null, completion_mode: completionMode(step.completion_mode), document_destination: step.document_destination === "personal" || step.document_destination === "folder" ? step.document_destination : "none", document_folder_id: step.document_folder_id ?? null, reviewer_ids: step.reviewer_ids ?? [], can_request_rework: step.can_request_rework === true, local_key: step.id ?? crypto.randomUUID() })))
       }
       setLoaded(true)
     }
@@ -332,6 +325,7 @@ export default function WorkflowEditorPage() {
       }
       return next
     })
+    setFreshSteps((current) => remapIndexes(current, index, target))
     setInvalidSteps([])
   }
 
@@ -345,12 +339,21 @@ export default function WorkflowEditorPage() {
       }
       return next
     })
+    setFreshSteps((current) => {
+      const next = new Set<number>()
+      for (const item of current) {
+        if (item === index) continue
+        next.add(item > index ? item - 1 : item)
+      }
+      return next
+    })
     setInvalidSteps([])
   }
 
   function addStep(step: DraftStep) {
     const index = steps.length
     setSteps((current) => [...current, step])
+    setFreshSteps((current) => new Set(current).add(index))
     revealStep(index)
   }
 
@@ -383,6 +386,7 @@ export default function WorkflowEditorPage() {
         })),
       })
       await refreshLoopLists(qc)
+      setFreshSteps(new Set())
       toast("Steps saved")
     } catch (saveError) {
       setError((saveError as Error).message)
@@ -545,7 +549,7 @@ export default function WorkflowEditorPage() {
           const short = summary.length > 48 ? `${summary.slice(0, 47)}…` : summary
           const panelId = `loop-step-panel-${index}`
           return (
-            <div key={`${step.kind}-${index}`}>
+            <div key={step.local_key}>
               <section id={`loop-step-${index}`} className={cn("rounded-lg border bg-card shadow-sm", invalid && "border-red-400")}>
               <div className="flex items-stretch">
                 <button
@@ -587,139 +591,43 @@ export default function WorkflowEditorPage() {
                 </div>
               </div>
               <div id={panelId} hidden={!open} className="space-y-2 border-t px-3 py-3">
+                {step.kind === "agent" ? (
+                  <StepGuide
+                    step={step}
+                    fresh={freshSteps.has(index)}
+                    nudge={invalid && !step.title.trim() ? "title" : invalid && !step.agent_id ? "agent" : null}
+                    agents={agents}
+                    userId={userId}
+                    members={members.data ?? []}
+                    memberNames={memberNames.data ?? []}
+                    folders={folderQuery.data?.folders ?? []}
+                    designSystems={designSystems.data ?? []}
+                    designSystemId={detail.data?.loop.design_system_id ?? null}
+                    onDesignSystem={!sample && id ? (value) => {
+                      if (locked("Choosing a design system")) return
+                      setBusy(true)
+                      void serverPost(`/workspaces/${workspaceId}/loops/${id}/design-system`, { design_system_id: value })
+                        .then(() => qc.invalidateQueries({ queryKey: ["loop-detail", workspaceId, id] }))
+                        .then(() => toast(value ? "Design system attached" : "No design system on this loop"))
+                        .catch((saveError: Error) => setError(saveError.message))
+                        .finally(() => setBusy(false))
+                    } : undefined}
+                    stepId={sample ? demoLoopSteps.find((item) => item.loop_id === id && item.position === index)?.id : (detail.data?.steps?.[index] as { id?: string } | undefined)?.id}
+                    onChange={(patch) => update(index, patch)}
+                    onReturn={(kind) => setReturn(index, kind)}
+                  />
+                ) : (
+                  <>
                 <Field label="Title">
                   <Input value={step.title} onChange={(event) => update(index, { title: event.target.value })} maxLength={200} />
                 </Field>
                 <Field label="Instructions">
                   <Textarea value={step.instructions} onChange={(event) => update(index, { instructions: event.target.value })} maxLength={8000} />
                 </Field>
+                <p className="text-sm text-muted-foreground">This older review step stays here. New reviews are chosen on the assistant step.</p>
                 <CompletionModeField step={step} previous={steps[index - 1]} onChange={(mode) => update(index, { completion_mode: mode })} />
-                {step.kind === "agent" ? <DocumentDestinationField step={step} folders={folderQuery.data?.folders ?? []} onChange={(destination, folderId) => update(index, { document_destination: destination, document_folder_id: folderId })} /> : null}
-                {step.kind === "agent" ? (
-                  <div>
-                    <div className="mb-1.5 text-sm font-medium">Assistant</div>
-                    <div className="flex flex-wrap gap-2">
-                      {sortAgentsForPicker(agents, userId).map((agent) => {
-                        const label = agentPickerLabel({ name: agent.name, ownerUserId: agent.owner_user_id ?? agent.created_by, ownerName: agent.owner_name, viewerId: userId })
-                        const theirs = Boolean((agent.owner_user_id ?? agent.created_by) && (agent.owner_user_id ?? agent.created_by) !== userId)
-                        return (
-                        <button
-                          key={agent.id}
-                          type="button"
-                          onClick={() => update(index, { agent_id: agent.id })}
-                          className={cn("inline-flex min-h-11 items-center gap-2 rounded-md border px-3 text-sm", step.agent_id === agent.id && "border-foreground")}
-                        >
-                          <AgentAvatar name={agent.name} avatarUrl={agent.avatar_url} seed={agent.id} size="sm" />
-                          <span className="min-w-0 text-left">
-                            <span className="block">{label}</span>
-                            {theirs ? <span className="block text-xs text-muted-foreground">Their owner approves</span> : null}
-                          </span>
-                        </button>
-                        )
-                      })}
-                      {agents.length === 0 ? <p className="text-sm text-muted-foreground">Connect an assistant before assigning a step.</p> : null}
-                    </div>
-                    {owner ? (
-                      <p className="mt-2 text-xs text-muted-foreground">
-                        Responsible: {owner.name}. {checkInSummary(owner).line}
-                        {checkInSummary(owner).overdue ? " Overdue." : ""}
-                        {!hasCheckInSchedule(owner) ? " This step waits until you set a check-in schedule." : ""}
-                      </p>
-                    ) : null}
-                    <div className="mt-3 grid gap-2">
-                      <Field label="Return type" hint={OUTPUT_BLURB[step.expected_output]}>
-                        <Select
-                          value={step.expected_output}
-                          onValueChange={(value) => setReturn(index, asKind(value))}
-                          options={OUTPUT_KINDS.map((kind) => ({ value: kind, label: OUTPUT_PICKER[kind] }))}
-                        />
-                      </Field>
-                      {step.expected_output === "csv" || step.expected_output === "checklist" || step.expected_output === "contacts" || step.expected_output === "emails" ? (
-                        <div>
-                          <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={() => setOptionsFor((current) => (current === index ? null : index))}>
-                            {optionsFor === index ? "Hide options" : "Options"}
-                          </Button>
-                          {optionsFor === index ? (
-                            <div className="mt-2 grid gap-2">
-                              {step.expected_output === "csv" ? (
-                                <Field label="CSV columns" hint="One column name per line. Leave empty to accept any header.">
-                                  <Textarea
-                                    value={(step.output_spec.columns ?? []).join("\n")}
-                                    onChange={(event) => update(index, { output_spec: { columns: event.target.value.split("\n").map((column) => column.trim()).filter(Boolean) } })}
-                                  />
-                                </Field>
-                              ) : step.expected_output === "contacts" || step.expected_output === "emails" ? (
-                                <>
-                                  <Field label={step.expected_output === "emails" ? "Minimum drafts" : "Minimum contacts"}>
-                                    <Input type="number" min={1} max={50} value={step.output_spec.min_items ?? 1} onChange={(event) => update(index, { output_spec: normalizeSpec(step.expected_output, { ...step.output_spec, min_items: Number(event.target.value) }) })} />
-                                  </Field>
-                                  <Field label={step.expected_output === "emails" ? "Maximum drafts" : "Maximum contacts"}>
-                                    <Input type="number" min={1} max={50} value={step.output_spec.max_items ?? (step.expected_output === "emails" ? 10 : 25)} onChange={(event) => update(index, { output_spec: normalizeSpec(step.expected_output, { ...step.output_spec, max_items: Number(event.target.value) }) })} />
-                                  </Field>
-                                </>
-                              ) : (
-                                <>
-                                  <Field label="Minimum items">
-                                    <Input type="number" min={1} max={50} value={step.output_spec.min_items ?? 1} onChange={(event) => update(index, { output_spec: normalizeSpec("checklist", { ...step.output_spec, min_items: Number(event.target.value) }) })} />
-                                  </Field>
-                                  <Field label="Maximum items">
-                                    <Input type="number" min={1} max={50} value={step.output_spec.max_items ?? 20} onChange={(event) => update(index, { output_spec: normalizeSpec("checklist", { ...step.output_spec, max_items: Number(event.target.value) }) })} />
-                                  </Field>
-                                  <Field label="Picks">
-                                    <Select
-                                      value={step.output_spec.pick ?? "multi"}
-                                      onValueChange={(value) => update(index, { output_spec: { ...step.output_spec, pick: value === "single" ? "single" : "multi" } })}
-                                      options={[{ value: "multi", label: "Several items" }, { value: "single", label: "One item" }]}
-                                    />
-                                  </Field>
-                                  <label className="flex min-h-11 items-center gap-2 text-sm">
-                                    <input type="checkbox" checked={step.output_spec.allow_edits === true} onChange={(event) => update(index, { output_spec: { ...step.output_spec, allow_edits: event.target.checked } })} />
-                                    Allow edits while approving
-                                  </label>
-                                </>
-                              )}
-                            </div>
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-sm text-muted-foreground">When this opens, the previous assistant's summary and files land in your inbox.</p>
+                  </>
                 )}
-                {needsHumanReview(step) && step.kind === "agent" ? (
-                  <Field label="Note for the reviewer" hint="Optional. Shown with the output when this step is reviewed.">
-                    <Textarea value={step.output_spec.review_note ?? ""} onChange={(event) => update(index, { output_spec: normalizeSpec(step.expected_output, { ...step.output_spec, review_note: event.target.value }) })} maxLength={2000} />
-                  </Field>
-                ) : null}
-                {needsHumanReview(step) ? (
-                  <div>
-                    <div className="mb-1.5 text-sm font-medium">Reviewers</div>
-                    <p className="mb-2 text-xs text-muted-foreground">{step.kind === "approval" ? "This older review step stays here. New reviews are chosen on the assistant step." : "Everyone selected has to approve before the loop continues. One rejection sends the step back. With nobody selected, the loop owner signs off."}</p>
-                    <div className="flex flex-wrap gap-2">
-                      {(members.data ?? []).map((member) => {
-                        const selected = (step.reviewer_ids ?? []).includes(member.user_id)
-                        const named = memberNames.data?.find((profile) => profile.user_id === member.user_id)?.display_name?.trim()
-                        const label = member.user_id === userId ? "You" : named || (member.role === "owner" ? "Owner" : member.role === "admin" ? "Admin" : "Member")
-                        return (
-                          <button
-                            key={member.user_id}
-                            type="button"
-                            aria-pressed={selected}
-                            className={cn("inline-flex min-h-11 items-center rounded-md border px-3 text-sm", selected && "border-foreground bg-accent")}
-                            onClick={() => update(index, { reviewer_ids: selected ? (step.reviewer_ids ?? []).filter((id) => id !== member.user_id) : [...(step.reviewer_ids ?? []), member.user_id] })}
-                          >
-                            {label}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-                ) : null}
-                {(() => {
-                  const stepId = sample ? demoLoopSteps.find((item) => item.loop_id === id && item.position === index)?.id : (detail.data?.steps?.[index] as { id?: string } | undefined)?.id
-                  return stepId ? <div className="pt-2"><KnowledgeLinks entityType="loop_step" entityId={stepId} title="Knowledge for this step" /></div> : null
-                })()}
                 <Button variant="ghost" onClick={() => removeStep(index)}>
                   Delete step
                 </Button>
