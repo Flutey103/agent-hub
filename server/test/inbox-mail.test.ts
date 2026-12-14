@@ -118,7 +118,7 @@ test("inbox keeps an actioned item, and deleting it does not decide the approval
     assert.equal(first.unread >= 2, true);
     const needs = await listInbox(USER, WS, { needsAction: true });
     assert.equal(needs.total, first.actionable);
-    assert.equal(await inboxUnreadCount(USER, WS), first.actionable);
+    assert.equal(await inboxUnreadCount(USER, WS), first.unread);
     memory.rows("loop_approvals")[0]!.status = "approved";
     const again = await listInbox(USER, WS, {});
     const kept = again.items.find((item) => item.item_key === "approval:appr-1");
@@ -146,7 +146,7 @@ test("inbox keeps an actioned item, and deleting it does not decide the approval
     const other = await listInbox(OTHER, WS, {});
     assert.equal(other.items.some((item) => item.item_key === "delivery:task-1" || item.item_key === "approval:appr-1"), false);
     assert.equal(other.items.some((item) => item.item_key === "approval:appr-2" && item.needs_action), true);
-    assert.equal(await inboxUnreadCount(OTHER, WS), other.actionable);
+    assert.equal(await inboxUnreadCount(OTHER, WS), other.unread);
     assert.equal(other.actionable, 1);
   } finally {
     setDbForTests(null);

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { setDbForTests } from "../src/db.js";
-import { inboxUnreadCount, listInbox } from "../src/inbox-mail.js";
+import { inboxUnreadCount, listInbox, setInboxRead } from "../src/inbox-mail.js";
 import { MemoryDb } from "./memory-db.js";
 
 const WS = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -47,7 +48,8 @@ async function budget(count: number) {
     db.reset();
     const unread = await inboxUnreadCount(USER, WS);
     const summaryCalls = db.count();
-    assert.equal(unread, listed.actionable);
+    assert.equal(unread, listed.unread);
+    assert.equal(listed.actionable, 0);
     return { listCalls, summaryCalls };
   } finally {
     setDbForTests(null);
@@ -99,6 +101,15 @@ test("listing and the summary can run together on an empty inbox", async () => {
     const keys = memory.rows("inbox_reads").map((row) => row.item_key);
     assert.equal(new Set(keys).size, keys.length);
     assert.equal(keys.length, 4);
+    memory.rows("tasks").push({ id: "task-new", workspace_id: WS, title: "Just arrived", brief: "A new note.", status: "done", created_at: "2026-12-02T00:00:00.000Z", updated_at: "2026-12-02T00:00:00.000Z" });
+    const beforeOpen = await inboxUnreadCount(USER, WS);
+    assert.equal(beforeOpen, 5);
+    await setInboxRead(USER, WS, "task:task-new", true);
+    assert.equal(await inboxUnreadCount(USER, WS), 4);
+    const shell = readFileSync(new URL("../../web/src/components/app-shell.tsx", import.meta.url), "utf8");
+    assert.match(shell, /\$\{count\} unread/);
+    assert.match(shell, /refetchOnWindowFocus: "always"/);
+    assert.match(shell, /document\.title = needsYou > 0/);
   } finally {
     setDbForTests(null);
   }
