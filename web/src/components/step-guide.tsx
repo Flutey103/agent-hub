@@ -1,3 +1,4 @@
+import { Check } from "lucide-react"
 import { useEffect, useState } from "react"
 import { agentPickerLabel, sortAgentsForPicker } from "../../../shared/agent-label"
 import { OUTPUT_BLURB, OUTPUT_KINDS, OUTPUT_PICKER, asKind, normalizeSpec, type OutputKind, type OutputSpec } from "../../../shared/loop-output"
@@ -40,6 +41,7 @@ export function StepGuide({
   designSystems,
   designSystemId,
   onDesignSystem,
+  loopId,
   stepId,
   onChange,
   onReturn,
@@ -55,6 +57,7 @@ export function StepGuide({
   designSystems: { id: string; name: string; is_default?: boolean }[]
   designSystemId: string | null
   onDesignSystem?: (id: string | null) => void
+  loopId?: string | null
   stepId?: string | null
   onChange: (patch: Partial<GuideStep>) => void
   onReturn: (kind: OutputKind) => void
@@ -68,6 +71,15 @@ export function StepGuide({
     setCurrent(nudge)
     setProblem(nudge === "title" ? "Give the step a title." : "Choose who gets the task.")
   }, [nudge])
+  useEffect(() => {
+    if (!current || stageCanContinue(current, step)) return
+    setDone((previous) => {
+      if (!previous.has(current)) return previous
+      const next = new Set(previous)
+      next.delete(current)
+      return next
+    })
+  }, [current, step])
   const forced = formatForcesApproval(step.expected_output)
   const owner = agents.find((agent) => agent.id === step.agent_id)
   const reviewerNames = (step.reviewer_ids ?? []).map((id) => memberLabel(id, members, memberNames, userId))
@@ -110,6 +122,8 @@ export function StepGuide({
     <div className="space-y-2">
       {reached.map((stage) => {
         const openStage = current === stage
+        const complete = done.has(stage)
+        const number = stages.indexOf(stage) + 1
         if (!openStage && (!fresh || done.has(stage))) {
           return (
             <button
@@ -119,6 +133,7 @@ export function StepGuide({
               aria-expanded={false}
               onClick={() => open(stage)}
             >
+              <StageMark complete={complete} number={number} label={STEP_STAGE_HEADINGS[stage]} />
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-medium">{STEP_STAGE_HEADINGS[stage]}</span>
                 <span className="block truncate text-sm text-muted-foreground">{summary(stage)}</span>
@@ -128,9 +143,13 @@ export function StepGuide({
           )
         }
         if (!openStage) return null
+        const ready = stageCanContinue(stage, step)
         return (
           <section key={stage} className="space-y-3 rounded-md border p-3" aria-labelledby={`step-stage-${stage}`}>
-            <h3 id={`step-stage-${stage}`} className="text-sm font-medium">{STEP_STAGE_HEADINGS[stage]}</h3>
+            <div className="flex items-center gap-3">
+              <StageMark complete={complete} number={number} label={STEP_STAGE_HEADINGS[stage]} />
+              <h3 id={`step-stage-${stage}`} className="text-sm font-medium">{STEP_STAGE_HEADINGS[stage]}</h3>
+            </div>
             {stage === "title" ? (
               <Field label="Title">
                 <Input value={step.title} onChange={(event) => onChange({ title: event.target.value })} maxLength={200} aria-label="Give the step a title" />
@@ -152,15 +171,14 @@ export function StepGuide({
                 designSystems={designSystems}
                 designSystemId={designSystemId}
                 onDesignSystem={onDesignSystem}
+                loopId={loopId}
                 stepId={stepId}
                 onChange={onChange}
               />
             ) : null}
             {problem ? <p className="text-sm text-destructive" role="alert">{problem}</p> : null}
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <Button type="button" className="w-full sm:w-auto" onClick={() => continueFrom(stage)}>Continue</Button>
-              {stage === "extras" ? <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={() => continueFrom(stage)}>Skip</Button> : null}
-            </div>
+            {!ready ? <p id={`step-stage-${stage}-need`} className="text-sm text-muted-foreground">{stageNeed(stage)}</p> : null}
+            <Button type="button" className="w-full sm:w-auto" disabled={!ready} aria-describedby={!ready ? `step-stage-${stage}-need` : undefined} onClick={() => continueFrom(stage)}>Mark as complete</Button>
           </section>
         )
       })}
@@ -311,6 +329,7 @@ function Extras({
   designSystems,
   designSystemId,
   onDesignSystem,
+  loopId,
   stepId,
   onChange,
 }: {
@@ -319,6 +338,7 @@ function Extras({
   designSystems: { id: string; name: string; is_default?: boolean }[]
   designSystemId: string | null
   onDesignSystem?: (id: string | null) => void
+  loopId?: string | null
   stepId?: string | null
   onChange: (patch: Partial<GuideStep>) => void
 }) {
@@ -326,7 +346,7 @@ function Extras({
   const destination = step.document_destination === "folder" ? step.document_folder_id || "none" : step.document_destination || "none"
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">Optional. Skip this if the step does not need either.</p>
+      <p className="text-sm text-muted-foreground">Optional. Mark this complete even if you leave both empty.</p>
       {onDesignSystem ? (
         <Field label="Design system" hint="Optional. Steps in this loop receive this design system. It stays in Design systems, not in documents or Personal.">
           <Select
@@ -347,9 +367,29 @@ function Extras({
           options={[{ value: "none", label: "Don't save a document" }, { value: "personal", label: "Personal" }, ...shared.map((folder) => ({ value: folder.id, label: folder.name }))]}
         />
       </Field>
-      {stepId ? <KnowledgeLinks entityType="loop_step" entityId={stepId} title="Knowledge for this step" /> : <p className="text-sm text-muted-foreground">Save the loop first, then you can attach knowledge to this step.</p>}
+      {loopId ? <KnowledgeLinks entityType="loop" entityId={loopId} inherit={["workspace", "board"]} title="Knowledge for this loop" /> : <p className="text-sm text-muted-foreground">Save the loop first, then you can attach knowledge.</p>}
+      {stepId ? <KnowledgeLinks entityType="loop_step" entityId={stepId} title="Knowledge for this step" /> : null}
     </div>
   )
+}
+
+function StageMark({ complete, number, label }: { complete: boolean; number: number; label: string }) {
+  return (
+    <span
+      className={cn("inline-flex size-6 shrink-0 items-center justify-center rounded-full border text-xs", complete ? "border-foreground bg-foreground text-background" : "text-muted-foreground")}
+      aria-label={complete ? `${label}, complete` : `${label}, not complete`}
+    >
+      {complete ? <Check className="size-3.5" aria-hidden /> : <span aria-hidden>{number}</span>}
+    </span>
+  )
+}
+
+function stageNeed(stage: StepStage): string {
+  if (stage === "title") return "Give the step a title."
+  if (stage === "instructions") return "Tell the agent what you want them to do."
+  if (stage === "agent") return "Choose who gets the task."
+  if (stage === "format") return "Choose how the response should be formatted."
+  return "Add the required details before marking this complete."
 }
 
 function memberLabel(id: string, members: MemberChoice[], names: { user_id: string; display_name: string | null }[], userId?: string | null): string {

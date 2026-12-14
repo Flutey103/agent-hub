@@ -28,9 +28,17 @@ export function stagesForStep(step: { kind?: string | null; expected_output?: st
   return ORDER.filter((stage) => stage !== "review" || actionIsApproval(step))
 }
 
-export function stageCanContinue(stage: StepStage, step: { title?: string; agent_id?: string; kind?: string }): boolean {
+export function stageCanContinue(stage: StepStage, step: {
+  title?: string
+  instructions?: string
+  agent_id?: string
+  kind?: string
+  expected_output?: string | null
+}): boolean {
   if (stage === "title") return Boolean(step.title?.trim())
+  if (stage === "instructions") return Boolean(step.instructions?.trim())
   if (stage === "agent" && step.kind !== "approval") return Boolean(step.agent_id)
+  if (stage === "format") return Boolean(step.expected_output)
   return true
 }
 
