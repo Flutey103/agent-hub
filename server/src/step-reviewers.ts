@@ -152,6 +152,40 @@ export async function taskReworkAllowed(userId: string, workspaceId: string, tas
   return canRequestRework({ userId, role, createdBy: task.created_by, agentOwnerId, loopStep: false });
 }
 
+/** Who may approve or reject contacts and email drafts on a task. Named reviewers on the producing step or the following review win. With none, the same owner fallback as a loop approval applies. */
+export async function decisionAssignees(workspaceId: string, taskId: string): Promise<string[]> {
+  const found = await db.from("tasks").select("id, loop_run_id, stage_index, assignee_agent_id").eq("id", taskId).eq("workspace_id", workspaceId).maybeSingle();
+  if (found.error) throw new HubError(found.error.message, 500);
+  const task = found.data as { loop_run_id?: string | null; stage_index?: number | null; assignee_agent_id?: string | null } | null;
+  if (!task) throw new HubError("Not found", 404);
+  const stage = task.stage_index;
+  if (task.loop_run_id && stage != null) {
+    const run = await db.from("loop_runs").select("loop_id").eq("id", task.loop_run_id).eq("workspace_id", workspaceId).maybeSingle();
+    if (run.error) throw new HubError(run.error.message, 500);
+    const loopId = (run.data as { loop_id?: string } | null)?.loop_id;
+    if (loopId) {
+      const steps = await db.from("loop_steps").select("id, position, kind, agent_id").eq("loop_id", loopId).eq("workspace_id", workspaceId);
+      if (steps.error) throw new HubError(steps.error.message, 500);
+      const rows = (steps.data ?? []) as StepRef[];
+      const agentStep = rows.find((item) => item.position === stage && item.kind === "agent") ?? rows.find((item) => item.position === stage);
+      const approval = rows.find((item) => item.kind === "approval" && item.position === (agentStep?.position ?? stage) + 1);
+      const namedMap = await reviewersByStep(workspaceId, loopId);
+      const named = [...new Set([...(agentStep?.id ? namedMap.get(agentStep.id) ?? [] : []), ...(approval?.id ? namedMap.get(approval.id) ?? [] : [])])];
+      if (named.length) return resolveAssignees(named, null);
+      return assigneesForStep({ workspaceId, step: approval ?? agentStep, previous: agentStep, named: [] });
+    }
+  }
+  return assigneesForStep({ workspaceId, step: { agent_id: task.assignee_agent_id ?? null }, named: [] });
+}
+
+export function userCanDecide(userId: string, assignees: string[]): boolean {
+  return assignees.length === 0 || assignees.includes(userId);
+}
+
+export async function assertCanDecideOutput(userId: string, workspaceId: string, taskId: string): Promise<void> {
+  await assertCanSign(userId, await decisionAssignees(workspaceId, taskId));
+}
+
 export async function assertCanSign(userId: string, assignees: string[]): Promise<void> {
   if (!assignees.length) return;
   if (!assignees.includes(userId)) throw new HubError("Only an assigned reviewer can sign off on this step", 403);

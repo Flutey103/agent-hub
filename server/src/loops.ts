@@ -1577,6 +1577,7 @@ export async function listOpenApprovals(workspaceId: string, userId?: string) {
       step_owner_user_id: reviewedAgent?.owner_user_id ?? reviewedAgent?.created_by ?? null,
       review: assignees.length ? { approved: progress.approved, total: progress.total, pending: progress.pending, label: progress.label, complete: progress.complete } : null,
       can_request_rework: Boolean(userId && assignees.includes(userId)),
+      can_decide: assignees.length === 0 || Boolean(userId && assignees.includes(userId)),
       expected_output: source?.expected_output ?? null,
       output_spec: source?.output_spec ?? null,
       checklist: items.filter((item) => item.round === round).map((item) => ({ ...item, images: images.get(item.id) ?? [] })),

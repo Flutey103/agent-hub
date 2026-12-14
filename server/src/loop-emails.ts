@@ -9,6 +9,7 @@ import {
   type NormalizedEmail,
 } from "../../shared/loop-output.js";
 import { db, HubError } from "./db.js";
+import { assertCanDecideOutput } from "./step-reviewers.js";
 import { requireMembership } from "./tenant.js";
 import type { Agent, Task } from "./types.js";
 
@@ -243,6 +244,7 @@ export async function saveEmailDecisions(input: {
   continue?: boolean;
 }) {
   await requireMembership(input.userId, input.workspaceId);
+  await assertCanDecideOutput(input.userId, input.workspaceId, input.taskId);
   const rows = await emailsForTask(input.workspaceId, input.taskId);
   if (!rows.length) throw new HubError("This step has no email drafts yet", 404);
   const byId = new Map(rows.map((row) => [row.id, row]));

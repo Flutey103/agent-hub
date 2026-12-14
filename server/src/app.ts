@@ -17,6 +17,7 @@ import { addFileComment, listFileComments, setCommentResolved } from "./file-com
 import { checklistImagesView } from "./checklist-images.js";
 import { listTaskContacts, saveContactDecisions } from "./loop-contacts.js";
 import { listTaskEmails, saveEmailDecisions } from "./loop-emails.js";
+import { decisionAssignees, userCanDecide } from "./step-reviewers.js";
 import { listInboxReads, markInboxRead } from "./inbox-reads.js";
 import { deleteInboxItems, emptyInboxTrash, inboxUnreadCount, listInbox, restoreInboxItems, setInboxRead, setInboxStar } from "./inbox-mail.js";
 import { isInboxType, type MailQuery } from "../../shared/inbox-mail.js";
@@ -762,7 +763,9 @@ api.get("/workspaces/:workspaceId/tasks/:taskId/contacts", async (c) => {
   if (user instanceof Response) return user;
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
-    return c.json({ contacts: await listTaskContacts(c.req.param("workspaceId"), c.req.param("taskId")) });
+    const taskId = c.req.param("taskId");
+    const workspaceId = c.req.param("workspaceId");
+    return c.json({ contacts: await listTaskContacts(workspaceId, taskId), can_decide: userCanDecide(user.id, await decisionAssignees(workspaceId, taskId)) });
   } catch (error) {
     return toolError(c, error);
   }
@@ -816,7 +819,9 @@ api.get("/workspaces/:workspaceId/tasks/:taskId/emails", async (c) => {
   if (user instanceof Response) return user;
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
-    return c.json({ emails: await listTaskEmails(c.req.param("workspaceId"), c.req.param("taskId")) });
+    const taskId = c.req.param("taskId");
+    const workspaceId = c.req.param("workspaceId");
+    return c.json({ emails: await listTaskEmails(workspaceId, taskId), can_decide: userCanDecide(user.id, await decisionAssignees(workspaceId, taskId)) });
   } catch (error) {
     return toolError(c, error);
   }

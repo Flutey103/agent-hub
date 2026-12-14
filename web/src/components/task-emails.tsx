@@ -12,7 +12,8 @@ export function TaskEmails({ taskId }: { taskId: string }) {
   const query = useTaskEmails(taskId)
   const [local, setLocal] = useState<ReviewEmail[] | null>(null)
   const [busy, setBusy] = useState(false)
-  const emails = local ?? (query.data as ReviewEmail[] | undefined) ?? []
+  const emails = local ?? ((query.data?.emails ?? []) as ReviewEmail[])
+  const canDecide = query.data?.canDecide !== false
 
   async function decide(id: string, decision: "accepted" | "rejected", edit?: EmailEdit) {
     setLocal(emails.map((item) => (item.id === id ? { ...item, ...edit, decision, status: decision === "accepted" ? "approved" : "rejected" } : item)))
@@ -53,7 +54,7 @@ export function TaskEmails({ taskId }: { taskId: string }) {
     <section className="rounded-lg border p-4">
       <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Email drafts</h2>
       <div className="mt-3">
-        <EmailDraftReview emails={emails} busy={busy} onDecide={(id, decision, edit) => void decide(id, decision, edit)} onContinue={() => void finish()} />
+        <EmailDraftReview emails={emails} busy={busy} reviewing={canDecide} onDecide={canDecide ? (id, decision, edit) => void decide(id, decision, edit) : undefined} onContinue={canDecide ? () => void finish() : undefined} />
       </div>
     </section>
   )
