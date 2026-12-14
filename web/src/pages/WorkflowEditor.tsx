@@ -7,6 +7,7 @@ import { productName } from "../../../shared/brand"
 import { scheduleOf, type LoopSchedule } from "../../../shared/loop-schedule"
 import { OUTPUT_PICKER, asKind, invalidLoopStepIndexes, normalizeSpec, type OutputKind, type OutputSpec } from "../../../shared/loop-output"
 import { activationBlockers, stageDoneForSave, type StageDone } from "../../../shared/step-guide"
+import { saveFailureMessage, stepForSave } from "../../../shared/loop-editor"
 import { StepGuide } from "@/components/step-guide"
 import { LoopScheduleForm } from "@/components/loop-schedule-form"
 import { demoApprovals, demoLoopSteps, demoLoops, demoRuns, demoTasks } from "@/lib/demo-data"
@@ -169,8 +170,9 @@ export default function WorkflowEditorPage() {
   })
   const [steps, setSteps] = useState<DraftStep[]>([])
   const [freshSteps, setFreshSteps] = useState<Set<number>>(new Set())
-  const [baseline, setBaseline] = useState("")
+  const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null)
   const [savedNotice, setSavedNotice] = useState(false)
+  const [designSystemId, setDesignSystemId] = useState<string | null>(null)
   const [searchParams] = useSearchParams()
   const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -216,12 +218,14 @@ export default function WorkflowEditorPage() {
         return { ...draft, can_request_rework: true, local_key: step.id, stage_done: stageDoneForSave(draft, undefined) }
       }))
       setName(sampleLoop?.name ?? "")
+      setDesignSystemId(null)
       setLoaded(true)
       return
     }
     if (!detail.isFetchedAfterMount || !detail.data) return
     if (detail.data) {
       setName(detail.data.loop.name)
+      setDesignSystemId(detail.data.loop.design_system_id ?? null)
       if (searchParams.get("template") === "prospect" && detail.data.steps.length === 0) {
         const agentId = agentsQuery.data?.[0]?.id ?? ""
         setSteps([
@@ -259,12 +263,22 @@ export default function WorkflowEditorPage() {
     }
   }, [creating, detail.data, detail.isFetchedAfterMount, id, sample, scheduleReady])
 
-  const signature = JSON.stringify({ name: name.trim(), steps: steps.map(savedShape) })
-  const dirty = baseline !== "" && signature !== baseline
+  function pageSnapshot() {
+    return JSON.stringify({
+      name: name.trim(),
+      designSystemId,
+      schedule,
+      overlap,
+      maxQueued,
+      steps: steps.map(savedShape),
+    })
+  }
+  const snapshot = pageSnapshot()
+  const dirty = savedSnapshot !== null && snapshot !== savedSnapshot
   useEffect(() => {
-    if (!loaded || baseline) return
-    setBaseline(JSON.stringify({ name: name.trim(), steps: steps.map(savedShape) }))
-  }, [baseline, loaded, name, steps])
+    if (!loaded || !scheduleReady || savedSnapshot) return
+    setSavedSnapshot(pageSnapshot())
+  }, [savedSnapshot, loaded, scheduleReady, name, steps, schedule, overlap, maxQueued, designSystemId])
   useEffect(() => {
     if (dirty) setSavedNotice(false)
   }, [dirty])
@@ -430,38 +444,74 @@ export default function WorkflowEditorPage() {
       revealStep(invalid[0])
       return
     }
-    if (locked("Saving steps")) return
+    if (!id || !savedSnapshot || locked("Saving the loop")) return
+    const previous = JSON.parse(savedSnapshot) as {
+      name: string
+      designSystemId: string | null
+      schedule: LoopSchedule
+      overlap: "wait" | "stack"
+      maxQueued: number
+      steps: ReturnType<typeof savedShape>[]
+    }
     setInvalidSteps([])
     setBusy(true)
     setError(null)
+    const savedParts: string[] = []
+    const next = { ...previous }
+    let part = "loop"
     try {
-      await serverPost(`/workspaces/${workspaceId}/loops/${id}`, { name: trimmedName })
-      setName(trimmedName)
-      await serverPost(`/workspaces/${workspaceId}/loops/${id}/steps`, {
-        steps: steps.map((step) => ({
-          kind: step.kind,
-          title: step.title.trim(),
-          instructions: step.instructions.trim(),
-          agent_id: step.kind === "agent" && step.agent_id ? step.agent_id : null,
-          stage_done: step.stage_done ?? {},
-          expected_output: step.kind === "agent" ? step.expected_output : "brief",
-          output_spec: step.kind === "agent" ? step.output_spec : {},
-          completion_mode: completionMode(step.completion_mode),
-          document_destination: step.document_destination === "personal" || step.document_destination === "folder" ? step.document_destination : "none",
-          document_folder_id: step.document_folder_id ?? null,
-          reviewer_ids: step.reviewer_ids ?? [],
-        })),
-      })
-      await refreshLoopLists(qc)
+      if (previous.name !== trimmedName) {
+        part = "name"
+        await serverPost(`/workspaces/${workspaceId}/loops/${id}`, { name: trimmedName })
+        setName(trimmedName)
+        next.name = trimmedName
+        savedParts.push("name")
+      }
+      if (previous.designSystemId !== designSystemId) {
+        part = "design system"
+        await serverPost(`/workspaces/${workspaceId}/loops/${id}/design-system`, { design_system_id: designSystemId })
+        next.designSystemId = designSystemId
+        savedParts.push("design system")
+      }
+      if (JSON.stringify({ schedule: previous.schedule, overlap: previous.overlap, maxQueued: previous.maxQueued }) !== JSON.stringify({ schedule, overlap, maxQueued })) {
+        part = "schedule"
+        await serverPost(`/workspaces/${workspaceId}/loops/${id}/schedule`, {
+          kind: schedule.kind,
+          interval: schedule.interval,
+          time: schedule.time,
+          days: schedule.days,
+          timezone: schedule.timezone,
+          cron: schedule.cron,
+          overlap,
+          max_queued: maxQueued,
+        })
+        next.schedule = schedule
+        next.overlap = overlap
+        next.maxQueued = maxQueued
+        savedParts.push("schedule")
+      }
+      if (JSON.stringify(previous.steps) !== JSON.stringify(steps.map(savedShape))) {
+        part = "steps"
+        await serverPost(`/workspaces/${workspaceId}/loops/${id}/steps`, { steps: steps.map(stepForSave) })
+        next.steps = steps.map(savedShape)
+        savedParts.push("steps")
+      }
+      setSavedSnapshot(JSON.stringify(next))
       setFreshSteps(new Set())
-      setBaseline(JSON.stringify({ name: trimmedName, steps: steps.map(savedShape) }))
       setSavedNotice(true)
       toast("Saved")
     } catch (saveError) {
+      setSavedSnapshot(JSON.stringify(next))
       setSavedNotice(false)
-      setError((saveError as Error).message)
+      setError(saveFailureMessage(savedParts, part, (saveError as Error).message))
+      return
     } finally {
       setBusy(false)
+    }
+    try {
+      await refreshLoopLists(qc)
+    } catch (refreshError) {
+      toast.error((refreshError as Error).message)
     }
   }
 
@@ -484,7 +534,7 @@ export default function WorkflowEditorPage() {
   }
 
   return (
-    <div>
+    <div className="pb-28">
       <Link to={paths.loops} className="mb-3 inline-flex min-h-11 items-center text-sm text-muted-foreground">
         Loops
       </Link>
@@ -572,33 +622,6 @@ export default function WorkflowEditorPage() {
           })}
         </div>
       ) : null}
-      <Button
-        className="mt-3 w-full sm:w-auto"
-        disabled={busy}
-        onClick={() => {
-          if (locked("Saving the schedule")) return
-          setBusy(true)
-          setError(null)
-          void serverPost(`/workspaces/${workspaceId}/loops/${id}/schedule`, {
-            kind: schedule.kind,
-            interval: schedule.interval,
-            time: schedule.time,
-            days: schedule.days,
-            timezone: schedule.timezone,
-            cron: schedule.cron,
-            overlap,
-            max_queued: maxQueued,
-          })
-            .then(async () => {
-              await refreshLoopLists(qc)
-              toast("Schedule saved")
-            })
-            .catch((saveError: Error) => setError(saveError.message))
-            .finally(() => setBusy(false))
-        }}
-      >
-        Save schedule
-      </Button>
       <div className="mt-6 flex flex-wrap gap-2">
         <Button type="button" variant="outline" onClick={() => setOpenSteps(new Set(steps.map((_, index) => index)))}>Expand all</Button>
         <Button type="button" variant="outline" onClick={() => setOpenSteps(new Set())}>Collapse all</Button>
@@ -665,17 +688,9 @@ export default function WorkflowEditorPage() {
                     memberNames={memberNames.data ?? []}
                     folders={folderQuery.data?.folders ?? []}
                     designSystems={designSystems.data ?? []}
-                    designSystemId={detail.data?.loop.design_system_id ?? null}
+                    designSystemId={designSystemId}
                     loopId={id}
-                    onDesignSystem={!sample && id ? (value) => {
-                      if (locked("Choosing a design system")) return
-                      setBusy(true)
-                      void serverPost(`/workspaces/${workspaceId}/loops/${id}/design-system`, { design_system_id: value })
-                        .then(() => qc.invalidateQueries({ queryKey: ["loop-detail", workspaceId, id] }))
-                        .then(() => toast(value ? "Design system attached" : "No design system on this loop"))
-                        .catch((saveError: Error) => setError(saveError.message))
-                        .finally(() => setBusy(false))
-                    } : undefined}
+                    onDesignSystem={sample ? undefined : setDesignSystemId}
                     stepId={sample ? demoLoopSteps.find((item) => item.loop_id === id && item.position === index)?.id : (detail.data?.steps?.[index] as { id?: string } | undefined)?.id}
                     onChange={(patch) => update(index, patch)}
                     onReturn={(kind) => setReturn(index, kind)}
@@ -711,12 +726,15 @@ export default function WorkflowEditorPage() {
           Add step
         </Button>
       </div>
-      <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
-        <Button className="w-full sm:w-auto" disabled={busy} onClick={() => void save()}>
-          {busy ? "Saving…" : "Save steps"}
-        </Button>
-        {savedNotice ? <p className="text-sm text-muted-foreground" role="status">Saved.</p> : null}
-        {dirty ? <p className="text-sm text-amber-800 dark:text-amber-200" role="status">Unsaved changes.</p> : null}
+      <div className="fixed inset-x-0 z-20 border-t bg-background/95 px-4 py-3 backdrop-blur bottom-[calc(3.5rem+env(safe-area-inset-bottom))] pb-3 md:bottom-0 md:z-30 md:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 sm:flex-row sm:items-center">
+          <Button type="button" className="w-full sm:w-auto" disabled={busy || !dirty} onClick={() => void save()}>
+            {busy ? "Saving…" : "Save"}
+          </Button>
+          {savedNotice && !dirty ? <p className="text-sm text-muted-foreground" role="status">Saved.</p> : null}
+          {dirty ? <p className="text-sm text-amber-800 dark:text-amber-200" role="status">Unsaved changes.</p> : null}
+          {error ? <p className="text-sm text-destructive" role="alert">{error}</p> : null}
+        </div>
       </div>
       <section className="mt-8">
         <h2 className="text-sm font-medium">Run history</h2>

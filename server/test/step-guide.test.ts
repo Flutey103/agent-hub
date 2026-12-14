@@ -61,5 +61,5 @@ test("a new step walks through Jordan's stages, and review appears only for appr
   assert.match(editor, /stage_done/);
   assert.equal(editor.includes(">Knowledge</Button>"), false);
   assert.equal(editor.includes('label="Design system"'), false);
-  assert.match(editor, /design_system_id: value/);
+  assert.match(editor, /design_system_id: designSystemId/);
 });

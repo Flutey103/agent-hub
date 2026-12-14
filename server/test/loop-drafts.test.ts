@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { saveFailureMessage, stepForSave } from "../../shared/loop-editor.js";
 import { setDbForTests, HubError } from "../src/db.js";
 import { saveLoopSteps, setLoopPaused } from "../src/loops.js";
 import { MemoryDb } from "./memory-db.js";
@@ -41,6 +42,44 @@ test("a step with only a title is saved, and the loop stays off until every stag
   assert.equal(draft.steps[0]?.agent_id, null);
   assert.equal((draft.steps[0]?.stage_done as { title?: boolean }).title, true);
   assert.equal((draft.steps[0]?.stage_done as { instructions?: boolean }).instructions, undefined);
+  const editor = readFileSync(new URL("../../web/src/pages/WorkflowEditor.tsx", import.meta.url), "utf8");
+  assert.equal(editor.includes("Save schedule"), false);
+  assert.equal(editor.includes("Save steps"), false);
+  assert.match(editor, /Saving…/);
+  assert.match(editor, /: "Save"/);
+  assert.match(editor, /fixed inset-x-0/);
+  assert.match(editor, /bottom-\[calc\(3\.5rem\+env\(safe-area-inset-bottom\)\)\]/);
+  assert.match(editor, /md:bottom-0/);
+  assert.equal(saveFailureMessage([], "steps", "Each step needs a title of 1-200 characters"), "Each step needs a title of 1-200 characters");
+  assert.match(saveFailureMessage(["name", "schedule"], "steps", "Not found"), /Couldn't save the steps\. name, schedule were saved\. Not found/);
+  const titleOnly = stepForSave({ kind: "agent", title: "Draft title", instructions: "", agent_id: "", expected_output: "brief", stage_done: { title: true } });
+  assert.equal(titleOnly.agent_id, null);
+  assert.equal((titleOnly.stage_done as { format?: boolean }).format, undefined);
+  assert.equal((titleOnly.stage_done as { action?: boolean }).action, undefined);
+  const started = stepForSave({
+    kind: "agent",
+    title: "Research",
+    instructions: "Collect the notes.",
+    agent_id: MINE,
+    expected_output: "brief",
+    completion_mode: "read",
+    stage_done: { title: true, instructions: true, agent: true },
+  });
+  assert.equal(started.agent_id, MINE);
+  assert.equal((started.stage_done as { format?: boolean }).format, undefined);
+  assert.equal((started.stage_done as { action?: boolean }).action, undefined);
+  const kept = await saveLoopSteps({
+    userId: JORDAN,
+    workspaceId: WS,
+    loopId: LOOP,
+    steps: [started],
+  });
+  assert.equal(kept.steps[0]?.title, "Research");
+  assert.equal(kept.steps[0]?.instructions, "Collect the notes.");
+  assert.equal(kept.steps[0]?.agent_id, MINE);
+  assert.equal((kept.steps[0]?.stage_done as { format?: boolean }).format, undefined);
+  assert.equal((kept.steps[0]?.stage_done as { action?: boolean }).action, undefined);
+  assert.equal((kept.steps[0]?.stage_done as { agent?: boolean }).agent, true);
   await assert.rejects(
     () => setLoopPaused({ userId: JORDAN, workspaceId: WS, loopId: LOOP, paused: false }),
     (error: unknown) => error instanceof HubError && error.status === 400 && /still needs/.test((error as Error).message),
