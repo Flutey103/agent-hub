@@ -40,9 +40,9 @@ export function Onboarding() {
     {
       gate: SETUP_GATES["check-in"],
       done: firstCheckInDone(mine),
-      title: "Schedule your agent's check-ins",
-      detail: "A loop only moves when that assistant calls in. Open Agents, then set up the check-in under the profile.",
-      action: "Set up",
+      title: "Ask the assistant to check in from its own app",
+      detail: "Create the routine in Claude, ChatGPT, or Grok. Agent Hub records the visit. It does not set the schedule.",
+      action: "See how",
       to: paths.agents,
     },
     {

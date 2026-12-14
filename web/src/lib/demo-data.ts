@@ -1299,14 +1299,14 @@ export const demoServiceNotices = [
     agent_id: "agent-grok",
     kind: "missing_runs" as const,
     headline: "Missing loop runs",
-    body: "Grok's check-ins should be often enough, but they are not arriving. Check that the scheduled task is actually running.",
+    body: "Grok missed some runs. The routine that calls in lives in Grok's own app.",
   },
   {
     id: "notice-claude",
     agent_id: "agent-claude",
     kind: "load" as const,
-    headline: "Check-ins are too far apart",
-    body: "Add more scheduled check-ins in Claude, e.g. every 1 hour to match your loops.",
+    headline: "Missing loop runs",
+    body: "Claude missed some runs. The routine that calls in lives in Claude's own app.",
   },
 ]
 

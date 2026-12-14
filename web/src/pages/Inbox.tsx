@@ -815,7 +815,7 @@ function CheckInDetail({ id, notices, agents }: { id: string; notices: { id: str
   return (
     <div className="mt-4 space-y-3">
       <MarkdownView content={notice.body} />
-      {agent ? <Link className="inline-flex min-h-11 items-center text-sm underline" to={notice.kind === "load" ? paths.agentAnalytics(agent.id) : paths.checkIns(agent.id)}>{notice.kind === "load" ? "See analytics" : "Set up check-ins"}</Link> : null}
+      {agent ? <Link className="inline-flex min-h-11 items-center text-sm underline" to={notice.kind === "load" ? paths.agentAnalytics(agent.id) : paths.checkIns(agent.id)}>{notice.kind === "load" ? "See analytics" : "Open the check-in prompt"}</Link> : null}
     </div>
   )
 }

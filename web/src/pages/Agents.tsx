@@ -15,12 +15,11 @@ import { Field, Input } from "@/components/ui/input"
 import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { serverPost, serverSend } from "@/lib/api"
 import type { SelfTaskId } from "../../../shared/capability-report"
-import { useActivity, useAgentCheckIns, useAgents, useCapabilitySnapshots, useLoopSteps, useLoops, useServiceEvents, useSystemTasks, useTasks, useToolCalls } from "@/lib/queries"
+import { useActivity, useAgentCheckIns, useAgents, useCapabilitySnapshots, useLoops, useServiceEvents, useSystemTasks, useTasks, useToolCalls } from "@/lib/queries"
 import { SERVER_URL, supabase } from "@/lib/supabase"
 import { usePreviewLock } from "@/lib/task-actions"
-import { loadMismatch } from "../../../shared/analytics"
-import { cadenceHours, serviceSuggestion, serviceWindow } from "../../../shared/service-flag"
-import { LAST_ACTIVITY_HINT, LAST_CHECK_IN_HINT, checkInLabel, checkInSummary, hasCheckInSchedule, lastActivityLabel, lastCheckInLabel } from "@/lib/check-in"
+import { serviceSuggestion, serviceWindow } from "../../../shared/service-flag"
+import { LAST_ACTIVITY_HINT, LAST_CHECK_IN_HINT, lastActivityLabel, lastCheckInLabel } from "@/lib/check-in"
 import { Tooltip } from "@/components/ui/menu"
 import { usualCheckIn } from "../../../shared/usual-check-in"
 import { timeAgo, type Agent, type ToolCall } from "@/lib/types"
@@ -235,15 +234,12 @@ function AgentProfile({
   const qc = useQueryClient()
   const service = useServiceEvents()
   const loopList = useLoops()
-  const stepList = useLoopSteps()
   const [rename, setRename] = useState(agent.name)
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const bars = useMemo(() => spark(calls, agent.id), [calls, agent.id])
   const recent = activity.filter((row) => row.agent_id === agent.id).slice(0, 6)
-  const pickup = checkInSummary(agent)
   const usual = usualCheckIn(checkIns, agent.last_check_in_at)
-  const expected = hasCheckInSchedule(agent) ? `Expected: ${checkInLabel(agent)}${pickup.next ? `. Next check-in ${pickup.next}.` : "."}` : null
   const client = connectorFor({ ...agent, platform: snapshots.find((item) => item.agent_id === agent.id)?.payload.agent.platform })
   const setup = CONNECTOR_CARDS.find((card) => card.id === client)
   const flagged = serviceWindow(service.data ?? [], agent.id).flagged
@@ -252,20 +248,15 @@ function AgentProfile({
   const suggestion = flagged
     ? serviceSuggestion({
         agentName: agent.name,
-        agentHours: cadenceHours(agent.check_in_kind),
+        agentHours: null,
         loopName: loop?.name ?? null,
-        loopHours: cadenceHours(loop?.schedule_kind, loop?.schedule_interval),
-        overdue: pickup.overdue,
+        loopHours: null,
+        overdue: false,
       }).body
     : null
   const onTheirBoard = (assigned.data ?? [])
     .filter((task) => !task.archived_at && (task.assignee_agent_id === agent.id || task.claimed_by === agent.id))
     .sort((left, right) => boardRank(left.status) - boardRank(right.status) || right.updated_at.localeCompare(left.updated_at))
-  const advice = loadMismatch({
-    agent,
-    loops: loopList.data ?? [],
-    steps: (stepList.data ?? []).map((step) => ({ loop_id: step.loop_id, position: step.position, kind: step.kind, agent_id: step.agent_id })),
-  })
 
   async function saveName(event: FormEvent) {
     event.preventDefault()
@@ -302,11 +293,9 @@ function AgentProfile({
               <span tabIndex={0} title={LAST_ACTIVITY_HINT} className="inline-flex min-h-11 items-center underline decoration-dotted underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{lastActivityLabel(agent.last_seen_at)}</span>
             </Tooltip>
           </p>
-          {expected ? <p>{expected}</p> : null}
           <div className="mt-2 flex flex-wrap gap-1">
             <span className="rounded-full border px-2 py-0.5 text-xs">{agent.is_active ? "Connected" : "Deactivated"}</span>
             {agent.mode === "headless" ? <span className="rounded-full border px-2 py-0.5 text-xs">Headless</span> : null}
-            {pickup.overdue ? <span className="rounded-full bg-amber-200 px-2 py-0.5 text-xs font-medium text-amber-950">Overdue</span> : null}
             {agent.oauth_client_id ? <span className="rounded-full border px-2 py-0.5 text-xs">OAuth</span> : null}
             {agent.has_api_key ? <span className="rounded-full border px-2 py-0.5 text-xs">API key</span> : null}
           </div>
@@ -329,15 +318,9 @@ function AgentProfile({
           {suggestion}
         </p>
       ) : null}
-      {advice ? (
-        <p className="text-sm text-amber-800 dark:text-amber-200">
-          <span className="mr-2 rounded-full bg-amber-200 px-2 py-0.5 text-xs font-medium text-amber-950">{advice.headline}</span>
-          {advice.body}
-        </p>
-      ) : null}
       <div className="grid gap-2 sm:grid-cols-2">
         <Button variant="outline" asChild>
-          <Link to={paths.checkIns(agent.id)}>Set up check-ins</Link>
+          <Link to={paths.checkIns(agent.id)}>Check-in prompt</Link>
         </Button>
         <Button variant="outline" asChild>
           <Link to={paths.agentAnalytics(agent.id)}>Analytics</Link>

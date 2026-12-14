@@ -105,7 +105,7 @@ function CompactAgent({ agent, onOpen, plain = false }: { agent: Agent; onOpen: 
       </Button>
       {offer ? (
         <Button type="button" variant="outline" className="mt-2 w-full" onClick={() => setOpen(true)}>
-          {checked ? "Checked in" : "Set up check-in"}
+          {checked ? "Checked in" : "Check-in prompt"}
         </Button>
       ) : null}
       {offer ? <CheckInSetupModal agent={agent} open={open} onOpenChange={setOpen} /> : null}

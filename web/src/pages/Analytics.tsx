@@ -2,10 +2,10 @@ import { useQuery } from "@tanstack/react-query"
 import { useMemo, useState } from "react"
 import { Link, useParams } from "react-router-dom"
 import { productName } from "../../../shared/brand"
-import { agentMetrics, firstAgentByLoop, formatDuration, formatRate, loadMismatch, trend, type RangeDays } from "../../../shared/analytics"
+import { agentMetrics, firstAgentByLoop, formatDuration, formatRate, trend, type RangeDays } from "../../../shared/analytics"
 import { Button } from "@/components/ui/button"
 import { ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
-import { useActivity, useAgentCheckIns, useAgents, useApprovalHistory, useLoopRuns, useLoopSteps, useLoops, useReworkHistory, useServiceEvents, useTasks, useToolCalls } from "@/lib/queries"
+import { useActivity, useAgentCheckIns, useAgents, useApprovalHistory, useLoopRuns, useLoopSteps, useReworkHistory, useServiceEvents, useTasks, useToolCalls } from "@/lib/queries"
 import { estimatedNextCheckIn, formatNextCheckIn, usualCheckIn, type NextCheckInEstimate } from "../../../shared/usual-check-in"
 import { serverSend } from "@/lib/api"
 import { cn, usePageTitle } from "@/lib/utils"
@@ -31,7 +31,6 @@ export default function AnalyticsPage() {
   })
   const runs = useLoopRuns()
   const slots = useServiceEvents()
-  const loops = useLoops()
   const steps = useLoopSteps()
   const approvals = useApprovalHistory()
   const reworks = useReworkHistory()
@@ -59,16 +58,9 @@ export default function AnalyticsPage() {
       const usual = usualCheckIn(visits, agent.last_check_in_at)
       const remote = remoteEstimates.data?.estimates.find((item) => item.id === agent.id)?.estimate
       const next = agent.is_active ? remote ?? estimatedNextCheckIn({ times: visits, lastCheckInAt: agent.last_check_in_at, timeZone: agent.check_in_timezone }) : null
-      const advice = loadMismatch({
-        agent,
-        loops: loops.data ?? [],
-        steps: steps.data ?? [],
-        queueDepth: metrics.queueDepth,
-        observedPerCheckIn: metrics.tasksPerCheckIn,
-      })
-      return { agent, metrics, usual, next, advice, points: trend(input) }
+      return { agent, metrics, usual, next, points: trend(input) }
     }).sort((left, right) => (right.metrics.completionRate ?? -1) - (left.metrics.completionRate ?? -1) || right.metrics.completed - left.metrics.completed)
-  }, [agents.data, owners, days, tasks.data, activity.data, calls.data, checkIns.data, remoteEstimates.data, runs.data, slots.data, approvals.data, reworks.data, loops.data, steps.data])
+  }, [agents.data, owners, days, tasks.data, activity.data, calls.data, checkIns.data, remoteEstimates.data, runs.data, slots.data, approvals.data, reworks.data])
 
   if (agents.isLoading || tasks.isLoading) return <LoadingBlock />
   if (agents.error) return <ErrorText message={agents.error.message} />
@@ -112,15 +104,6 @@ export default function AnalyticsPage() {
         <Stat label="Missed slots" value={String(focus ? focus.metrics.missed : totals.missed)} />
         <Stat label="Queue" value={String(focus ? focus.metrics.queueDepth : totals.queue)} />
       </div>
-      {(focus ? [focus] : rows.filter((row) => row.advice)).map((row) =>
-        row.advice ? (
-          <p key={row.agent.id} className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
-            <span className="font-medium">{row.advice.headline}</span>
-            {focus ? null : ` · ${row.agent.name}`}
-            <span className="mt-1 block">{row.advice.body}</span>
-          </p>
-        ) : null,
-      )}
       {focus ? <AgentDetail row={focus} /> : null}
       <section className="space-y-3">
         <h2 className="text-sm font-medium">Comparison</h2>

@@ -25,7 +25,7 @@ export function CheckInSetupModal({ agent, open, onOpenChange }: { agent: Agent;
   }
 
   return (
-    <ResponsiveDialog open={open} onOpenChange={onOpenChange} title={`Set up check-in for ${agent.name}`} description={`Ask ${agent.name} to call in ${CHECK_IN_EVERY}.`}>
+    <ResponsiveDialog open={open} onOpenChange={onOpenChange} title={`Check-in prompt for ${agent.name}`} description={`Create this routine in ${agent.name}'s own app, ${CHECK_IN_EVERY}. Agent Hub does not set the schedule.`}>
       <div className="space-y-3">
         <p className={cn("rounded-md border px-3 py-2 text-sm", checked ? "border-emerald-300 bg-emerald-50 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-100" : "text-muted-foreground")}>
           {checked ? "Checked in. The first visit is recorded, so the setup step is done." : `Not checked in yet. A visit is recorded the first time ${agent.name} calls list_my_tasks.`}

@@ -66,14 +66,12 @@ export function serviceSuggestion(input: {
     return {
       cadence: true,
       headline: "Missing loop runs",
-      body: `${input.agentName} checks in less often than ${input.loopName ?? "this loop"} comes due. Check in more often, or slow the loop down.`,
+      body: `${input.agentName} missed some runs of ${input.loopName ?? "this loop"}. The routine that calls in lives in their own app.`,
     };
   }
   return {
     cadence: false,
     headline: "Missing loop runs",
-    body: input.overdue
-      ? `${input.agentName}'s check-ins should be often enough, but they are not arriving. Check that the scheduled task is actually running.`
-      : `${input.agentName} is missing runs even though the check-in cadence should cover them. Check that the scheduled task is actually running.`,
+    body: `${input.agentName} missed some runs. The routine that calls in lives in their own app.`,
   };
 }
