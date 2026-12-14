@@ -1,6 +1,16 @@
 import { db, HubError } from "./db.js";
+import { signLoopObject } from "./loop-files.js";
 import { taskReworkAllowed } from "./step-reviewers.js";
 import { requireMembership } from "./tenant.js";
+
+export interface OutputFile {
+  id: string;
+  name: string;
+  content_type: string;
+  size_bytes: number;
+  step_position: number | null;
+  url: string;
+}
 
 export interface TaskOutputView {
   task_id: string;
@@ -9,6 +19,7 @@ export interface TaskOutputView {
   output: string;
   at: string;
   can_request_rework: boolean;
+  files: OutputFile[];
 }
 
 /** One read of a step's full output. Does not sync the inbox. */
@@ -37,5 +48,28 @@ export async function readTaskOutput(userId: string, workspaceId: string, taskId
     output,
     at: task.completed_at || task.updated_at || task.created_at || new Date(0).toISOString(),
     can_request_rework: await taskReworkAllowed(userId, workspaceId, task),
+    files: await filesForOutput(workspaceId, task.id, task.loop_run_id ?? null),
   };
+}
+
+/** Files from this task, or from every step of its loop run. Signed for a member. */
+async function filesForOutput(workspaceId: string, taskId: string, runId: string | null): Promise<OutputFile[]> {
+  const listed = runId
+    ? await db.from("loop_files").select("id, name, content_type, size_bytes, step_position, storage_path").eq("workspace_id", workspaceId).eq("loop_run_id", runId)
+    : await db.from("loop_files").select("id, name, content_type, size_bytes, step_position, storage_path").eq("workspace_id", workspaceId).eq("task_id", taskId);
+  if (listed.error) throw new HubError(listed.error.message, 500);
+  const rows = ((listed.data ?? []) as { id: string; name: string; content_type: string; size_bytes?: number | null; step_position?: number | null; storage_path: string }[])
+    .sort((left, right) => (left.step_position ?? 0) - (right.step_position ?? 0) || left.name.localeCompare(right.name));
+  const files: OutputFile[] = [];
+  for (const row of rows) {
+    files.push({
+      id: row.id,
+      name: row.name,
+      content_type: row.content_type,
+      size_bytes: row.size_bytes ?? 0,
+      step_position: row.step_position ?? null,
+      url: await signLoopObject(row.storage_path),
+    });
+  }
+  return files;
 }
