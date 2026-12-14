@@ -240,6 +240,18 @@ export function useTaskContacts(taskId: string | undefined) {
   })
 }
 
+export function useTaskEmails(taskId: string | undefined) {
+  const { workspaceId, demo } = useWorkspace()
+  return useQuery({
+    queryKey: ["task-emails", workspaceId, taskId, demo],
+    enabled: !!taskId && !demo,
+    queryFn: async () => {
+      const body = await serverSend<{ emails: { id: string; to_name: string; to_email: string; subject: string; body: string }[] }>("GET", `/workspaces/${workspaceId}/tasks/${taskId}/emails`)
+      return body.emails
+    },
+  })
+}
+
 export function useHandoffNotes(taskId: string | undefined) {
   const { workspaceId, demo } = useWorkspace()
   return useQuery({

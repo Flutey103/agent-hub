@@ -314,9 +314,12 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
       rework_count: loop.rework_count,
       previous_output: loop.previous_output,
       accepted_contacts: loop.accepted_contacts,
+      approved_emails: loop.approved_emails,
     },
     inputs: built.inputs,
-    instructions: loop.previous_output?.contacts?.length
+    instructions: loop.approved_emails?.length
+      ? "The approved email drafts in approved_emails, and in previous_output.emails when this step follows them, are ready to send. Send each one from your own connected Gmail or Outlook account. Use the approved to, cc, subject, body, and thread reference exactly. Agent Hub does not send email. Then call record_email_send with sent or failed. Never send a draft that is not in that approved list."
+      : loop.previous_output?.contacts?.length
       ? "The accepted contacts in previous_output.contacts and accepted_contacts are the input for this step. Add them as leads, then call record_contact_outcome for each one with done or failed and a note. Read knowledge.required, then finish with complete_task."
       : loop.previous_output?.items?.length
       ? "The picked items in previous_output, and the same list in the brief and instructions, are the input for this step. Each item may include images with a signed url and alt text. Use those images. Do not redo items that were not picked. Read knowledge.required, then finish with complete_task or submit_for_approval. Call release_task with a reason if you cannot do it."

@@ -115,6 +115,8 @@ function DocumentDestinationField({ step, folders, onChange }: { step: DraftStep
 
 function CompletionModeField({ step, previous, onChange }: { step: DraftStep; previous?: DraftStep; onChange: (mode: CompletionMode) => void }) {
   const contacts = (step.kind === "agent" && step.expected_output === "contacts") || (step.kind === "approval" && previous?.expected_output === "contacts")
+  const emails = (step.kind === "agent" && step.expected_output === "emails") || (step.kind === "approval" && previous?.expected_output === "emails")
+  if (emails) return <p className="text-sm text-muted-foreground">Email drafts wait for a person. Each draft is approved, rejected, or edited before the loop continues. Just read and Just complete and progress are not available.</p>
   if (contacts) return <p className="text-sm text-muted-foreground">Contacts keep accept or reject. Each person is accepted or rejected before the loop continues.</p>
   const mode = completionMode(step.completion_mode)
   return (
@@ -395,11 +397,12 @@ export default function WorkflowEditorPage() {
   if (!demo && detail.error) return <ErrorText message={detail.error.message} />
 
   function setReturn(index: number, kind: OutputKind) {
-    const insertApproval = (kind === "checklist" || kind === "contacts") && steps[index + 1]?.kind !== "approval"
+    const insertApproval = (kind === "checklist" || kind === "contacts" || kind === "emails") && steps[index + 1]?.kind !== "approval"
     setSteps((current) => {
-      const next = current.map((step, item) => (item === index ? { ...step, expected_output: kind, output_spec: normalizeSpec(kind, step.output_spec), completion_mode: kind === "contacts" ? "approval" : step.completion_mode } : step))
-      if ((kind === "checklist" || kind === "contacts") && next[index + 1]?.kind !== "approval") {
-        next.splice(index + 1, 0, { ...emptyApproval(), title: kind === "contacts" ? "Review the contacts" : "Review the checklist" })
+      const next = current.map((step, item) => (item === index ? { ...step, expected_output: kind, output_spec: normalizeSpec(kind, step.output_spec), completion_mode: kind === "contacts" || kind === "emails" ? "approval" : step.completion_mode } : step))
+      if ((kind === "checklist" || kind === "contacts" || kind === "emails") && next[index + 1]?.kind !== "approval") {
+        const title = kind === "contacts" ? "Review the contacts" : kind === "emails" ? "Review the emails" : "Review the checklist"
+        next.splice(index + 1, 0, { ...emptyApproval(), title, completion_mode: kind === "emails" ? "approval" : "read" })
       }
       return next
     })
@@ -645,7 +648,7 @@ export default function WorkflowEditorPage() {
                           options={OUTPUT_KINDS.map((kind) => ({ value: kind, label: OUTPUT_PICKER[kind] }))}
                         />
                       </Field>
-                      {step.expected_output === "csv" || step.expected_output === "checklist" || step.expected_output === "contacts" ? (
+                      {step.expected_output === "csv" || step.expected_output === "checklist" || step.expected_output === "contacts" || step.expected_output === "emails" ? (
                         <div>
                           <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={() => setOptionsFor((current) => (current === index ? null : index))}>
                             {optionsFor === index ? "Hide options" : "Options"}
@@ -659,13 +662,13 @@ export default function WorkflowEditorPage() {
                                     onChange={(event) => update(index, { output_spec: { columns: event.target.value.split("\n").map((column) => column.trim()).filter(Boolean) } })}
                                   />
                                 </Field>
-                              ) : step.expected_output === "contacts" ? (
+                              ) : step.expected_output === "contacts" || step.expected_output === "emails" ? (
                                 <>
-                                  <Field label="Minimum contacts">
-                                    <Input type="number" min={1} max={50} value={step.output_spec.min_items ?? 1} onChange={(event) => update(index, { output_spec: normalizeSpec("contacts", { ...step.output_spec, min_items: Number(event.target.value) }) })} />
+                                  <Field label={step.expected_output === "emails" ? "Minimum drafts" : "Minimum contacts"}>
+                                    <Input type="number" min={1} max={50} value={step.output_spec.min_items ?? 1} onChange={(event) => update(index, { output_spec: normalizeSpec(step.expected_output, { ...step.output_spec, min_items: Number(event.target.value) }) })} />
                                   </Field>
-                                  <Field label="Maximum contacts">
-                                    <Input type="number" min={1} max={50} value={step.output_spec.max_items ?? 25} onChange={(event) => update(index, { output_spec: normalizeSpec("contacts", { ...step.output_spec, max_items: Number(event.target.value) }) })} />
+                                  <Field label={step.expected_output === "emails" ? "Maximum drafts" : "Maximum contacts"}>
+                                    <Input type="number" min={1} max={50} value={step.output_spec.max_items ?? (step.expected_output === "emails" ? 10 : 25)} onChange={(event) => update(index, { output_spec: normalizeSpec(step.expected_output, { ...step.output_spec, max_items: Number(event.target.value) }) })} />
                                   </Field>
                                 </>
                               ) : (

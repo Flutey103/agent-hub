@@ -15,6 +15,7 @@ import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui
 import { AgentAvatar, approvalAgent } from "@/components/agent-avatar"
 import { ChecklistThumbs, type ChecklistImage } from "@/components/checklist-images"
 import { ContactReview, type ReviewContact } from "@/components/contact-review"
+import { EmailDraftReview, type ReviewEmail } from "@/components/email-draft-review"
 import { InboxMarkdown } from "@/components/inbox-markdown"
 import { MarkdownView } from "@/components/markdown-view"
 import { displayInboxBody } from "../../../shared/inbox-summary"
@@ -947,6 +948,7 @@ function ApprovalCard({
     output_spec?: { allow_edits?: boolean; pick?: "single" | "multi" } | null
     checklist?: ChecklistPick[]
     contacts?: ReviewContact[]
+    emails?: ReviewEmail[]
     previous_task_id?: string | null
     step_instructions?: string | null
     edited_step_position?: number | null
@@ -971,9 +973,11 @@ function ApprovalCard({
   const [busy, setBusy] = useState(false)
   const [picks, setPicks] = useState<ChecklistPick[]>(approval.checklist ?? [])
   const [people, setPeople] = useState<ReviewContact[]>(approval.contacts ?? [])
-  const checklist = approval.expected_output === "checklist" || ((approval.checklist?.length ?? 0) > 0 && approval.expected_output !== "contacts")
-  const contactsReview = approval.expected_output === "contacts" || (approval.contacts?.length ?? 0) > 0
-  const readOnly = approval.review_mode === "read" && !contactsReview
+  const [drafts, setDrafts] = useState<ReviewEmail[]>(approval.emails ?? [])
+  const checklist = approval.expected_output === "checklist" || ((approval.checklist?.length ?? 0) > 0 && approval.expected_output !== "contacts" && approval.expected_output !== "emails")
+  const emailsReview = approval.expected_output === "emails" || (approval.emails?.length ?? 0) > 0
+  const contactsReview = !emailsReview && (approval.expected_output === "contacts" || (approval.contacts?.length ?? 0) > 0)
+  const readOnly = approval.review_mode === "read" && !contactsReview && !emailsReview
   const createHref = resultTaskHref(paths.newTask, {
     loopName: approval.loop_name ?? "Loop",
     stepTitle: approval.step_title,
@@ -1048,6 +1052,41 @@ function ApprovalCard({
       <div className="text-sm font-medium">{approval.loop_name ?? "Loop approval"}</div>
       {approval.review && approval.review.total > 1 ? <p className="mt-1 text-sm font-medium">{approval.review.label}. {approval.review.pending.length} still to sign off.</p> : null}
       <p className="mt-2 text-sm whitespace-pre-wrap">{approval.summary}</p>
+      {emailsReview ? (
+        <div className="mt-3">
+          <EmailDraftReview
+            emails={drafts}
+            busy={busy}
+            onDecide={(id, decision, edit) => {
+              setDrafts((current) => current.map((item) => item.id === id ? { ...item, ...edit, decision, status: decision === "accepted" ? "approved" as const : "rejected" as const, subject: edit?.subject ?? item.subject, body: edit?.body ?? item.body, to_name: edit?.to_name ?? item.to_name, to_email: edit?.to_email ?? item.to_email } : item))
+              if (locked("Saving an email draft") || !approval.previous_task_id) return
+              void serverPost(`/workspaces/${workspaceId}/tasks/${approval.previous_task_id}/emails`, { decisions: [{ id, decision, ...edit }] })
+                .then((saved) => { const body = saved as { emails?: ReviewEmail[] }; if (body.emails) setDrafts(body.emails) })
+                .catch((error: Error) => toast.error(error.message))
+            }}
+            onContinue={() => {
+              if (locked("Finishing the review") || !approval.previous_task_id) {
+                onDone?.("Approved")
+                return
+              }
+              setBusy(true)
+              void serverPost(`/workspaces/${workspaceId}/tasks/${approval.previous_task_id}/emails`, { decisions: [], continue: true })
+                .then(() => serverPost<{ status?: string; label?: string }>(`/workspaces/${workspaceId}/loop-approvals/${approval.id}/approve`, {}))
+                .then((result) => {
+                  if (result.status === "pending") {
+                    toast(result.label ?? "Recorded. Waiting on the other reviewers.")
+                    onDone?.("Signed off")
+                    return
+                  }
+                  toast("Approved")
+                  onDone?.("Approved")
+                })
+                .catch((error: Error) => toast.error(error.message))
+                .finally(() => setBusy(false))
+            }}
+          />
+        </div>
+      ) : null}
       {contactsReview ? (
         <div className="mt-3">
           <ContactReview

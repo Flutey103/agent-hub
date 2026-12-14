@@ -67,6 +67,17 @@ export const RESPONSE_TYPES = [
     review: "contacts",
     export: "csv",
   },
+  {
+    id: "emails",
+    label: "Email drafts",
+    blurb: "Suggested emails. A person approves, rejects, or edits each one. Nothing is sent until they approve, and Agent Hub does not send the mail.",
+    loopExpectation: "Expected output: email drafts. Send them with put_loop_emails. Each draft needs to_name, to_email, subject, and body. cc, in_reply_to, and reason are optional. A person approves, rejects, or edits each draft before the loop continues. The next step receives only the approved text. Agent Hub does not send email. Send approved drafts later from your own Gmail or Outlook account with record_email_send.",
+    taskExpectation: "Expected output: email drafts. Send them with put_task_emails. Each draft needs to_name, to_email, subject, and body. A person approves, rejects, or edits each one. Agent Hub does not send email.",
+    loopTool: "put_loop_emails",
+    taskTool: "put_task_emails",
+    review: "emails",
+    export: "none",
+  },
 ] as const
 
 export type ResponseTypeId = (typeof RESPONSE_TYPES)[number]["id"]

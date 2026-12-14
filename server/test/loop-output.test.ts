@@ -21,6 +21,7 @@ test("return type menu labels stay on one line", () => {
     csv: "CSV",
     checklist: "Checklist",
     contacts: "Contacts",
+    emails: "Email drafts",
   });
   for (const kind of OUTPUT_KINDS) {
     assert.equal(OUTPUT_PICKER[kind].includes("—"), false);

@@ -1,6 +1,6 @@
 /** Email-style inbox. Newest first. Actioned messages stay. */
 
-export const INBOX_TYPES = ["loop_result", "approval", "task", "contacts", "knowledge", "message"] as const
+export const INBOX_TYPES = ["loop_result", "approval", "task", "contacts", "emails", "knowledge", "message"] as const
 export type InboxType = (typeof INBOX_TYPES)[number]
 export const INBOX_PAGE_SIZE = 25
 export const TRASH_DAYS = 30
@@ -78,7 +78,7 @@ export function applyMailQuery(items: MailItem[], query: MailQuery = {}): { item
     if (query.unread && item.read_at) return false
     if (query.needsAction && !item.needs_action) return false
     if (query.starred && !item.starred_at) return false
-    if (query.approvals && item.item_type !== "approval" && item.item_type !== "contacts") return false
+    if (query.approvals && item.item_type !== "approval" && item.item_type !== "contacts" && item.item_type !== "emails") return false
     if (query.fromAgent && !item.agent_id) return false
     if (query.type && item.item_type !== query.type) return false
     if (query.loopId && item.loop_id !== query.loopId) return false

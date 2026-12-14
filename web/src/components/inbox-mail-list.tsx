@@ -22,6 +22,7 @@ const TYPE_LABEL: Record<InboxType, string> = {
   approval: "Approval",
   task: "Task",
   contacts: "Contacts",
+  emails: "Email drafts",
   knowledge: "Knowledge",
   message: "Message",
 }

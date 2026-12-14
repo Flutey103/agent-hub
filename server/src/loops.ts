@@ -10,6 +10,7 @@ import { commentsForFiles } from "./file-comments.js";
 import { assertChecklistImageRoom, discardChecklistImages, prepareChecklistImages, signedImagesByItem, storePreparedImages, type ChecklistImageInput, type PreparedChecklistImage } from "./checklist-images.js";
 import { DOCX_TYPE, assertLoopFileInput, docxPreview, signLoopObject, storeLoopObject, textPreview } from "./loop-files.js";
 import { acceptedContactsForRun, assertContactsDecided, listTaskContacts } from "./loop-contacts.js";
+import { approvedEmailsForRun, assertEmailsDecided, listTaskEmails, presentEmailRow } from "./loop-emails.js";
 import { BRIEF_MIN, CHECKLIST_HARD_CAP, OUTPUT_EXPECTATION, asKind, formatPrevious, missingOutputMessage, normalizeSpec, type OutputKind, type OutputSpec, type PreviousOutput } from "../../shared/loop-output.js";
 import { fileLoopStepDocument } from "./document-folders.js";
 import { completionMode, isSilentProgress, type CompletionMode } from "../../shared/loop-result.js";
@@ -542,7 +543,7 @@ async function advanceStructured(loop: Loop, run: LoopRun, task: Task, steps: Lo
 
 function pausesForApproval(step: LoopStepRow): boolean {
   if (step.kind !== "agent") return false;
-  if (asKind(step.expected_output) === "contacts") return true;
+  if (asKind(step.expected_output) === "contacts" || asKind(step.expected_output) === "emails") return true;
   return completionMode(step.completion_mode) === "approval";
 }
 
@@ -715,8 +716,8 @@ async function openStep(loop: Loop, run: LoopRun, steps: LoopStepRow[], step: Lo
   await db.from("loop_runs").update({ current_stage: step.position }).eq("id", run.id).eq("workspace_id", loop.workspace_id);
   if (step.kind === "approval") {
     const previous = steps.find((item) => item.position === step.position - 1);
-    const contacts = Boolean(previous && asKind(previous.expected_output) === "contacts");
-    const pause = contacts || completionMode(step.completion_mode) === "approval" || (previous ? pausesForApproval(previous) : false);
+    const structured = Boolean(previous && (asKind(previous.expected_output) === "contacts" || asKind(previous.expected_output) === "emails"));
+    const pause = structured || completionMode(step.completion_mode) === "approval" || (previous ? pausesForApproval(previous) : false);
     if (pause) {
       const approvalId = await openApproval(loop, run, step, from, "approval");
       return { task_id: null as string | null, approval_id: approvalId };
@@ -807,7 +808,12 @@ async function previousOutput(task: Task): Promise<PreviousOutput> {
         outcome: row.outcome,
         outcome_note: row.outcome_note,
       })),
+      emails: [],
     };
+  }
+  if (kind === "emails") {
+    const emails = await listTaskEmails(task.workspace_id, task.id);
+    return { kind, text: task.result_summary, files: [], items: [], contacts: [], emails: emails.filter((row) => row.status === "approved" || row.status === "sent" || row.status === "failed") };
   }
   if (kind === "checklist") {
     const items = await db.from("loop_checklist_items").select("id, title, body, edited_title, edited_body, note, selected").eq("task_id", task.id).eq("workspace_id", task.workspace_id);
@@ -822,9 +828,9 @@ async function previousOutput(task: Task): Promise<PreviousOutput> {
       edited_body: item.edited_body ?? null,
       images: (images.get(item.id) ?? []).map((image) => ({ url: image.url, alt: image.alt })),
     }));
-    return { kind, text: task.result_summary, files: [], items: picked, contacts: [] };
+    return { kind, text: task.result_summary, files: [], items: picked, contacts: [], emails: [] };
   }
-  if (kind === "brief") return { kind, text: task.result_summary, files: [], items: [], contacts: [] };
+  if (kind === "brief") return { kind, text: task.result_summary, files: [], items: [], contacts: [], emails: [] };
   const files = await db.from("loop_files").select("id, name, content_type").eq("task_id", task.id).eq("workspace_id", task.workspace_id);
   return {
     kind,
@@ -832,6 +838,7 @@ async function previousOutput(task: Task): Promise<PreviousOutput> {
     files: ((files.data ?? []) as { id: string; name: string; content_type: string }[]),
     items: [],
     contacts: [],
+    emails: [],
   };
 }
 
@@ -858,6 +865,13 @@ export async function assertLoopOutput(task: Task, summary: string): Promise<voi
     const min = spec.min_items ?? 1;
     const max = spec.max_items ?? 25;
     if (rows.length < min || rows.length > max) throw new HubError(rows.length ? `This step needs between ${min} and ${max} contacts.` : missingOutputMessage(kind), 409);
+    return;
+  }
+  if (kind === "emails") {
+    const rows = await listTaskEmails(task.workspace_id, task.id);
+    const min = spec.min_items ?? 1;
+    const max = spec.max_items ?? 10;
+    if (rows.length < min || rows.length > max) throw new HubError(rows.length ? `This step needs between ${min} and ${max} email drafts.` : missingOutputMessage(kind), 409);
     return;
   }
   const wanted = kind === "pdf" ? "application/pdf" : kind === "docx" ? DOCX_TYPE : "text/csv";
@@ -1161,10 +1175,17 @@ export async function saveLoopSteps(
     if (asKind(step.expected_output) === "contacts" && input.steps[position + 1]?.kind !== "approval") {
       throw new HubError("A contacts step must be followed by a review.", 400);
     }
+    if (kind === "emails" && input.steps[position + 1]?.kind !== "approval") {
+      throw new HubError("An email drafts step must be followed by a review.", 400);
+    }
     const spec = normalizeSpec(kind, step.output_spec);
     const previous = position > 0 ? input.steps[position - 1] : undefined;
     const contactsGate = asKind(step.expected_output) === "contacts" || (step.kind === "approval" && asKind(previous?.expected_output) === "contacts");
-    const mode = contactsGate ? "approval" : completionMode(step.completion_mode);
+    const emailsGate = kind === "emails" || (step.kind === "approval" && asKind(previous?.expected_output) === "emails");
+    if (emailsGate && (step.completion_mode === "read" || step.completion_mode === "progress")) {
+      throw new HubError("Email drafts must wait for a person to approve them.", 400);
+    }
+    const mode = contactsGate || emailsGate ? "approval" : completionMode(step.completion_mode);
     const destination = step.document_destination === "personal" || step.document_destination === "folder" ? step.document_destination : "none";
     const documentFolderId = destination === "folder" && step.document_folder_id ? step.document_folder_id : null;
     if (step.kind === "approval") {
@@ -1520,6 +1541,15 @@ export async function listOpenApprovals(workspaceId: string, userId?: string) {
     const taskId = String(row.task_id);
     contactsByTask.set(taskId, [...(contactsByTask.get(taskId) ?? []), row]);
   }
+  const emailRows = taskIds.length
+    ? await db.from("loop_emails").select("*").eq("workspace_id", workspaceId).in("task_id", taskIds)
+    : { data: [], error: null };
+  if (emailRows.error) throw new HubError(emailRows.error.message, 500);
+  const emailsByTask = new Map<string, Record<string, unknown>[]>();
+  for (const row of (emailRows.data ?? []) as Record<string, unknown>[]) {
+    const taskId = String(row.task_id);
+    emailsByTask.set(taskId, [...(emailsByTask.get(taskId) ?? []), row]);
+  }
   return approvals.map((approval) => {
     const source = approval.previous_task_id ? taskById.get(approval.previous_task_id) : undefined;
     const reviewed = ((stepRows.data ?? []) as { id: string; loop_id: string; position: number; kind: string; title: string; instructions: string; agent_id: string | null }[]).find(
@@ -1563,6 +1593,7 @@ export async function listOpenApprovals(workspaceId: string, userId?: string) {
         outcome: row.outcome === "done" || row.outcome === "failed" ? row.outcome : null,
         outcome_note: (row.outcome_note as string | null) ?? null,
       })),
+      emails: (emailsByTask.get(approval.previous_task_id ?? "") ?? []).map(presentEmailRow),
       files: ((files.data ?? []) as { id: string; name: string; content_type: string; size_bytes: number; step_position: number | null; loop_run_id: string }[]).filter(
         (file) => file.loop_run_id === approval.loop_run_id && (approval.step_position == null || file.step_position == null || file.step_position < approval.step_position),
       ),
@@ -1597,6 +1628,9 @@ export async function approveLoopApproval(input: {
     }
     if (previous && asKind(previous.expected_output) === "contacts") {
       await assertContactsDecided(input.workspaceId, previous.id);
+    }
+    if (previous && asKind(previous.expected_output) === "emails") {
+      await assertEmailsDecided(input.workspaceId, previous.id);
     }
   }
   const gate = steps.find((step) => step.position === approval.step_position);
@@ -1770,7 +1804,8 @@ export async function loopClaimExtras(task: Task) {
     const previous = await previousStepOutput(task);
     const picks = previous?.kind === "checklist" && previous.items.length ? `These picked items are the input for this step.\n${formatPrevious(previous)}` : "";
     const attached = await loopDesignSystemId(task.workspace_id, run.loop_id);
-    return { kind: "loop_step" as const, step_index: task.stage_index, instructions: [task.brief, picks].filter(Boolean).join("\n\n"), next_is_approval: false, completion_mode: "read" as const, design_system_id: attached, earlier: [], files: signedBare, comments, open_comments: comments.filter((comment) => comment.open).length, rework_notes: [], rework_count: 0, previous_output: previous, accepted_contacts: previous?.kind === "contacts" ? previous.contacts : [] };
+    const approvedEmails = previous?.kind === "emails" ? previous.emails : await approvedEmailsBefore(task);
+    return { kind: "loop_step" as const, step_index: task.stage_index, instructions: [task.brief, picks].filter(Boolean).join("\n\n"), next_is_approval: false, completion_mode: "read" as const, design_system_id: attached, earlier: [], files: signedBare, comments, open_comments: comments.filter((comment) => comment.open).length, rework_notes: [], rework_count: 0, previous_output: previous, accepted_contacts: previous?.kind === "contacts" ? previous.contacts : [], approved_emails: approvedEmails };
   }
   const next = steps.find((step) => step.position === (task.stage_index ?? 0) + 1);
   const earlier = await earlierNotes(task.workspace_id, run.id);
@@ -1808,6 +1843,7 @@ export async function loopClaimExtras(task: Task) {
     output_spec: normalizeSpec(asKind(task.expected_output ?? "brief"), task.output_spec),
     previous_output: previous,
     accepted_contacts: previous?.kind === "contacts" ? previous.contacts : await acceptedContactsBefore(task),
+    approved_emails: previous?.kind === "emails" ? previous.emails : await approvedEmailsBefore(task),
   };
 }
 
@@ -1828,6 +1864,11 @@ export async function setLoopDesignSystem(input: { userId: string; workspaceId: 
   if (updated.error) throw new HubError(updated.error.message, 500);
   if (!updated.data) throw new HubError("Not found", 404);
   return updated.data as { id: string; design_system_id: string | null };
+}
+
+async function approvedEmailsBefore(task: Task) {
+  if (!task.loop_run_id) return [];
+  return approvedEmailsForRun(task.workspace_id, task.loop_run_id);
 }
 
 async function acceptedContactsBefore(task: Task) {
