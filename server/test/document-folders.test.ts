@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { setDbForTests, HubError } from "../src/db.js";
 import { createFolder, deleteFolder, fileLoopStepDocument, isDocumentDestination, listFoldersFor, moveDocument } from "../src/document-folders.js";
+import { createKnowledge, knowledgeWriteError } from "../src/knowledge.js";
 import { advanceLoop, saveLoopSteps, setLoopDesignSystem } from "../src/loops.js";
 import type { Task } from "../src/types.js";
 import { MemoryDb } from "./memory-db.js";
@@ -42,7 +43,7 @@ test("design systems are not a document destination", () => {
   assert.equal(isDocumentDestination({ kind: "design" }), false);
   assert.equal(isDocumentDestination({ kind: "shared" }), true);
   assert.equal(isDocumentDestination({ kind: "personal" }), true);
-  const sql = readFileSync(new URL("../../supabase/migrations/20261214114500_design_system_area.sql", import.meta.url), "utf8");
+  const sql = readFileSync(new URL("../../supabase/migrations/20261214120124_design_system_area.sql", import.meta.url), "utf8");
   assert.match(sql, /reject_document_in_design_folder/);
   assert.match(sql, /kind in \('shared', 'personal', 'design'\)/);
   assert.doesNotMatch(sql, /delete from public\.knowledge_documents/i);
@@ -57,8 +58,16 @@ test("a document cannot move into Design systems, and a loop can attach one", as
     memory.rows("knowledge_folders").push({ id: "design-area", workspace_id: WS, parent_id: null, name: "Design systems", owner_user_id: null, kind: "design" });
     memory.rows("knowledge_documents").push({ id: "doc-1", workspace_id: WS, title: "Notes", kind: "document", folder_id: null });
     memory.rows("design_systems").push({ id: "system-1", workspace_id: WS, name: "Inovus Medical Design System", slug: "inovus", is_default: true });
-    await assert.rejects(() => moveDocument({ userId: JORDAN, workspaceId: WS, documentId: "doc-1", folderId: "design-area" }), (error: unknown) => error instanceof HubError && error.status === 400);
+    await assert.rejects(() => moveDocument({ userId: JORDAN, workspaceId: WS, documentId: "doc-1", folderId: "design-area" }), (error: unknown) => error instanceof HubError && error.status === 400 && /Design systems are not a place for documents/.test(error.message));
     assert.equal(memory.rows("knowledge_documents")[0]?.folder_id, null);
+    await assert.rejects(
+      () => createKnowledge({ workspaceId: WS, title: "Tokens", markdown: "Colours.", source: "manual", userId: JORDAN, folderId: "design-area" }),
+      (error: unknown) => error instanceof HubError && error.status === 400 && /Design systems are not a place for documents/.test(error.message),
+    );
+    assert.equal(memory.rows("knowledge_documents").some((row) => row.title === "Tokens"), false);
+    const trigger = knowledgeWriteError("Design systems are not a place for documents", "Could not create the document");
+    assert.equal(trigger.status, 400);
+    assert.match(trigger.message, /Design systems are not a place for documents/);
     const listed = await listFoldersFor(JORDAN, WS);
     assert.equal(listed.some((folder) => folder.kind === "design"), false);
     const attached = await setLoopDesignSystem({ userId: JORDAN, workspaceId: WS, loopId: LOOP, designSystemId: "system-1" });

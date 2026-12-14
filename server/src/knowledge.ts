@@ -251,6 +251,12 @@ async function makeCurrent(workspaceId: string, documentId: string, version: Ver
   if (document.error) throw new HubError(document.error.message, 500);
 }
 
+/** A design-folder trigger must come back as a 400, not a database 500. */
+export function knowledgeWriteError(message: string | undefined, fallback: string): HubError {
+  if (message && /not a place for documents/i.test(message)) return new HubError("Design systems are not a place for documents", 400);
+  return new HubError(message || fallback, 500);
+}
+
 export async function createKnowledge(input: {
   workspaceId: string;
   title: string;
@@ -275,6 +281,7 @@ export async function createKnowledge(input: {
     if (folder.error) throw new HubError(folder.error.message, 500);
     const row = folder.data as { kind?: string; owner_user_id?: string | null } | null;
     if (!row) throw new HubError("Not found", 404);
+    if (row.kind === "design") throw new HubError("Design systems are not a place for documents", 400);
     ownPersonal = row.kind === "personal" && row.owner_user_id === (input.userId ?? null);
     if (row.kind === "personal" && !ownPersonal) throw new HubError("Not found", 404);
   }
@@ -304,7 +311,7 @@ export async function createKnowledge(input: {
     })
     .select("*")
     .single();
-  if (inserted.error || !inserted.data) throw new HubError(inserted.error?.message ?? "Could not create the document", 500);
+  if (inserted.error || !inserted.data) throw knowledgeWriteError(inserted.error?.message, "Could not create the document");
   const document = inserted.data as DocumentRow;
   const version = await insertVersion({
     workspaceId: input.workspaceId,

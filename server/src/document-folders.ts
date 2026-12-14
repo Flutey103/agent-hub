@@ -1,5 +1,5 @@
 import { db, HubError } from "./db.js";
-import { createKnowledge } from "./knowledge.js";
+import { createKnowledge, knowledgeWriteError } from "./knowledge.js";
 import { requireMembership } from "./tenant.js";
 
 export interface FolderRow {
@@ -168,7 +168,7 @@ export async function moveDocument(input: { userId: string; workspaceId: string;
     folderId = target.id;
   }
   const updated = await db.from("knowledge_documents").update({ folder_id: folderId, updated_at: new Date().toISOString() }).eq("id", row.id).eq("workspace_id", input.workspaceId);
-  if (updated.error) throw new HubError(updated.error.message, 500);
+  if (updated.error) throw knowledgeWriteError(updated.error.message, "Could not move the document");
   return { id: row.id, folder_id: folderId };
 }
 
