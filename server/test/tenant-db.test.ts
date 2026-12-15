@@ -91,7 +91,8 @@ async function database(): Promise<PGlite> {
     "supabase/migrations/20261214162706_loop_step_stage_done.sql",
     "supabase/migrations/20261214164643_loop_step_document_stage.sql",
     "supabase/migrations/20261214201207_image_selects.sql",
-    "supabase/migrations/20261214213000_image_select_picks.sql",
+    "supabase/migrations/20261214214146_image_select_picks.sql",
+    "supabase/migrations/20261215003000_image_upload_chunks.sql",
   ]) {
     await db.exec(readFileSync(resolve(root, file), "utf8"));
   }

@@ -4,6 +4,7 @@
  * acting agent's workspace.
  */
 import { expireBoardLeases } from "./board.js";
+import { discardUnreadyImageSelects, sweepUnreadyImageUploads } from "./loop-image-selects.js";
 import { db, HubError, must } from "./db.js";
 import { env } from "./env.js";
 import { noteToolCall } from "./check-ins.js";
@@ -77,6 +78,11 @@ async function sweepExpiredLeases(): Promise<void> {
     await expireBoardLeases();
   } catch (error) {
     console.error(JSON.stringify({ message: "board lease expiry failed", error: error instanceof Error ? error.message : String(error) }));
+  }
+  try {
+    await sweepUnreadyImageUploads();
+  } catch (error) {
+    console.error(JSON.stringify({ message: "image upload cleanup failed", error: error instanceof Error ? error.message : String(error) }));
   }
 }
 
@@ -374,6 +380,7 @@ export async function releaseTask(agent: Agent, input: { task_id: string; reason
     .eq("id", task.id)
     .eq("workspace_id", task.workspace_id);
   if (error) throw new HubError(error.message, 500);
+  await discardUnreadyImageSelects(task.workspace_id, task.id);
   await logActivity(task.workspace_id, agent.id, task.id, "released", { reason: input.reason ?? null });
   return { ok: true, task_id: task.id, status: "queued" };
 }

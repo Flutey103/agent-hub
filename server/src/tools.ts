@@ -17,7 +17,7 @@ import { putChecklistItemImage, removeChecklistItemImage } from "./checklist-ima
 import type { ContactDraft } from "../../shared/loop-output.js";
 import { putLoopContacts, putTaskContacts, recordContactOutcome } from "./loop-contacts.js";
 import { listApprovedEmails, putLoopEmails, putTaskEmails, recordEmailSend } from "./loop-emails.js";
-import { confirmImageSelectUploads, putLoopImageSelects, putTaskImageSelects, type ImageSelectInput } from "./loop-image-selects.js";
+import { appendImageChunk, beginImageUpload, confirmImageSelectUploads, finishImageUpload, putLoopImageSelects, putTaskImageSelects, type ImageSelectInput } from "./loop-image-selects.js";
 import type { EmailDraft } from "../../shared/loop-output.js";
 import { attachHeldFile, attachTaskFile, putLoopChecklist, putTaskChecklist, setLoopDesignSystem, submitLoopForApproval } from "./loops.js";
 import { setMyAvatar } from "./avatar.js";
@@ -680,7 +680,7 @@ export const tools: ToolDef[] = [
   {
     name: "put_loop_image_selects",
     description:
-      "Send the image selects for the image selects step you hold. Each item needs text and one image. For a full-quality image, pass media_type (image/png, image/jpeg, image/webp, or image/gif) and omit the bytes. The reply includes upload_url and upload_token. PUT the raw image bytes to upload_url with Content-Type set to that media type and Authorization set to Bearer upload_token. Do not base64 the body. Then call confirm_image_select_uploads. Images can be up to 15 MB. This hub does not resize them. Do not send a full image as content_base64: the tool request itself is limited to 5 MB, so the picture would be crushed. content_base64 is only for a tiny image. Or pass source_url, an https URL of a public image, and this hub downloads and stores it. alt is optional. Also pass inbox_summary: a short plain summary of what you did, a few sentences and no markdown. A person then checks the images that should progress. Unchecked images are dropped. A comment on an image can be sent back as a rework ticket, which comes back in rework_notes and image_select_feedback. Approved images are in approved_image_selects. JSON shape: { task_id, inbox_summary?, items: [{ text, media_type?, content_base64?, source_url?, alt? }] }.",
+      "Send the image selects for the image selects step you hold. Each item needs text and one image. When you have the bytes, pass media_type (image/png, image/jpeg, image/webp, or image/gif) and omit the file. The reply includes upload_id plus a signed upload_url. Send the bytes with append_image_chunk (about 384 KB raw per call, index starting at 0) and then finish_image_upload. That is the default and needs no outbound network. The tool request itself is limited to 5 MB, so do not send a full image as content_base64. If the image is already at a public https URL, pass source_url and this hub downloads it. PUT the raw file to upload_url only when your client can reach the storage host, then call confirm_image_select_uploads. Images can be up to 15 MB. This hub does not resize them. alt is optional. Also pass inbox_summary: a short plain summary, a few sentences and no markdown. A person checks which images progress. Unchecked images are dropped. Comments come back in image_select_feedback. Approved images are in approved_image_selects.",
     shape: {
       task_id: uuid,
       inbox_summary: z.string().max(400).optional(),
@@ -697,7 +697,7 @@ export const tools: ToolDef[] = [
   {
     name: "put_task_image_selects",
     description:
-      "Send the image selects for a standalone task whose response type is image_selects. Do not use this for a loop step; that step uses put_loop_image_selects. For a full-quality image, pass media_type and omit the bytes, PUT the raw file to the returned upload_url with Authorization Bearer upload_token, then call confirm_image_select_uploads. Up to 15 MB, PNG, JPEG, WebP, or GIF. This hub does not resize the file. content_base64 will not fit a full image because the tool request is limited to 5 MB. source_url may be an https URL of a public image. Also pass inbox_summary when you have a short plain summary.",
+      "Send the image selects for a standalone task whose response type is image_selects. Do not use this for a loop step; that step uses put_loop_image_selects. When you have the bytes, pass media_type and omit the file. Use the returned upload_id with append_image_chunk and finish_image_upload. That needs no outbound network. Pass source_url only when the image is already at a public https URL. PUT to upload_url only if your client can reach the storage host, then confirm_image_select_uploads. Up to 15 MB, PNG, JPEG, WebP, or GIF. This hub does not resize the file. Also pass inbox_summary when you have a short plain summary.",
     shape: {
       task_id: uuid,
       inbox_summary: z.string().max(400).optional(),
@@ -712,9 +712,39 @@ export const tools: ToolDef[] = [
     run: (agent, input) => putTaskImageSelects(agent, { task_id: String(input.task_id), items: input.items as ImageSelectInput[], inbox_summary: typeof input.inbox_summary === "string" ? input.inbox_summary : null }),
   },
   {
+    name: "begin_image_upload",
+    description:
+      "Reserve one image select when you are not sending the whole list with put_loop_image_selects or put_task_image_selects. Returns upload_id. Then append_image_chunk and finish_image_upload. Pass text and media_type (image/png, image/jpeg, image/webp, or image/gif).",
+    shape: {
+      task_id: uuid,
+      text: z.string().min(1).max(4000),
+      media_type: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]),
+      alt: z.string().max(300).optional(),
+    },
+    run: (agent, input) => beginImageUpload(agent, { task_id: String(input.task_id), text: String(input.text), media_type: String(input.media_type), alt: typeof input.alt === "string" ? input.alt : undefined }),
+  },
+  {
+    name: "append_image_chunk",
+    description:
+      "Send one piece of an image select. upload_id comes from put_loop_image_selects, put_task_image_selects, or begin_image_upload. index starts at 0. data_base64 is about 256 to 512 KB of raw image bytes, base64-encoded, never a whole large image. Sending the same index again replaces that chunk. No outbound network. This hub does not resize the file.",
+    shape: {
+      upload_id: uuid,
+      index: z.number().int().min(0).max(79),
+      data_base64: z.string().min(1).max(700000),
+    },
+    run: (agent, input) => appendImageChunk(agent, { upload_id: String(input.upload_id), index: Number(input.index), data_base64: String(input.data_base64) }),
+  },
+  {
+    name: "finish_image_upload",
+    description:
+      "Assemble the append_image_chunk pieces for upload_id, in index order. A missing index is an error and names the gaps. The file must be a PNG, JPEG, WebP, or GIF of at most 15 MB. It is stored unchanged and image_ready becomes true. Call this before complete_task or submit_for_approval.",
+    shape: { upload_id: uuid },
+    run: (agent, input) => finishImageUpload(agent, { upload_id: String(input.upload_id) }),
+  },
+  {
     name: "confirm_image_select_uploads",
     description:
-      "Finish image selects after you PUT each file to its upload_url. Pass the item ids from put_loop_image_selects or put_task_image_selects. The stored file is checked as a PNG, JPEG, WebP, or GIF of at most 15 MB and is not resized. Call this before complete_task or submit_for_approval.",
+      "Finish image selects after you PUT each file to its upload_url. Use this only when your client can reach the storage host. If you sent append_image_chunk, call finish_image_upload instead. Pass the item ids from put_loop_image_selects or put_task_image_selects. The stored file is checked as a PNG, JPEG, WebP, or GIF of at most 15 MB and is not resized.",
     shape: {
       task_id: uuid,
       item_ids: z.array(uuid).min(1).max(12),
