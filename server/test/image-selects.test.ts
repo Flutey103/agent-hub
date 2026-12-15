@@ -86,7 +86,7 @@ test("full images upload by signed URL, and only the checked ones progress", asy
   assert.match(loopTool?.description ?? "", /does not resize/);
   assert.match(confirmTool?.description ?? "", /not resized/);
   assert.throws(() => assertImageSelectBytes("image/png", new Uint8Array(IMAGE_SELECT_MAX_BYTES + 1)), /15 MB/);
-  const picks = readFileSync(new URL("../../supabase/migrations/20261214213000_image_select_picks.sql", import.meta.url), "utf8");
+  const picks = readFileSync(new URL("../../supabase/migrations/20261214214146_image_select_picks.sql", import.meta.url), "utf8");
   assert.match(picks, /add column if not exists selected/);
   assert.match(picks, /add column if not exists image_ready/);
   assert.equal(imageSelectCoveredByApproval({ id: TASK, expected_output: "image_selects" }, [{ previous_task_id: TASK }]), true);
