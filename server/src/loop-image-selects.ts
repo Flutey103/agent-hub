@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { cleanInboxSummary } from "../../shared/inbox-summary.js";
 import { IMAGE_SELECT_MAX_BYTES, assertImageSelectBytes, type ChecklistImageType } from "./checklist-images.js";
 import { db, HubError } from "./db.js";
@@ -19,15 +20,26 @@ export interface ImageUploadSlot {
   id: string;
   upload_id: string;
   text: string;
-  upload_url: string;
-  upload_token: string;
-  method: "PUT";
   content_type: string;
+  upload_url?: string;
+  upload_token?: string;
+  method?: "PUT";
 }
 
-/** Raw bytes per append_image_chunk. Base64 of this stays far under the 5 MB tool request. */
-export const IMAGE_CHUNK_MAX_BYTES = 512 * 1024;
-export const IMAGE_CHUNK_TARGET_BYTES = 384 * 1024;
+/** Recommended raw size is 48–96 KB. A call may carry up to 384 KB, still under the 5 MB tool request. */
+export const IMAGE_CHUNK_MAX_BYTES = 384 * 1024;
+export const IMAGE_CHUNK_TARGET_BYTES = 64 * 1024;
+
+/** PostgREST `bytea` hex: one backslash, then x, then lowercase hex. Postgres stores the decoded bytes. */
+export function encodeBytea(bytes: Uint8Array): string {
+  let hex = "";
+  for (const byte of bytes) hex += byte.toString(16).padStart(2, "0");
+  return `\\x${hex}`;
+}
+
+export function sha256Hex(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
 
 export interface ImageSelectView {
   id: string;
@@ -228,15 +240,30 @@ async function discardImageRows(workspaceId: string, rows: StoredItem[]): Promis
 
 function decodeChunk(base64: string): Uint8Array {
   if (!base64.trim()) throw new HubError("Chunk data must be base64.", 400);
-  if (base64.length > Math.ceil((IMAGE_CHUNK_MAX_BYTES * 4) / 3) + 8) throw new HubError("Each chunk must be 512 KB or smaller.", 400);
+  if (base64.length > Math.ceil((IMAGE_CHUNK_MAX_BYTES * 4) / 3) + 8) throw new HubError("Each chunk must be 384 KB or smaller.", 400);
   const bytes = Uint8Array.from(Buffer.from(base64, "base64"));
-  if (bytes.byteLength < 1 || bytes.byteLength > IMAGE_CHUNK_MAX_BYTES) throw new HubError("Each chunk must be 512 KB or smaller.", 400);
+  if (bytes.byteLength < 1 || bytes.byteLength > IMAGE_CHUNK_MAX_BYTES) throw new HubError("Each chunk must be 384 KB or smaller.", 400);
   return bytes;
 }
 
-function chunkBytes(value: unknown): Uint8Array {
+function decodeHex(hex: string): Uint8Array {
+  const out = new Uint8Array(hex.length / 2);
+  for (let index = 0; index < out.length; index += 1) out[index] = Number.parseInt(hex.slice(index * 2, index * 2 + 2), 16);
+  return out;
+}
+
+/** Read a `bytea` value. PostgREST returns `\\x` plus hex. Uint8Array, ArrayBuffer, and number arrays are also accepted. */
+export function chunkBytes(value: unknown): Uint8Array {
   if (value instanceof Uint8Array) return value;
-  if (typeof value === "string") return Uint8Array.from(Buffer.from(value, "base64"));
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  if (Array.isArray(value) && value.every((item) => typeof item === "number")) return Uint8Array.from(value);
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    const hex = trimmed.startsWith("\\x") || trimmed.startsWith("\\X") ? trimmed.slice(2) : null;
+    if (hex !== null && hex.length % 2 === 0 && /^[0-9a-fA-F]*$/.test(hex)) return decodeHex(hex);
+    return Uint8Array.from(Buffer.from(trimmed, "base64"));
+  }
   if (value && typeof value === "object" && "data" in (value as { data?: unknown })) return chunkBytes((value as { data: unknown }).data);
   return new Uint8Array();
 }
@@ -260,7 +287,7 @@ function decodeImageSelect(mediaType: string, base64: string): { bytes: Uint8Arr
   return { bytes, contentType: checked.contentType };
 }
 
-async function storeItems(agent: Agent, task: Task, items: ImageSelectInput[], loopId: string | null, inboxSummary: string | null) {
+async function storeItems(agent: Agent, task: Task, items: ImageSelectInput[], loopId: string | null, inboxSummary: string | null, includeSignedUploadUrl: boolean) {
   if (!items.length) throw new HubError("An empty image select list is rejected.", 400);
   if (items.length > 12) throw new HubError("An image select list can have at most 12 items.", 400);
   const existing = await rowsForTask(agent.workspace_id!, task.id);
@@ -292,7 +319,7 @@ async function storeItems(agent: Agent, task: Task, items: ImageSelectInput[], l
       await storeLoopObject(path, image.bytes, image.contentType);
       ready = true;
     } else {
-      if (!item.media_type) throw new HubError(`Item ${position + 1} needs a media type so the upload URL can be prepared.`, 400);
+      if (!item.media_type) throw new HubError(`Item ${position + 1} needs a media type so the chunked upload can start.`, 400);
       if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(item.media_type)) throw new HubError("Use a PNG, JPEG, WebP, or GIF.", 400);
       contentType = item.media_type;
     }
@@ -317,8 +344,14 @@ async function storeItems(agent: Agent, task: Task, items: ImageSelectInput[], l
     if (ready) {
       stored.push(await present(row));
     } else {
-      const upload = await createLoopUploadUrl(path);
-      uploads.push({ id, upload_id: id, text, upload_url: upload.uploadUrl, upload_token: upload.token, method: "PUT", content_type: contentType });
+      const slot: ImageUploadSlot = { id, upload_id: id, text, content_type: contentType };
+      if (includeSignedUploadUrl) {
+        const upload = await createLoopUploadUrl(path);
+        slot.upload_url = upload.uploadUrl;
+        slot.upload_token = upload.token;
+        slot.method = "PUT";
+      }
+      uploads.push(slot);
     }
   }
   if (inboxSummary) {
@@ -328,24 +361,24 @@ async function storeItems(agent: Agent, task: Task, items: ImageSelectInput[], l
   return { task_id: task.id, stored: stored.length, items: stored, uploads, inbox_summary: inboxSummary };
 }
 
-export async function putLoopImageSelects(agent: Agent, input: { task_id: string; items: ImageSelectInput[]; inbox_summary?: string | null }) {
+export async function putLoopImageSelects(agent: Agent, input: { task_id: string; items: ImageSelectInput[]; inbox_summary?: string | null; include_signed_upload_url?: boolean }) {
   const task = await heldTask(agent, input.task_id);
   if (!task.loop_run_id) throw new HubError("This task is not a loop step. Send the items with put_task_image_selects.", 400);
   if (task.expected_output !== "image_selects") throw new HubError("You can send image selects only for the image selects step you hold", 403);
   const run = await db.from("loop_runs").select("loop_id").eq("id", task.loop_run_id).eq("workspace_id", agent.workspace_id).maybeSingle();
   if (run.error) throw new HubError(run.error.message, 500);
   const loopId = (run.data as { loop_id?: string } | null)?.loop_id ?? null;
-  return storeItems(agent, task, input.items, loopId, readInboxSummary(input.inbox_summary));
+  return storeItems(agent, task, input.items, loopId, readInboxSummary(input.inbox_summary), input.include_signed_upload_url === true);
 }
 
-export async function putTaskImageSelects(agent: Agent, input: { task_id: string; items: ImageSelectInput[]; inbox_summary?: string | null }) {
+export async function putTaskImageSelects(agent: Agent, input: { task_id: string; items: ImageSelectInput[]; inbox_summary?: string | null; include_signed_upload_url?: boolean }) {
   const task = await heldTask(agent, input.task_id);
   if (task.loop_run_id) throw new HubError("This is a loop step. Send the items with put_loop_image_selects.", 400);
   if (task.expected_output !== "image_selects") throw new HubError("You can send image selects only for the image selects task you hold", 403);
-  return storeItems(agent, task, input.items, null, readInboxSummary(input.inbox_summary));
+  return storeItems(agent, task, input.items, null, readInboxSummary(input.inbox_summary), input.include_signed_upload_url === true);
 }
 
-export async function beginImageUpload(agent: Agent, input: { task_id: string; text: string; media_type: string; alt?: string }) {
+export async function beginImageUpload(agent: Agent, input: { task_id: string; text: string; media_type: string; alt?: string; include_signed_upload_url?: boolean; total_bytes?: number; sha256?: string }) {
   const task = await heldTask(agent, input.task_id);
   if (task.expected_output !== "image_selects") throw new HubError("You can send image selects only for the image selects step you hold", 403);
   if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(input.media_type)) throw new HubError("Use a PNG, JPEG, WebP, or GIF.", 400);
@@ -382,35 +415,69 @@ export async function beginImageUpload(agent: Agent, input: { task_id: string; t
     image_ready: false,
   }).select("*").single();
   if (inserted.error || !inserted.data) throw new HubError(inserted.error?.message ?? "Could not start the upload", 500);
-  const upload = await createLoopUploadUrl(path);
-  return { upload_id: id, text, upload_url: upload.uploadUrl, upload_token: upload.token, method: "PUT" as const, content_type: input.media_type };
+  const result: { upload_id: string; text: string; content_type: string; upload_url?: string; upload_token?: string; method?: "PUT"; expected_total_bytes?: number; expected_sha256?: string } = {
+    upload_id: id,
+    text,
+    content_type: input.media_type,
+  };
+  if (input.include_signed_upload_url === true) {
+    const upload = await createLoopUploadUrl(path);
+    result.upload_url = upload.uploadUrl;
+    result.upload_token = upload.token;
+    result.method = "PUT";
+  }
+  if (input.total_bytes != null) result.expected_total_bytes = input.total_bytes;
+  if (input.sha256) result.expected_sha256 = input.sha256.trim().toLowerCase();
+  return result;
 }
 
-export async function appendImageChunk(agent: Agent, input: { upload_id: string; index: number; data_base64: string }) {
+export async function appendImageChunk(agent: Agent, input: { upload_id: string; index: number; data_base64: string; sha256?: string }) {
   const row = await unreadyHeldUpload(agent, input.upload_id);
   if (!Number.isInteger(input.index) || input.index < 0 || input.index > 79) throw new HubError("Chunk index must be 0 to 79.", 400);
   const bytes = decodeChunk(input.data_base64);
+  const receivedHash = sha256Hex(bytes);
+  if (input.sha256) {
+    const expected = input.sha256.trim().toLowerCase();
+    if (expected !== receivedHash) {
+      throw new HubError(`Chunk ${input.index} does not match. Expected sha256 ${expected}. Received ${bytes.byteLength} bytes, sha256 ${receivedHash}.`, 400);
+    }
+  }
   const listed = await db.from("image_upload_chunks").select("chunk_index, byte_length").eq("workspace_id", agent.workspace_id).eq("upload_id", row.id);
   if (listed.error) throw new HubError(listed.error.message, 500);
   const existing = (listed.data ?? []) as { chunk_index: number; byte_length: number }[];
   const others = existing.filter((chunk) => chunk.chunk_index !== input.index).reduce((sum, chunk) => sum + Number(chunk.byte_length || 0), 0);
   if (others + bytes.byteLength > IMAGE_SELECT_MAX_BYTES) throw new HubError("Images must be 15 MB or smaller.", 400);
   const prior = existing.some((chunk) => chunk.chunk_index === input.index);
+  const encoded = encodeBytea(bytes);
   const saved = prior
-    ? await db.from("image_upload_chunks").update({ data: bytes, byte_length: bytes.byteLength }).eq("workspace_id", agent.workspace_id).eq("upload_id", row.id).eq("chunk_index", input.index)
+    ? await db.from("image_upload_chunks").update({ data: encoded, byte_length: bytes.byteLength }).eq("workspace_id", agent.workspace_id).eq("upload_id", row.id).eq("chunk_index", input.index)
     : await db.from("image_upload_chunks").insert({
       workspace_id: agent.workspace_id,
       upload_id: row.id,
       task_id: row.task_id,
       chunk_index: input.index,
       byte_length: bytes.byteLength,
-      data: bytes,
+      data: encoded,
     });
   if (saved.error) throw new HubError(saved.error.message, 500);
-  return { upload_id: row.id, index: input.index, bytes: bytes.byteLength, replaced: prior };
+  const chunksStored = existing
+    .filter((chunk) => chunk.chunk_index !== input.index)
+    .concat([{ chunk_index: input.index, byte_length: bytes.byteLength }])
+    .sort((left, right) => left.chunk_index - right.chunk_index)
+    .map((chunk) => ({ index: chunk.chunk_index, bytes: Number(chunk.byte_length) }));
+  return {
+    upload_id: row.id,
+    index: input.index,
+    bytes: bytes.byteLength,
+    bytes_received: bytes.byteLength,
+    chunk_sha256: receivedHash,
+    chunks_stored: chunksStored,
+    total_bytes_so_far: others + bytes.byteLength,
+    replaced: prior,
+  };
 }
 
-export async function finishImageUpload(agent: Agent, input: { upload_id: string }) {
+export async function finishImageUpload(agent: Agent, input: { upload_id: string; total_bytes?: number; sha256?: string }) {
   const row = await unreadyHeldUpload(agent, input.upload_id);
   const listed = await db.from("image_upload_chunks").select("*").eq("workspace_id", agent.workspace_id).eq("upload_id", row.id);
   if (listed.error) throw new HubError(listed.error.message, 500);
@@ -424,18 +491,28 @@ export async function finishImageUpload(agent: Agent, input: { upload_id: string
   const parts = chunks.map((chunk) => chunkBytes(chunk.data));
   const total = parts.reduce((sum, part) => sum + part.byteLength, 0);
   if (total > IMAGE_SELECT_MAX_BYTES) throw new HubError("Images must be 15 MB or smaller.", 400);
+  if (input.total_bytes != null && input.total_bytes !== total) {
+    throw new HubError(`Image size does not match. Expected ${input.total_bytes} bytes. Received ${total} bytes.`, 400);
+  }
   const bytes = new Uint8Array(total);
   let offset = 0;
   for (const part of parts) {
     bytes.set(part, offset);
     offset += part.byteLength;
   }
+  const receivedHash = sha256Hex(bytes);
+  if (input.sha256) {
+    const expected = input.sha256.trim().toLowerCase();
+    if (expected !== receivedHash) {
+      throw new HubError(`Image hash does not match. Expected ${input.total_bytes ?? "unspecified"} bytes, sha256 ${expected}. Received ${total} bytes, sha256 ${receivedHash}.`, 400);
+    }
+  }
   const checked = assertImageSelectBytes(row.content_type, bytes);
   await storeLoopObject(row.image_path, bytes, checked.contentType);
   const saved = await db.from("loop_image_selects").update({ image_ready: true, content_type: checked.contentType }).eq("id", row.id).eq("workspace_id", agent.workspace_id).select("*").single();
   if (saved.error || !saved.data) throw new HubError(saved.error?.message ?? "Could not store the image", 500);
   await deleteChunks(agent.workspace_id!, row.id);
-  return { upload_id: row.id, image_ready: true, bytes: total, item: await present(asItem(saved.data as Record<string, unknown>)) };
+  return { upload_id: row.id, image_ready: true, bytes: total, bytes_received: total, sha256: receivedHash, item: await present(asItem(saved.data as Record<string, unknown>)) };
 }
 
 /** Drop unfinished images when the assistant releases the task or the lease ends. */

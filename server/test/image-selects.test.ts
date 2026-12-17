@@ -110,6 +110,7 @@ test("full images upload by signed URL, and only the checked ones progress", asy
 
   const opened = await putLoopImageSelects(agent, {
     task_id: TASK,
+    include_signed_upload_url: true,
     items: [
       { text: "Keep", media_type: "image/png" },
       { text: "Drop", media_type: "image/png" },
@@ -121,12 +122,12 @@ test("full images upload by signed URL, and only the checked ones progress", asy
   assert.match(opened.uploads[0]?.upload_token ?? "", /test-upload-token/);
   const original = Uint8Array.from(Buffer.from(PNG, "base64"));
   for (const slot of opened.uploads) {
-    const path = slot.upload_url.replace("https://upload.example/", "");
+    const path = (slot.upload_url ?? "").replace("https://upload.example/", "");
     files.set(path, original);
   }
   const confirmed = await confirmImageSelectUploads(agent, { task_id: TASK, item_ids: opened.uploads.map((slot) => slot.id) });
   assert.equal(confirmed.confirmed, 2);
-  const stored = files.get(opened.uploads[0]!.upload_url.replace("https://upload.example/", ""));
+  const stored = files.get((opened.uploads[0]?.upload_url ?? "").replace("https://upload.example/", ""));
   assert.equal(stored?.byteLength, original.byteLength);
   assert.equal(stored?.[0], original[0]);
 

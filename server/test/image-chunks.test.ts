@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { IMAGE_SELECT_MAX_BYTES } from "../src/checklist-images.js";
 import { HubError, setDbForTests } from "../src/db.js";
 import { releaseTask } from "../src/hub.js";
-import { appendImageChunk, beginImageUpload, finishImageUpload, putLoopImageSelects, sweepUnreadyImageUploads } from "../src/loop-image-selects.js";
+import { appendImageChunk, beginImageUpload, chunkBytes, encodeBytea, finishImageUpload, putLoopImageSelects, sha256Hex, sweepUnreadyImageUploads } from "../src/loop-image-selects.js";
 import { setLoopStorageForTests } from "../src/loop-files.js";
 import type { Agent } from "../src/types.js";
 import { MemoryDb } from "./memory-db.js";
@@ -121,4 +121,75 @@ test("a lease that is no longer claimed drops unfinished uploads, and a live cla
   assert.equal(await sweepUnreadyImageUploads(), 1);
   assert.equal(memory.rows("loop_image_selects").length, 0);
   assert.equal(memory.rows("image_upload_chunks").length, 0);
+});
+
+function wire(bytes: Uint8Array): string {
+  return `\\x${Buffer.from(bytes).toString("hex")}`;
+}
+
+test("bytea hex from PostgREST round-trips for PNG, JPEG, WebP, and GIF, and hashes are checked", async () => {
+  const png = Uint8Array.from(Buffer.from(PNG, "base64"));
+  const jpeg = Uint8Array.of(0xff, 0xd8, 0xff, 0xd9);
+  const gif = Uint8Array.from(Buffer.from("GIF89a"));
+  const webp = Uint8Array.of(0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50);
+  assert.deepEqual(chunkBytes(wire(png)), png);
+  assert.deepEqual(chunkBytes(encodeBytea(jpeg)), jpeg);
+  assert.deepEqual(chunkBytes(png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength)), png);
+  assert.deepEqual(chunkBytes(Array.from(gif)), gif);
+
+  const { files, memory } = setup();
+  const plain = await putLoopImageSelects(agent, { task_id: TASK, items: [{ text: "Plain", media_type: "image/png" }] });
+  assert.equal(plain.uploads[0]?.upload_url, undefined);
+  assert.equal(plain.uploads[0]?.upload_token, undefined);
+  assert.equal(plain.uploads[0]?.method, undefined);
+  const opted = await putLoopImageSelects(agent, { task_id: TASK, include_signed_upload_url: true, items: [{ text: "Opt in", media_type: "image/png" }] });
+  assert.equal(opted.uploads[0]?.method, "PUT");
+  assert.match(opted.uploads[0]?.upload_url ?? "", /^https:\/\/upload\.example\//);
+  assert.equal(opted.uploads[0]?.upload_token, "test-upload-token");
+
+  const hash = sha256Hex(png);
+  const sent = await appendImageChunk(agent, { upload_id: opted.uploads[0]!.upload_id, index: 0, data_base64: Buffer.from(png).toString("base64"), sha256: hash });
+  assert.equal(sent.bytes_received, png.byteLength);
+  assert.equal(sent.chunk_sha256, hash);
+  assert.equal(sent.total_bytes_so_far, png.byteLength);
+  assert.deepEqual(sent.chunks_stored, [{ index: 0, bytes: png.byteLength }]);
+  assert.equal(memory.rows("image_upload_chunks")[0]?.data, wire(png));
+  await assert.rejects(
+    () => appendImageChunk(agent, { upload_id: opted.uploads[0]!.upload_id, index: 0, data_base64: Buffer.from(png).toString("base64"), sha256: "a".repeat(64) }),
+    (error: unknown) => error instanceof HubError && /Expected sha256 a{64}/.test((error as Error).message) && /Received \d+ bytes, sha256/.test((error as Error).message),
+  );
+  memory.rows("image_upload_chunks")[0]!.data = wire(png);
+  await assert.rejects(
+    () => finishImageUpload(agent, { upload_id: opted.uploads[0]!.upload_id, total_bytes: png.byteLength + 1 }),
+    (error: unknown) => error instanceof HubError && /Expected \d+ bytes/.test((error as Error).message) && /Received/.test((error as Error).message),
+  );
+  await assert.rejects(
+    () => finishImageUpload(agent, { upload_id: opted.uploads[0]!.upload_id, sha256: "b".repeat(64) }),
+    (error: unknown) => error instanceof HubError && /sha256 b{64}/.test((error as Error).message) && /Received/.test((error as Error).message),
+  );
+  const finished = await finishImageUpload(agent, { upload_id: opted.uploads[0]!.upload_id, total_bytes: png.byteLength, sha256: hash });
+  assert.equal(finished.image_ready, true);
+  assert.equal(Buffer.from(files.get(String(memory.rows("loop_image_selects").find((row) => row.id === opted.uploads[0]!.upload_id)?.image_path)) ?? []).equals(Buffer.from(png)), true);
+
+  const formats: { type: string; bytes: Uint8Array }[] = [
+    { type: "image/jpeg", bytes: jpeg },
+    { type: "image/gif", bytes: gif },
+    { type: "image/webp", bytes: webp },
+  ];
+  for (const format of formats) {
+    const begun = await beginImageUpload(agent, { task_id: TASK, text: format.type, media_type: format.type });
+    assert.equal(begun.upload_url, undefined);
+    memory.rows("image_upload_chunks").push({
+      workspace_id: WS,
+      upload_id: begun.upload_id,
+      task_id: TASK,
+      chunk_index: 0,
+      byte_length: format.bytes.byteLength,
+      data: wire(format.bytes),
+    });
+    const done = await finishImageUpload(agent, { upload_id: begun.upload_id, total_bytes: format.bytes.byteLength, sha256: sha256Hex(format.bytes) });
+    assert.equal(done.image_ready, true);
+    const path = String(memory.rows("loop_image_selects").find((row) => row.id === begun.upload_id)?.image_path);
+    assert.equal(Buffer.from(files.get(path) ?? []).equals(Buffer.from(format.bytes)), true);
+  }
 });
