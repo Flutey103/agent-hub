@@ -90,7 +90,7 @@ test("full images upload by signed URL, and only the checked ones progress", asy
   assert.match(picks, /add column if not exists selected/);
   assert.match(picks, /add column if not exists image_ready/);
   assert.equal(imageSelectCoveredByApproval({ id: TASK, expected_output: "image_selects" }, [{ previous_task_id: TASK }]), true);
-  assert.equal(imageSelectCoveredByApproval({ id: TASK, expected_output: "brief" }, [{ previous_task_id: TASK }]), false);
+  assert.equal(imageSelectCoveredByApproval({ id: TASK, expected_output: "brief" }, [{ previous_task_id: TASK }]), true);
 
   const files = new Map<string, Uint8Array>();
   const memory = new MemoryDb();

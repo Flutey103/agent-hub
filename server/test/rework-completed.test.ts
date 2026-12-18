@@ -72,12 +72,17 @@ test("rework after the loop has finished keeps later steps and waits for every r
     assert.equal(reopened?.status, "queued");
     assert.equal(reopened?.stage_index, 0);
     assert.equal(reopened?.last_release_reason, REWORK_MARKER);
-    const mine = await listInbox(A, WS, { needsAction: true });
-    const outsider = await listInbox(C, WS, { needsAction: true });
-    assert.equal(mine.items.some((item) => item.item_key === `task:${sent.task_id}` && item.needs_action), true);
+    const mine = await listInbox(A, WS, {});
+    const outsider = await listInbox(C, WS, {});
+    assert.equal(mine.items.some((item) => item.item_key === `task:${sent.task_id}`), false);
     assert.equal(outsider.items.some((item) => item.item_key === `task:${sent.task_id}`), false);
 
     await completeHumanTask(String(sent.task_id), "Rewritten.", { id: A });
+    const waitingEarly = memory.rows("loop_approvals").find((row) => row.status === "open");
+    assert.ok(waitingEarly);
+    const afterSubmit = await listInbox(A, WS, { needsAction: true });
+    assert.deepEqual(afterSubmit.items.filter((item) => item.needs_action).map((item) => item.item_key), [`approval:${waitingEarly?.id}`]);
+    assert.equal((await listInbox(A, WS, {})).items.some((item) => item.item_key === `task:${sent.task_id}`), false);
     assert.equal(memory.rows("tasks").filter((row) => row.stage_index === 2 && row.status === "queued" && !isParkedTask(row)).length, 0);
     const waiting = memory.rows("loop_approvals").find((row) => row.status === "open");
     assert.ok(waiting);

@@ -189,10 +189,15 @@ export async function emptyInboxTrash(userId: string, workspaceId: string) {
 
 interface Draft extends MailItem {}
 
-/** A finished image-selects step already has one approval message. Do not also mail the task summary. */
-export function imageSelectCoveredByApproval(task: { id?: unknown; expected_output?: unknown }, approvals: { previous_task_id?: unknown }[]): boolean {
-  if (task.expected_output !== "image_selects" || !task.id) return false;
+/** A loop approval already stands for this task, whatever the response type. Do not also mail the task. */
+export function taskCoveredByApproval(task: { id?: unknown }, approvals: { previous_task_id?: unknown }[]): boolean {
+  if (!task.id) return false;
   return approvals.some((approval) => approval.previous_task_id === task.id);
+}
+
+/** @deprecated Use taskCoveredByApproval. Image selects are not a special case. */
+export function imageSelectCoveredByApproval(task: { id?: unknown; expected_output?: unknown }, approvals: { previous_task_id?: unknown }[]): boolean {
+  return taskCoveredByApproval(task, approvals);
 }
 
 async function collectInbox(userId: string, workspaceId: string, role: string): Promise<Draft[]> {
@@ -279,15 +284,37 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
       loop_id: loopIdForTask,
     });
     const reviewer = Boolean(reopened && loopIdForTask && task.stage_index != null && access.seesRework(userId, loopIdForTask, Number(task.stage_index)));
-    if (!mine && !reviewer) continue;
     const delivery = task.system_kind === "loop_delivery";
     const waiting = task.status === "awaiting_human" || (task.status === "in_review" && task.requires_review);
     const stalled = Number(task.abandoned_count || 0) >= 3 && !["done", "cancelled", "failed"].includes(String(task.status));
-    if (!delivery && !waiting && task.status !== "done" && !stalled && !reopened) continue;
     const loopId = runLoop.get(String(task.loop_run_id || "")) || null;
     const agentId = String(task.completed_by_agent_id || task.assignee_agent_id || "") || null;
     const when = String(task.updated_at || task.created_at || new Date().toISOString());
     const stage = stageKey(task);
+    if (reopened && !delivery) {
+      if (stalled && (mine || reviewer)) {
+        push({
+          item_key: `stalled:${task.id}`,
+          item_type: "message",
+          subject: text(task.title, 200) || "Needs a look",
+          snippet: `Claimed and not finished ${task.abandoned_count} times.`,
+          body: text(task.brief, 8000),
+          sender_name: sender(agentId),
+          agent_id: agentId,
+          loop_id: loopId,
+          loop_name: loopId ? loopName.get(loopId) || null : null,
+          needs_action: false,
+          outcome: null,
+          created_at: when,
+          read_at: null,
+          starred_at: null,
+          deleted_at: null,
+        });
+      }
+      continue;
+    }
+    if (!mine) continue;
+    if (!delivery && !waiting && task.status !== "done" && !stalled) continue;
     if (delivery) {
       if (stage && stepStages.has(stage)) continue;
       const readOnly = task.review_mode === "read";
@@ -311,10 +338,10 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
       });
       continue;
     }
-    const coveredByImageApproval = imageSelectCoveredByApproval(task, approvalRows);
-    if ((waiting || task.status === "done" || reopened) && !coveredByImageApproval) {
+    const coveredByApproval = taskCoveredByApproval(task, approvalRows);
+    if ((waiting || task.status === "done") && !coveredByApproval) {
       const stageMode = loopId && task.stage_index != null ? stepMode.get(`${loopId}:${Number(task.stage_index)}`) : null;
-      if (task.status === "done" && !waiting && !reopened && isSilentProgress(stageMode)) continue;
+      if (task.status === "done" && !waiting && isSilentProgress(stageMode)) continue;
       const copy = copyFor(task);
       const stale = task.last_release_reason === STALE_MARKER;
       push({
@@ -327,8 +354,8 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
         agent_id: agentId,
         loop_id: loopId,
         loop_name: loopId ? loopName.get(loopId) || null : null,
-        needs_action: Boolean(waiting) || Boolean(reopened),
-        outcome: reopened ? "rework" : stale ? "needs re-review" : waiting ? null : "done",
+        needs_action: Boolean(waiting),
+        outcome: stale ? "needs re-review" : waiting ? null : "done",
         created_at: when,
         read_at: null,
         starred_at: null,
@@ -366,15 +393,18 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
     const owns = seesLoopApproval(audience, { agent_id: approval.agent_id ? String(approval.agent_id) : null, loop_id: approval.loop_id ? String(approval.loop_id) : null });
     if (gate.restricted ? !gate.visible : !owns) continue;
     const open = approval.status === "open";
-    const contacts = taskRows.some((task) => task.id === approval.previous_task_id && task.expected_output === "contacts");
-    const emails = taskRows.some((task) => task.id === approval.previous_task_id && task.expected_output === "emails");
+    const sourceTask = taskRows.find((task) => task.id === approval.previous_task_id);
+    const contacts = sourceTask?.expected_output === "contacts";
+    const emails = sourceTask?.expected_output === "emails";
+    const short = String(sourceTask?.inbox_summary || "").trim();
+    const summaryText = short || String(approval.summary || "");
     const loopId = String(approval.loop_id || "") || null;
     push({
       item_key: `approval:${approval.id}`,
       item_type: emails ? "emails" : contacts ? "contacts" : "approval",
       subject: loopId ? loopName.get(loopId) || "Loop approval" : "Loop approval",
-      snippet: text([approval.summary, gate.label].filter(Boolean).join(" · "), 240),
-      body: text([approval.summary, gate.label].filter(Boolean).join("\n"), 8000),
+      snippet: text([summaryText, gate.label].filter(Boolean).join(" · "), 240),
+      body: text([summaryText, gate.label].filter(Boolean).join("\n"), 8000),
       sender_name: sender(approval.agent_id),
       agent_id: String(approval.agent_id || "") || null,
       loop_id: loopId,

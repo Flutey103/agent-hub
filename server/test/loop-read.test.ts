@@ -133,8 +133,7 @@ test("an approval goes to the named reviewers' inbox and not to anyone else", as
     assert.equal(owner.items.some((item) => item.item_key === `approval:${approval?.id}`), false);
     assert.equal(stranger.items.some((item) => item.item_key === `approval:${approval?.id}`), false);
     const readNote = await listInbox(JORDAN, WS, {});
-    const original = readNote.items.find((item) => item.item_key === `task:${TASK}`);
-    assert.equal(original?.needs_action, false);
+    assert.equal(readNote.items.some((item) => item.item_key === `task:${TASK}`), false);
   } finally {
     setDbForTests(null);
   }

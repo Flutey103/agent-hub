@@ -65,8 +65,10 @@ test("email drafts and complete_task store the short summary the inbox shows", a
     await hub.completeTask(agent, { task_id: TASK, summary: "# A very long handoff\n\n" + "detail ".repeat(40), inbox_summary: "Sent the approved hello to Ada." });
     assert.equal(memory.rows("tasks").find((row) => row.id === TASK)?.inbox_summary, "Sent the approved hello to Ada.");
     const inbox = await listInbox(USER, WS, {});
-    const message = inbox.items.find((item) => item.item_key === "task:" + TASK);
+    assert.equal(inbox.items.some((item) => item.item_key === "task:" + TASK), false);
+    const message = inbox.items.find((item) => item.item_key.startsWith("approval:"));
     assert.ok(message, inbox.items.map((item) => item.item_key).join(","));
+    assert.equal(message.needs_action, true);
     assert.match(message.body, /Sent the approved hello to Ada/);
     assert.equal(message.body.includes("very long handoff"), false);
     for (const name of ["complete_task", "submit_for_approval", "put_loop_emails", "put_task_emails"]) {
