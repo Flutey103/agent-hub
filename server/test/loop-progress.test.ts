@@ -113,11 +113,12 @@ test("a progress step at the end completes the run with no finished note", async
     memory.rows("tasks").push({ ...doneTask() });
     await advanceLoop(doneTask());
     assert.equal(memory.rows("loop_runs").find((row) => row.id === RUN)?.status, "done");
-    assert.equal(memory.rows("tasks").filter((row) => row.loop_run_id === RUN).length, 1);
     assert.equal(memory.rows("loop_approvals").length, 0);
-    assert.equal(memory.rows("tasks").some((row) => row.system_kind === "loop_delivery" || row.is_human === true), false);
+    const note = memory.rows("tasks").find((row) => row.system_kind === "loop_delivery");
+    assert.equal(note?.review_mode, "read");
+    assert.equal(note?.status, "done");
     const inbox = await listInbox(JORDAN, WS, {});
-    assert.equal(inbox.total, 0);
+    assert.equal(inbox.total, 1);
     assert.equal(inbox.actionable, 0);
   } finally {
     setDbForTests(null);

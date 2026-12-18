@@ -1,18 +1,17 @@
-import { BarChart3, Bot, ClipboardList, Home, Inbox, Library, LogOut, Menu, Moon, Plus, Repeat, Search, Settings, ShieldCheck, Sun } from "lucide-react"
+import { BarChart3, Bot, ClipboardList, Home, Inbox, Library, LogOut, Menu, Moon, Plus, Repeat, Search, Settings, Sun } from "lucide-react"
 import { useEffect, useState, type ReactNode } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { productName } from "../../../shared/brand"
 import { LIVE_REFRESH_MS } from "../../../shared/live-refresh"
 import { isReadOnlyLoopNote } from "../../../shared/loop-result"
 import { nameFromEmail } from "../../../shared/display-name"
-import { ApprovalNavMenu } from "@/components/approval-card"
 import { CommandPalette } from "@/components/command-palette"
 import { ReportIssue } from "@/components/report-issue"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/dialog"
 import { supabase } from "@/lib/supabase"
 import { serverSend } from "@/lib/api"
-import { useAgentUseApprovals, useOpenApprovals, useTasks } from "@/lib/queries"
+import { useTasks } from "@/lib/queries"
 import { useQuery } from "@tanstack/react-query"
 import { useTheme } from "@/lib/theme"
 import { cn } from "@/lib/utils"
@@ -25,7 +24,6 @@ const NAV = [
   { id: "loops", label: "Loops", icon: Repeat },
   { id: "knowledge", label: "Knowledge", icon: Library },
   { id: "agents", label: "Agents", icon: Bot },
-  { id: "approvals", label: "Approvals", icon: ShieldCheck },
   { id: "analytics", label: "Analytics", icon: BarChart3 },
   { id: "settings", label: "Settings", icon: Settings },
 ] as const
@@ -41,9 +39,6 @@ export function AppShell({ children }: { children: ReactNode }) {
   const paths = usePaths()
   const { demo, email, displayName, basePath, workspace, workspaceId } = useWorkspace()
   const { data: tasks } = useTasks()
-  const approvals = useOpenApprovals()
-  const useApprovals = useAgentUseApprovals()
-  const ownerPending = useApprovals.data?.filter((item) => item.mine && item.status === "pending").length ?? 0
   const { resolved, setTheme } = useTheme()
   const [menu, setMenu] = useState(false)
   const [palette, setPalette] = useState(false)
@@ -56,8 +51,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     queryFn: () => serverSend<{ unread: number }>("GET", `/workspaces/${workspaceId}/inbox/summary`),
   })
   const waitingCount =
-    (tasks?.filter((task) => !task.archived_at && !isReadOnlyLoopNote(task) && (task.status === "awaiting_human" || (task.status === "in_review" && task.requires_review) || ((task.abandoned_count ?? 0) >= 3 && !["done", "cancelled", "failed"].includes(task.status)))).length ?? 0) +
-    (approvals.data?.length ?? 0)
+    (tasks?.filter((task) => !task.archived_at && !isReadOnlyLoopNote(task) && (task.status === "awaiting_human" || (task.status === "in_review" && task.requires_review) || ((task.abandoned_count ?? 0) >= 3 && !["done", "cancelled", "failed"].includes(task.status)))).length ?? 0)
   const needsYou = demo ? waitingCount : summary.data?.unread ?? 0
   useEffect(() => {
     const base = document.title.replace(/^\(\d+\)\s*/, "")
@@ -100,7 +94,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
           <nav className="mt-3 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2">
             {NAV.map((item) => (
-              <NavButton key={item.id} item={item} active={isActive(pathname, basePath, item.id)} count={item.id === "inbox" ? needsYou : item.id === "approvals" ? ownerPending : 0} approvals={item.id === "approvals"} onClick={() => go(item.id)} />
+              <NavButton key={item.id} item={item} active={isActive(pathname, basePath, item.id)} count={item.id === "inbox" ? needsYou : 0} onClick={() => go(item.id)} />
             ))}
           </nav>
           <div className="space-y-1 border-t p-3">
@@ -145,7 +139,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 backdrop-blur md:hidden" style={{ paddingBottom: "env(safe-area-inset-bottom)" }}>
         <div className="grid grid-cols-4">
           {NAV.slice(0, 3).map((item) => (
-            <BottomItem key={item.id} item={item} active={isActive(pathname, basePath, item.id)} count={item.id === "inbox" ? needsYou : item.id === "approvals" ? ownerPending : 0} onClick={() => go(item.id)} />
+            <BottomItem key={item.id} item={item} active={isActive(pathname, basePath, item.id)} count={item.id === "inbox" ? needsYou : 0} onClick={() => go(item.id)} />
           ))}
           <button type="button" className="flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] text-muted-foreground" onClick={() => setMenu(true)}>
             <Menu className="size-5" />
@@ -161,7 +155,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <p className="mb-3 truncate px-1 text-sm font-medium">{workspace.name}</p>
           <nav className="flex flex-col gap-0.5">
             {NAV.map((item) => (
-              <NavButton key={item.id} item={item} active={isActive(pathname, basePath, item.id)} count={item.id === "inbox" ? needsYou : item.id === "approvals" ? ownerPending : 0} approvals={item.id === "approvals"} inline onClick={() => go(item.id)} />
+              <NavButton key={item.id} item={item} active={isActive(pathname, basePath, item.id)} count={item.id === "inbox" ? needsYou : 0} onClick={() => go(item.id)} />
             ))}
           </nav>
           <div className="mt-4 space-y-2">
@@ -184,15 +178,11 @@ function NavButton({
   item,
   active,
   count,
-  approvals = false,
-  inline = false,
   onClick,
 }: {
   item: (typeof NAV)[number]
   active: boolean
   count: number
-  approvals?: boolean
-  inline?: boolean
   onClick: () => void
 }) {
   const Icon = item.icon
@@ -202,7 +192,7 @@ function NavButton({
         <Icon className="size-4 shrink-0" />
         <span className="flex-1">{item.label}</span>
       </button>
-      {approvals ? <ApprovalNavMenu count={count} inline={inline} /> : count > 0 ? <span className="rounded-full bg-amber-500/15 px-1.5 text-xs text-amber-700 dark:text-amber-300">{count}</span> : null}
+      {count > 0 ? <span className="rounded-full bg-amber-500/15 px-1.5 text-xs text-amber-700 dark:text-amber-300">{count}</span> : null}
     </div>
   )
 }

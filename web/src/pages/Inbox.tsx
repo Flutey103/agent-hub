@@ -170,11 +170,7 @@ export default function InboxPage() {
   const qc = useQueryClient()
   const locked = usePreviewLock()
   const tasksQuery = useTasks()
-  const approvals = useOpenApprovals()
-  const pendingKnowledge = usePendingKnowledge()
-  const notices = useServiceNotices()
   const agents = useAgents()
-  const requests = useTaskRequestInbox()
   const { reads, mark } = useInboxReads()
   const [statuses, setStatuses] = useState<Record<string, string>>({})
   const [kept, setKept] = useState<Row[]>([])
@@ -183,11 +179,7 @@ export default function InboxPage() {
   const [busy, setBusy] = useState(false)
   const tab = TABS.some((item) => item.id === params.get("tab")) ? (params.get("tab") as InboxFilter) : "all"
   const openTasks = (tasksQuery.data ?? []).filter((task) => !task.archived_at)
-  const waiting = openTasks.filter((task) => task.status === "awaiting_human" || (task.status === "in_review" && task.requires_review))
-  const deliveries = waiting.filter((task) => task.system_kind === "loop_delivery")
-  const reviewTasks = waiting.filter((task) => task.system_kind !== "loop_delivery")
-  const listedIds = new Set([...deliveries, ...reviewTasks].map((task) => task.id))
-  const stalled = openTasks.filter((task) => (task.abandoned_count ?? 0) >= 3 && !["done", "cancelled", "failed"].includes(task.status) && !listedIds.has(task.id))
+  const deliveries = openTasks.filter((task) => task.system_kind === "loop_delivery")
 
   const liveRows = useMemo(() => {
     const roster = agents.data ?? []
@@ -198,42 +190,10 @@ export default function InboxPage() {
     }
     for (const task of deliveries) {
       const who = person(task.completed_by_agent_id ?? task.assignee_agent_id, "Your assistant")
-      rows.push(row(`delivery:${task.id}`, "approval", task.title, who, task.result_summary || task.brief, task.updated_at, !isReadOnlyLoopNote(task), task.brief))
-    }
-    for (const task of reviewTasks) {
-      const who = approvalAgent(task, tasksQuery.data ?? [], agents.data)
-      rows.push(row(`task:${task.id}`, "approval", task.title, { sender: who?.name ?? "An assistant", avatarUrl: who?.avatar_url ?? null, seed: who?.id ?? task.id }, task.result_summary || task.brief, task.updated_at, true, task.brief))
-    }
-    for (const approval of approvals.data ?? []) {
-      const who = person(approval.agent_id, "An assistant")
-      rows.push(row(`approval:${approval.id}`, "approval", approval.loop_name ?? "Loop approval", who, approval.summary, approval.created_at, true, approval.summary))
-    }
-    for (const version of pendingKnowledge.data ?? []) {
-      const who = person(version.created_by_agent, "An assistant")
-      rows.push(row(`knowledge:${version.id}`, "approval", version.title, who, version.summary || "A knowledge update is waiting.", version.created_at, true, version.markdown))
-    }
-    for (const request of requests.data?.incoming ?? []) {
-      rows.push(row(`request:${request.id}`, "approval", request.title, { sender: request.requester_name, avatarUrl: null, seed: request.requester_name }, `${request.requester_name} asked ${request.target_name}`, "", true, request.brief))
-    }
-    for (const request of requests.data?.waiting ?? []) {
-      rows.push(row(`waiting:${request.id}`, "message", request.title, { sender: request.target_name, avatarUrl: null, seed: request.target_name }, `Waiting on ${request.owner_name}`, "", false, request.brief))
-    }
-    for (const request of requests.data?.results ?? []) {
-      rows.push(row(`result:${request.id}`, "message", request.title, { sender: request.target_name, avatarUrl: null, seed: request.target_name }, request.result || "A result is ready.", "", false, request.result || ""))
-    }
-    for (const request of requests.data?.notices ?? []) {
-      rows.push(row(`notice-request:${request.id}`, "message", request.title, { sender: request.target_name, avatarUrl: null, seed: request.target_name }, request.detail, "", false, request.detail))
-    }
-    for (const notice of notices.data ?? []) {
-      const who = person(notice.agent_id, "An assistant")
-      rows.push(row(`checkin:${notice.id}`, "message", notice.headline, who, notice.body, "", false, notice.body))
-    }
-    for (const task of stalled) {
-      const who = person(task.last_abandoned_by, "An assistant")
-      rows.push(row(`stalled:${task.id}`, "message", task.title, who, `Claimed and not finished ${task.abandoned_count} times.`, task.updated_at, false, task.brief))
+      rows.push(row(`delivery:${task.id}`, "message", task.title, who, task.result_summary || task.brief, task.updated_at || task.created_at, false, task.result_summary || task.brief))
     }
     return rows
-  }, [agents.data, approvals.data, deliveries, notices.data, pendingKnowledge.data, requests.data, reviewTasks, stalled, tasksQuery.data])
+  }, [agents.data, deliveries])
 
   const rows = useMemo(() => {
     const byId = new Map<string, Row>()
@@ -293,7 +253,6 @@ export default function InboxPage() {
       const search = new URLSearchParams()
       if (mailQuery.folder === "trash") search.set("folder", "trash")
       if (mailQuery.unread) search.set("unread", "1")
-      if (mailQuery.needsAction) search.set("needs_action", "1")
       if (mailQuery.starred) search.set("starred", "1")
       if (mailQuery.approvals) search.set("approvals", "1")
       if (mailQuery.fromAgent) search.set("from_agent", "1")
@@ -308,7 +267,7 @@ export default function InboxPage() {
       return serverSend<{ items: MailItem[]; total: number; unread: number; page: number; pages: number }>("GET", `/workspaces/${workspaceId}/inbox?${search}`)
     },
   })
-  const localMail = applyMailQuery(demoMail, mailQuery)
+  const localMail = applyMailQuery(demoMail, { ...mailQuery, needsAction: false })
   const mail = demo ? localMail : remote.data ?? { items: [] as MailItem[], total: 0, unread: 0, page: 1, pages: 1 }
   const listedMail = demoMail.find((item) => item.item_key === openId) ?? mail.items.find((item) => item.item_key === openId) ?? null
   const focus = useQuery({
@@ -408,17 +367,6 @@ export default function InboxPage() {
       if (key === "k" || key === "arrowup") {
         event.preventDefault()
         show({ item: visible[Math.max(0, index - 1)]?.id ?? null })
-      }
-      if ((key === "enter" || key === "a") && open?.id.startsWith("task:") && open.pending) {
-        const task = reviewTasks.find((item) => `task:${item.id}` === open.id)
-        if (task && key === "a") void approve(task)
-      }
-      if (key === "r" && open?.pending && (open.id.startsWith("task:") || open.id.startsWith("delivery:"))) {
-        const task = [...reviewTasks, ...deliveries].find((item) => open.id.endsWith(item.id))
-        if (task) {
-          setChangesFor(task)
-          setNote("")
-        }
       }
     }
     window.addEventListener("keydown", onKey)
@@ -654,10 +602,9 @@ function StoredMessage({ item }: { item: MailItem }) {
   return (
     <article className="space-y-3">
       <h2 className="text-lg font-medium">{item.subject}</h2>
-      <p className="text-sm text-muted-foreground">{item.sender_name}{item.outcome ? ` · ${item.outcome}` : ""}{item.needs_action ? " · Needs action" : ""}</p>
+      <p className="text-sm text-muted-foreground">{item.sender_name}{item.outcome ? ` · ${item.outcome}` : ""} · Read only</p>
       <InboxMarkdown source={displayInboxBody(item.body || item.snippet)} />
       <OutputFiles files={files.data ?? []} />
-      {item.needs_action ? <p className="text-sm">Deleting this message does not decide it. The approval stays on the Approvals page.</p> : null}
     </article>
   )
 }
@@ -726,7 +673,7 @@ function InboxDetail({
       ) : null}
       {!item.status && idKind === "delivery" && task ? (
         <div className="mt-4">
-          <LoopMail task={task} agentName={agent?.name ?? item.sender} avatarUrl={agent?.avatar_url} busy={busy} onAccept={() => onApproveTask(task)} onChanges={() => onChanges(task)} onDismiss={() => onDismiss(task)} />
+          <LoopMail task={task} agentName={agent?.name ?? item.sender} avatarUrl={agent?.avatar_url} />
         </div>
       ) : null}
       {!item.status && idKind === "approval" ? (
@@ -863,25 +810,16 @@ function LoopMail({
   task,
   agentName,
   avatarUrl,
-  busy,
-  onAccept,
-  onChanges,
-  onDismiss,
 }: {
   task: Task
   agentName: string
   avatarUrl?: string | null
-  busy: boolean
-  onAccept: () => void
-  onChanges: () => void
-  onDismiss: () => void
 }) {
   const paths = usePaths()
   const bundle = useRunBundle(task.loop_run_id)
   const outputFiles = useOutputFiles(task.id)
   const files = bundle.data?.files ?? []
   const history = bundle.data?.loopId ? `${paths.loop(bundle.data.loopId)}?run=${task.loop_run_id}` : null
-  const stopped = task.title.endsWith(": stopped")
   return (
     <article className="rounded-lg border p-3">
       <h3 className="text-sm font-medium">{task.title}</h3>
@@ -917,21 +855,8 @@ function LoopMail({
         )}
       </section>
       {(task.result_summary?.trim() || task.brief?.trim()) ? <Link className="mt-3 inline-flex min-h-11 items-center text-sm underline" to={paths.taskOutput(task.id)}>View full output</Link> : null}
-      {task.review_mode === "read" ? (
-        <div className="mt-3 grid gap-2 sm:grid-cols-2">
-          <Button disabled={busy} onClick={onAccept}>Mark as read</Button>
-          <CreateTaskLink href={resultTaskHref(paths.newTask, { loopName: task.title.replace(/: (finished|stopped)$/, ""), output: task.result_summary?.trim() || task.brief, runHref: history ?? "", runId: task.loop_run_id })} />
-        </div>
-      ) : (
-        <>
-          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-            <Button disabled={busy} onClick={onAccept}>{stopped ? "Accept" : "Approve"}</Button>
-            <Button variant="outline" disabled={busy} onClick={onChanges}>Request changes</Button>
-            <Button variant="ghost" className="col-span-2 sm:col-span-1" disabled={busy} onClick={onDismiss}>Dismiss</Button>
-          </div>
-          <CreateTaskLink href={resultTaskHref(paths.newTask, { loopName: task.title.replace(/: (finished|stopped)$/, ""), output: task.result_summary?.trim() || task.brief, runHref: history ?? "", runId: task.loop_run_id })} />
-        </>
-      )}
+      <p className="mt-3 text-sm text-muted-foreground">This is the finished result. It does not need a decision.</p>
+      <CreateTaskLink href={resultTaskHref(paths.newTask, { loopName: task.title.replace(/: (finished|stopped)$/, ""), output: task.result_summary?.trim() || task.brief, runHref: history ?? "", runId: task.loop_run_id })} />
     </article>
   )
 }

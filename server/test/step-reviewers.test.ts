@@ -63,11 +63,10 @@ test("one of two approvals does not move the loop, and the other member is not c
     const mine = await listInbox(A, WS, { needsAction: true });
     const theirs = await listInbox(B, WS, { needsAction: true });
     const outsider = await listInbox(C, WS, {});
-    assert.equal(mine.items.some((item) => item.item_key === "approval:appr-1"), false);
-    assert.equal(theirs.items.some((item) => item.item_key === "approval:appr-1" && item.needs_action), true);
+    assert.equal(mine.items.some((item) => item.item_key === "approval:appr-1" || item.needs_action), false);
+    assert.equal(theirs.items.some((item) => item.item_key === "approval:appr-1" || item.needs_action), false);
     assert.equal(outsider.items.some((item) => item.item_key === "approval:appr-1"), false);
-    assert.equal(theirs.total, 1);
-    assert.equal((await listInbox(A, WS, {})).items.find((item) => item.item_key === "approval:appr-1")?.needs_action, false);
+    assert.equal(theirs.total, 0);
     assert.equal(await inboxUnreadCount(C, WS), 0);
     const second = await approveLoopApproval({ userId: B, workspaceId: WS, approvalId: "appr-1" });
     assert.equal(second.status, "approved");

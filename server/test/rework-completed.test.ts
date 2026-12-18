@@ -74,7 +74,7 @@ test("rework after the loop has finished keeps later steps and waits for every r
     assert.equal(reopened?.last_release_reason, REWORK_MARKER);
     const mine = await listInbox(A, WS, { needsAction: true });
     const outsider = await listInbox(C, WS, { needsAction: true });
-    assert.equal(mine.items.some((item) => item.item_key === `task:${sent.task_id}` && item.needs_action), true);
+    assert.equal(mine.items.some((item) => item.item_key === `task:${sent.task_id}`), false);
     assert.equal(outsider.items.some((item) => item.item_key === `task:${sent.task_id}`), false);
 
     await completeHumanTask(String(sent.task_id), "Rewritten.", { id: A });

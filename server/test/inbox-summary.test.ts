@@ -114,13 +114,13 @@ test("a loop step and its output note become one short message", async () => {
     );
     const listed = await listInbox(USER, WS, {});
     const keys = listed.items.map((item) => item.item_key);
-    assert.equal(keys.includes("task:step-1"), true);
-    assert.equal(keys.includes("delivery:note-1"), false);
+    assert.equal(keys.includes("task:step-1"), false);
+    assert.equal(keys.includes("delivery:note-1"), true);
     assert.equal(keys.filter((key) => key === "task:step-1" || key === "delivery:note-1").length, 1);
-    const item = listed.items.find((row) => row.item_key === "task:step-1");
+    const item = listed.items.find((row) => row.item_key === "delivery:note-1");
     assert.equal(item?.body.includes("###"), false);
     assert.match(item?.body ?? "", /View full output/);
-    assert.match(item?.body ?? "", /\/tasks\/step-1\/output/);
+    assert.match(item?.body ?? "", /\/tasks\/note-1\/output/);
     assert.equal(item?.body.includes("/loops/"), false);
     assert.equal(item?.snippet.includes("###"), false);
     assert.ok(inboxWordCount(item?.body ?? "") <= 90);

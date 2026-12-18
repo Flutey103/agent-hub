@@ -111,12 +111,14 @@ export function columnForHub(task: {
   if (task.status === "cancelled") return { column: "dismissed", assignee: task.assignee_agent_id || "unassigned" }
   if (task.status === "in_review") return { column: "review", assignee: task.claimed_by || task.assignee_agent_id || "unassigned" }
   if (task.status === "claimed") return { column: "progress", assignee: task.claimed_by || task.assignee_agent_id || "unassigned" }
+  if (task.is_human && task.review_mode === "approval" && (task.status === "awaiting_human" || task.status === "in_review")) return { column: "review", assignee: "me" }
   if (task.status === "awaiting_human" || task.is_human) return { column: "todo", assignee: "me" }
   if (task.assignee_agent_id) return { column: "queued", assignee: task.assignee_agent_id }
   return { column: "todo", assignee: "unassigned" }
 }
 
-export function hubKind(task: { system_kind?: string | null; loop_run_id?: string | null }): WorkKind {
+export function hubKind(task: { system_kind?: string | null; loop_run_id?: string | null; is_human?: boolean; review_mode?: string | null }): WorkKind {
+  if (task.is_human && task.review_mode === "approval") return "approval"
   if (task.system_kind) return "system"
   if (task.loop_run_id) return "loop"
   return "task"

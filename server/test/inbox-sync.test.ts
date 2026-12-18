@@ -28,6 +28,8 @@ function seed(memory: MemoryDb, count: number) {
       title: `Note ${index}`,
       brief: "A finished note.",
       status: "done",
+      system_kind: "loop_delivery",
+      review_mode: "read",
       created_at: "2026-12-01T00:00:00.000Z",
       updated_at: "2026-12-01T00:00:00.000Z",
     });
@@ -72,13 +74,13 @@ test("a blank row with no source is dropped, and a matching row keeps read state
     seed(memory, 1);
     memory.rows("inbox_reads").push(
       { user_id: USER, workspace_id: WS, item_key: "approval:legacy", subject: "", item_type: "message", read_at: "2026-01-01T00:00:00.000Z" },
-      { user_id: USER, workspace_id: WS, item_key: "task:task-0", subject: "", item_type: "message", read_at: "2026-02-01T00:00:00.000Z", starred_at: "2026-02-02T00:00:00.000Z" },
+      { user_id: USER, workspace_id: WS, item_key: "delivery:task-0", subject: "", item_type: "message", read_at: "2026-02-01T00:00:00.000Z", starred_at: "2026-02-02T00:00:00.000Z" },
     );
     const listed = await listInbox(USER, WS, {});
     assert.equal(listed.items.some((item) => item.item_key === "approval:legacy"), false);
-    const kept = memory.rows("inbox_reads").find((row) => row.item_key === "task:task-0");
+    const kept = memory.rows("inbox_reads").find((row) => row.item_key === "delivery:task-0");
     assert.equal(kept?.subject, "Note 0");
-    assert.equal(kept?.item_type, "task");
+    assert.equal(kept?.item_type, "loop_result");
     assert.equal(kept?.read_at, "2026-02-01T00:00:00.000Z");
     assert.equal(kept?.starred_at, "2026-02-02T00:00:00.000Z");
   } finally {
@@ -95,16 +97,16 @@ test("listing and the summary can run together on an empty inbox", async () => {
     assert.equal(listed.total, 0);
     assert.equal(unread, 0);
     for (let index = 0; index < 4; index += 1) {
-      memory.rows("tasks").push({ id: `task-${index}`, workspace_id: WS, title: `Note ${index}`, brief: "A finished note.", status: "done", created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-01T00:00:00.000Z" });
+      memory.rows("tasks").push({ id: `task-${index}`, workspace_id: WS, title: `Note ${index}`, brief: "A finished note.", status: "done", system_kind: "loop_delivery", review_mode: "read", created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-01T00:00:00.000Z" });
     }
     await Promise.all([listInbox(USER, WS, {}), listInbox(USER, WS, {})]);
     const keys = memory.rows("inbox_reads").map((row) => row.item_key);
     assert.equal(new Set(keys).size, keys.length);
     assert.equal(keys.length, 4);
-    memory.rows("tasks").push({ id: "task-new", workspace_id: WS, title: "Just arrived", brief: "A new note.", status: "done", created_at: "2026-12-02T00:00:00.000Z", updated_at: "2026-12-02T00:00:00.000Z" });
+    memory.rows("tasks").push({ id: "task-new", workspace_id: WS, title: "Just arrived", brief: "A new note.", status: "done", system_kind: "loop_delivery", review_mode: "read", created_at: "2026-12-02T00:00:00.000Z", updated_at: "2026-12-02T00:00:00.000Z" });
     const beforeOpen = await inboxUnreadCount(USER, WS);
     assert.equal(beforeOpen, 5);
-    await setInboxRead(USER, WS, "task:task-new", true);
+    await setInboxRead(USER, WS, "delivery:task-new", true);
     assert.equal(await inboxUnreadCount(USER, WS), 4);
     const shell = readFileSync(new URL("../../web/src/components/app-shell.tsx", import.meta.url), "utf8");
     assert.match(shell, /\$\{count\} unread/);

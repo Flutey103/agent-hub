@@ -80,8 +80,7 @@ export function InboxMailList({
         <Input className={cn(!searching && "hidden md:flex")} value={query.q ?? ""} onChange={(event) => onQuery({ ...query, q: event.target.value, page: 1 })} placeholder="Search subject and message" aria-label="Search inbox" />
         <div className="flex flex-wrap items-center gap-2">
           <div role="tablist" aria-label="Inbox" className="inline-flex h-12 min-w-0 items-center rounded-full bg-muted p-1">
-            <LensButton selected={lens === "needs_action"} label="Needs action" onClick={() => onQuery(withInboxLens(query, "needs_action"))} />
-            <LensButton selected={lens === "all"} label="All" onClick={() => onQuery(withInboxLens(query, "all"))} />
+            <LensButton selected={lens === "all" || lens === "needs_action"} label="All" onClick={() => onQuery(withInboxLens(query, "all"))} />
           </div>
           <div className="ml-auto flex items-center">
             <DropdownMenu>

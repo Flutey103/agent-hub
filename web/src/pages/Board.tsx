@@ -9,7 +9,7 @@ import { completionEventsFromActivity, handedToAiTrend, summarizeBoardWeeks } fr
 import { productName } from "../../../shared/brand"
 import { picksFromBrief } from "../../../shared/loop-output"
 import { AgentAvatar, AgentIdentity, personName } from "@/components/agent-avatar"
-import { approvalContextLine } from "@/components/approval-card"
+import { ApprovalCard, approvalContextLine } from "@/components/approval-card"
 import { ColumnScroller, scrollBoardColumn } from "@/components/column-scroller"
 import { KnowledgeLinks } from "@/components/knowledge-links"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
@@ -31,7 +31,7 @@ const KIND_OPTIONS = [
   { value: "any", label: "Any kind" },
   { value: "task", label: "Task" },
   { value: "loop", label: "Loop step" },
-  { value: "approval", label: "Approval" },
+  { value: "approval", label: "Needs approval" },
   { value: "system", label: "System" },
 ]
 
@@ -60,6 +60,8 @@ export default function BoardPage() {
   const eventsQuery = useBoardEvents()
   const activity = useActivity(500)
   const signals = useWorkSignals()
+  const useApprovals = useAgentUseApprovals()
+  const waitingOnYou = (useApprovals.data ?? []).filter((item) => item.mine && item.status === "pending")
   const agents = useAgentDirectory()
   const [params, setParams] = useSearchParams()
   const [mobileColumn, setMobileColumn] = useState<BoardColumnId>("todo")
@@ -271,7 +273,7 @@ export default function BoardPage() {
     <div>
       <PageHeader
         title="Board"
-        description="Every task, including work assigned to an assistant. Moving a card updates that same task."
+        description="Every task, including reviews and work assigned to an assistant. Filter by Needs approval. Moving a card updates that same task."
         actions={
           <Button className="w-full sm:w-auto" asChild>
             <Link to={paths.newTask}>New task</Link>
@@ -284,6 +286,25 @@ export default function BoardPage() {
         <Metric label="Done by AI" value={weeks.thisWeek.agentCompleted} />
         <Metric label="Done by you" value={weeks.thisWeek.humanCompleted} />
       </section>
+      {waitingOnYou.length > 0 ? (
+        <section className="mb-4 grid gap-3" aria-label="Needs approval">
+          <h2 className="text-sm font-medium">Needs approval</h2>
+          <div className="grid gap-3 lg:grid-cols-2">
+            {waitingOnYou.map((row) => (
+              <ApprovalCard
+                key={row.id}
+                approval={row}
+                onDecide={(id, decision, reason) => {
+                  void serverSend("POST", `/workspaces/${workspaceId}/agent-use-approvals/${id}`, { decision, reason: reason ?? null }).then(() => {
+                    toast(decision === "approved" ? "Approved" : "Declined")
+                    return qc.invalidateQueries({ queryKey: ["agent-use-approvals"] })
+                  }).catch((error: Error) => toast.error(error.message))
+                }}
+              />
+            ))}
+          </div>
+        </section>
+      ) : null}
       {eventsQuery.error ? <ErrorText message={eventsQuery.error.message} /> : null}
       <FilterBar
         filters={filters}
@@ -337,7 +358,10 @@ export default function BoardPage() {
                           userId={userId}
                           onOpen={() => {
                             if (task && card.kind === "board") setSelected(task)
-                            else if (card.kind === "approval") navigate(paths.inbox)
+                            else if (card.kind === "approval") {
+                              const review = (hubQuery.data ?? []).find((item) => item.is_human && item.review_mode === "approval" && item.loop_run_id === card.loopRunId && item.stage_index === card.stepPosition)
+                              navigate(paths.task(review?.id ?? card.id))
+                            }
                             else navigate(paths.task(card.id))
                           }}
                           onAssign={(choice) => {

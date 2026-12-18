@@ -113,24 +113,17 @@ test("inbox keeps an actioned item, and deleting it does not decide the approval
     });
     const first = await listInbox(USER, WS, { sort: "newest" });
     assert.equal(first.items.some((item) => item.item_key === "delivery:task-1" && item.item_type === "loop_result" && item.needs_action === false), true);
-    assert.equal(first.items.some((item) => item.item_key === "approval:appr-1" && item.needs_action), true);
-    assert.equal(first.items.some((item) => item.item_key === "approval:appr-2"), false);
-    assert.equal(first.unread >= 2, true);
-    const needs = await listInbox(USER, WS, { needsAction: true });
-    assert.equal(needs.total, first.actionable);
+    assert.equal(first.items.some((item) => item.item_key.startsWith("approval:")), false);
+    assert.equal(first.actionable, 0);
     assert.equal(await inboxUnreadCount(USER, WS), first.unread);
     memory.rows("loop_approvals")[0]!.status = "approved";
-    const again = await listInbox(USER, WS, {});
-    const kept = again.items.find((item) => item.item_key === "approval:appr-1");
-    assert.equal(kept?.outcome, "approved");
-    assert.equal(kept?.needs_action, false);
-    await deleteInboxItems(USER, WS, ["approval:appr-1"]);
+    await deleteInboxItems(USER, WS, ["delivery:task-1"]);
     assert.equal(memory.rows("loop_approvals")[0]?.status, "approved");
     const inbox = await listInbox(USER, WS, {});
-    assert.equal(inbox.items.some((item) => item.item_key === "approval:appr-1"), false);
+    assert.equal(inbox.items.some((item) => item.item_key === "delivery:task-1"), false);
     const trash = await listInbox(USER, WS, { folder: "trash" });
-    assert.equal(trash.items.some((item) => item.item_key === "approval:appr-1"), true);
-    await restoreInboxItems(USER, WS, ["approval:appr-1"]);
+    assert.equal(trash.items.some((item) => item.item_key === "delivery:task-1"), true);
+    await restoreInboxItems(USER, WS, ["delivery:task-1"]);
     await setInboxRead(USER, WS, "delivery:task-1", true);
     await setInboxRead(USER, WS, "delivery:task-1", false);
     const unread = await listInbox(USER, WS, { unread: true });
@@ -144,10 +137,10 @@ test("inbox keeps an actioned item, and deleting it does not decide the approval
     const tombstone = memory.rows("inbox_reads").find((row) => row.user_id === USER && row.item_key === "delivery:task-1");
     assert.equal(Boolean(tombstone?.deleted_at), true);
     const other = await listInbox(OTHER, WS, {});
-    assert.equal(other.items.some((item) => item.item_key === "delivery:task-1" || item.item_key === "approval:appr-1"), false);
-    assert.equal(other.items.some((item) => item.item_key === "approval:appr-2" && item.needs_action), true);
+    assert.equal(other.items.some((item) => item.item_key === "delivery:task-1" || item.item_key.startsWith("approval:")), false);
+    assert.equal(other.items.some((item) => item.needs_action), false);
     assert.equal(await inboxUnreadCount(OTHER, WS), other.unread);
-    assert.equal(other.actionable, 1);
+    assert.equal(other.actionable, 0);
   } finally {
     setDbForTests(null);
   }
