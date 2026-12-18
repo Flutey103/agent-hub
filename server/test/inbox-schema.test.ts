@@ -203,7 +203,7 @@ test("inbox sync can store an unread row on the live NOT NULL read_at column", {
     );
   }
   const task = await db.query<{ id: string }>(
-    `insert into tasks (workspace_id, title, brief, status) values ($1, 'Weekly note', 'Three bullets.', 'done') returning id`,
+    `insert into tasks (workspace_id, title, brief, status, system_kind, review_mode) values ($1, 'Weekly note', 'Three bullets.', 'done', 'loop_delivery', 'read') returning id`,
     [workspaceId],
   );
   const weeklyId = task.rows[0].id;
@@ -226,10 +226,10 @@ test("inbox sync can store an unread row on the live NOT NULL read_at column", {
   assert.equal(dropped.rows[0]?.column_default, null);
   await db.query(
     `insert into inbox_reads (user_id, workspace_id, item_key, read_at, subject, item_type) values ($1, $2, $3, $4, '', 'message')`,
-    [USER, workspaceId, `task:${weeklyId}`, READ_AT],
+    [USER, workspaceId, `delivery:${weeklyId}`, READ_AT],
   );
   await db.query(
-    `insert into tasks (workspace_id, title, brief, status) values ($1, 'Fresh note', 'Unread.', 'done')`,
+    `insert into tasks (workspace_id, title, brief, status, system_kind, review_mode) values ($1, 'Fresh note', 'Unread.', 'done', 'loop_delivery', 'read')`,
     [workspaceId],
   );
 
@@ -246,7 +246,7 @@ test("inbox sync can store an unread row on the live NOT NULL read_at column", {
   assert.equal(still.rows[0].n, 0);
   const keptRead = await db.query<{ subject: string; read_at: string }>(
     "select subject, read_at from inbox_reads where item_key = $1",
-    [`task:${weeklyId}`],
+    [`delivery:${weeklyId}`],
   );
   assert.equal(keptRead.rows[0]?.subject, "Weekly note");
   assert.equal(new Date(keptRead.rows[0]?.read_at ?? 0).toISOString(), READ_AT);

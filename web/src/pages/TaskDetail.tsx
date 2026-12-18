@@ -9,6 +9,7 @@ import { dedupeBrief } from "../../../shared/loop-output"
 import { AgentAvatar, AgentIdentity, findAgent } from "@/components/agent-avatar"
 import { DeleteIconButton } from "@/components/delete-icon-button"
 import { KnowledgeLinks } from "@/components/knowledge-links"
+import { ImageSelectReview, type ReviewImageSelect } from "@/components/image-select-review"
 import { ChecklistResult, PickedItems } from "@/components/picked-items"
 import { TaskChecklist } from "@/components/task-checklist"
 import { TaskContacts } from "@/components/task-contacts"
@@ -60,7 +61,9 @@ export default function TaskDetailPage() {
   const named = (agentId: string | null) => findAgent(roster, agentId)
   const inputs = (artifacts.data ?? []).filter((artifact) => task.input_artifact_ids.includes(artifact.id))
   const outputs = (artifacts.data ?? []).filter((artifact) => task.output_artifact_ids.includes(artifact.id))
-  const canAct = ["awaiting_human", "in_review", "queued", "claimed"].includes(task.status)
+  const reviewing = task.is_human === true && task.review_mode === "approval" && (task.status === "awaiting_human" || task.status === "in_review")
+  const sourceId = reviewing ? task.parent_task_id || task.id : task.id
+  const canAct = ["awaiting_human", "in_review", "queued", "claimed"].includes(task.status) && task.expected_output !== "image_selects"
   const canRework = (task.status === "done" || task.status === "failed") && task.can_request_rework === true
   const canDelete = workspace.role === "owner" || workspace.role === "admin" || Boolean(userId && task.created_by && task.created_by === userId)
 
@@ -99,7 +102,11 @@ export default function TaskDetailPage() {
     setBusy(true)
     setError(null)
     try {
-      await requestTaskChanges(workspaceId, task!.id, summary)
+      if (reviewing && task!.loop_run_id != null && task!.stage_index != null) {
+        await serverSend("POST", `/workspaces/${workspaceId}/loop-reworks`, { loop_run_id: task!.loop_run_id, step_position: task!.stage_index, note: summary })
+      } else {
+        await requestTaskChanges(workspaceId, task!.id, summary)
+      }
       await refreshWork(qc)
       setChangesOpen(false)
       toast("Sent back")
@@ -193,10 +200,12 @@ export default function TaskDetailPage() {
             <span>Updated {timeAgo(task.updated_at)}</span>
           </div>
         </div>
-        {task.expected_output === "contacts" ? <TaskContacts taskId={task.id} /> : null}
-        {task.expected_output === "emails" ? <TaskEmails taskId={task.id} /> : null}
-        {task.expected_output === "checklist" ? <TaskChecklist taskId={task.id} /> : null}
-        {task.expected_output === "pdf" || task.expected_output === "docx" || task.expected_output === "csv" ? <TaskFiles taskId={task.id} kind={task.expected_output} /> : null}
+        {reviewing && task.result_summary ? <p className="rounded-lg border p-4 text-sm whitespace-pre-wrap">{task.result_summary}</p> : null}
+        {task.expected_output === "image_selects" ? <ImageSelectTask taskId={sourceId} reviewing={reviewing} onApproved={() => void approve()} /> : null}
+        {task.expected_output === "contacts" ? <TaskContacts taskId={sourceId} /> : null}
+        {task.expected_output === "emails" ? <TaskEmails taskId={sourceId} /> : null}
+        {task.expected_output === "checklist" ? <TaskChecklist taskId={sourceId} /> : null}
+        {task.expected_output === "pdf" || task.expected_output === "docx" || task.expected_output === "csv" ? <TaskFiles taskId={sourceId} kind={task.expected_output} /> : null}
         <PickedItems task={task} />
         <ChecklistResult task={task} />
         <KnowledgeLinks entityType="task" entityId={task.id} inherit={["workspace", "board"]} title="Knowledge for this task" />
@@ -253,15 +262,16 @@ export default function TaskDetailPage() {
       ) : null}
       {canAct ? (
         <aside className="h-fit rounded-lg border p-4 lg:sticky lg:top-6">
-          <h2 className="text-sm font-medium">{task.is_human ? "Your decision" : "Override"}</h2>
+          <h2 className="text-sm font-medium">{reviewing ? "Your decision" : task.is_human ? "Your decision" : "Override"}</h2>
+          <p className="mt-1 text-xs text-muted-foreground">{reviewing ? "Opening this task does not move the loop. Approve it, or send it back." : "A note is stored with the decision."}</p>
           <Textarea className="mt-3" value={summary} onChange={(event) => setSummary(event.target.value)} placeholder="Note for the record" />
           {error ? <p className="mt-2 text-sm text-destructive">{error}</p> : null}
           <div className="mt-3 grid gap-2">
             <Button disabled={busy} onClick={() => void approve()}>
-              {task.loop_run_id ? "Approve and advance" : "Mark done"}
+              {reviewing || task.loop_run_id ? "Approve" : "Mark done"}
             </Button>
             <Button variant="outline" disabled={busy} onClick={() => setChangesOpen(true)}>
-              Request changes
+              {reviewing ? "Request rework" : "Request changes"}
             </Button>
             <Button variant="ghost" disabled={busy} onClick={() => void cancel()}>
               Cancel task
@@ -286,6 +296,45 @@ export default function TaskDetailPage() {
         </Button>
       </ResponsiveDialog>
     </div>
+  )
+}
+
+function ImageSelectTask({ taskId, reviewing, onApproved }: { taskId: string; reviewing: boolean; onApproved: () => void }) {
+  const { workspaceId, demo } = useWorkspace()
+  const query = useQuery({
+    queryKey: ["task-image-selects", workspaceId, taskId, demo],
+    queryFn: async () => {
+      if (demo) return [] as ReviewImageSelect[]
+      const body = await serverSend<{ items: ReviewImageSelect[] }>("GET", `/workspaces/${workspaceId}/tasks/${taskId}/image-selects`)
+      return body.items
+    },
+  })
+  const [busy, setBusy] = useState(false)
+  return (
+    <section className="rounded-lg border p-4">
+      <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Image selects</h2>
+      <div className="mt-3">
+        <ImageSelectReview
+          items={query.data ?? []}
+          busy={busy}
+          reviewing={reviewing}
+          onRework={reviewing ? (comments) => {
+            setBusy(true)
+            void serverSend("POST", `/workspaces/${workspaceId}/tasks/${taskId}/image-selects`, { comments })
+              .then(() => toast("Sent back to the assistant"))
+              .catch((error: Error) => toast.error(error.message))
+              .finally(() => setBusy(false))
+          } : undefined}
+          onApprove={reviewing ? (selected) => {
+            setBusy(true)
+            void serverSend("POST", `/workspaces/${workspaceId}/tasks/${taskId}/image-selects`, { action: "approve", selected })
+              .then(() => onApproved())
+              .catch((error: Error) => toast.error(error.message))
+              .finally(() => setBusy(false))
+          } : undefined}
+        />
+      </div>
+    </section>
   )
 }
 

@@ -141,6 +141,8 @@ export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolea
   const visible = await withoutArchivedLoops(((data ?? []) as Task[]).filter((task) => {
     if (task.workspace_id !== workspaceId) return false;
     if (task.archived_at) return false;
+    if (task.is_human) return false;
+    if (task.review_mode === "approval" && (task.status === "awaiting_human" || task.status === "in_review")) return false;
     if (task.loop_run_id && !openRunIds.has(task.loop_run_id)) return false;
     if (task.use_approval_status === "pending" || task.use_approval_status === "declined") return false;
     if (task.pending_agent_id && task.use_approval_status !== "approved") return false;
@@ -215,9 +217,12 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
   const workspaceId = workspaceOf(agent);
   await assertLoopTaskClaimable(workspaceId, input.task_id);
   await assertOldestLoopStep(agent, input.task_id);
-  const gate = await db.from("tasks").select("use_approval_status, pending_agent_id").eq("id", input.task_id).eq("workspace_id", workspaceId).maybeSingle();
+  const gate = await db.from("tasks").select("use_approval_status, pending_agent_id, is_human, review_mode, status").eq("id", input.task_id).eq("workspace_id", workspaceId).maybeSingle();
   if (gate.error) throw new HubError(gate.error.message, 500);
-  const approval = gate.data as { use_approval_status?: string | null; pending_agent_id?: string | null } | null;
+  const approval = gate.data as { use_approval_status?: string | null; pending_agent_id?: string | null; is_human?: boolean; review_mode?: string | null; status?: string } | null;
+  if (approval?.is_human || (approval?.review_mode === "approval" && (approval.status === "awaiting_human" || approval.status === "in_review"))) {
+    throw new HubError("Task is not available to claim (already claimed, not yet scheduled, or outside your capabilities)", 409);
+  }
   if (approval && (approval.use_approval_status === "pending" || approval.use_approval_status === "declined" || (approval.pending_agent_id && approval.use_approval_status !== "approved"))) {
     throw new HubError("Task is not available to claim (already claimed, not yet scheduled, or outside your capabilities)", 409);
   }

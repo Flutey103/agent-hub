@@ -39,6 +39,8 @@ test("opening one message uses the same list sync and no extra query", async () 
       title: "Weekly note",
       brief: "Three bullets.",
       status: "done",
+      system_kind: "loop_delivery",
+      review_mode: "read",
       created_at: "2026-12-01T00:00:00.000Z",
       updated_at: "2026-12-01T00:00:00.000Z",
     });
@@ -46,11 +48,11 @@ test("opening one message uses the same list sync and no extra query", async () 
     calls = 0;
     const page = await listInbox(USER, WS, {});
     const listCalls = calls;
-    assert.equal(page.items.some((item) => item.item_key === "task:task-1"), true);
+    assert.equal(page.items.some((item) => item.item_key === "delivery:task-1"), true);
     calls = 0;
-    const one = await listInbox(USER, WS, { itemKey: "task:task-1" });
+    const one = await listInbox(USER, WS, { itemKey: "delivery:task-1" });
     assert.equal(one.items.length, 1);
-    assert.equal(one.items[0]?.item_key, "task:task-1");
+    assert.equal(one.items[0]?.item_key, "delivery:task-1");
     assert.equal(calls, listCalls);
     calls = 0;
     const missing = await listInbox(USER, WS, { itemKey: "task:missing" });

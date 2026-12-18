@@ -14,7 +14,7 @@ import { approvedEmailsForRun, assertEmailsDecided, listTaskEmails, presentEmail
 import { approvedImageSelectsForRun, assertImageSelectsApproved, imageSelectFeedbackForRun, listTaskImageSelects } from "./loop-image-selects.js";
 import { BRIEF_MIN, CHECKLIST_HARD_CAP, OUTPUT_EXPECTATION, asKind, formatPrevious, missingOutputMessage, normalizeSpec, type OutputKind, type OutputSpec, type PreviousOutput } from "../../shared/loop-output.js";
 import { fileLoopStepDocument } from "./document-folders.js";
-import { completionMode, isSilentProgress, type CompletionMode } from "../../shared/loop-result.js";
+import { completionMode, type CompletionMode } from "../../shared/loop-result.js";
 import { latestArtifactByKey, logActivity } from "./hub.js";
 import { prepareLoopStepApprovals, stepIsBlocked } from "./agent-ownership.js";
 import { assertCanSign, assigneesForStep, fallbackOwner, progressFor, recordSignoff, replaceStepReviewers, reviewersByStep, signoffsForApproval, workspaceOwnerId } from "./step-reviewers.js";
@@ -462,7 +462,93 @@ export async function setLoopPaused(input: { userId: string; workspaceId: string
   return saved.data as { id: string; is_active: boolean };
 }
 
-/** Human completion from the web UI: marks done and advances the loop. */
+function isHumanReviewTask(task: { is_human?: boolean; review_mode?: string | null; system_kind?: string | null }): boolean {
+  return task.is_human === true && task.review_mode === "approval" && task.system_kind !== "loop_delivery";
+}
+
+/** Close the human review tasks a rework or an approval decision has finished. */
+async function closeHumanReviewTasks(workspaceId: string, loopRunId: string, fromStep: number, status: "done" | "cancelled", summary: string, exact = false) {
+  const listed = await db.from("tasks").select("id, stage_index, status, is_human, review_mode").eq("workspace_id", workspaceId).eq("loop_run_id", loopRunId);
+  if (listed.error) throw new HubError(listed.error.message, 500);
+  const now = new Date().toISOString();
+  for (const row of (listed.data ?? []) as { id: string; stage_index?: number | null; status?: string; is_human?: boolean; review_mode?: string | null }[]) {
+    if (!isHumanReviewTask(row)) continue;
+    if (row.status !== "awaiting_human" && row.status !== "in_review") continue;
+    if (row.stage_index == null) continue;
+    if (exact ? row.stage_index !== fromStep : row.stage_index < fromStep) continue;
+    const saved = await db.from("tasks").update({
+      status,
+      completed_at: now,
+      result_summary: summary,
+      claimed_by: null,
+      lease_expires_at: null,
+    }).eq("id", row.id).eq("workspace_id", workspaceId);
+    if (saved.error) throw new HubError(saved.error.message, 500);
+  }
+}
+
+/** The task a person completes to approve a step. Opening it does not change it. */
+async function openHumanReviewTask(loop: Loop, run: LoopRun, step: LoopStepRow, from: Task | null, summary: string): Promise<string> {
+  const existing = await db
+    .from("tasks")
+    .select("id")
+    .eq("workspace_id", loop.workspace_id)
+    .eq("loop_run_id", run.id)
+    .eq("stage_index", step.position)
+    .eq("is_human", true)
+    .eq("review_mode", "approval")
+    .in("status", ["awaiting_human", "in_review"]);
+  if (existing.error) throw new HubError(existing.error.message, 500);
+  const already = ((existing.data ?? []) as { id: string }[])[0];
+  if (already) return already.id;
+  const reviewers = await assigneesForStep({ workspaceId: loop.workspace_id, step });
+  const ownerScope = reviewers.length === 1 ? reviewers[0] : null;
+  const kind = from ? asKind(from.expected_output) : "brief";
+  const inserted = await db
+    .from("tasks")
+    .insert({
+      workspace_id: loop.workspace_id,
+      title: `Review: ${loop.name}`,
+      brief: summary,
+      status: "awaiting_human",
+      priority: 2,
+      assignee_agent_id: null,
+      is_human: true,
+      review_mode: "approval",
+      parent_task_id: from?.id ?? null,
+      loop_run_id: run.id,
+      stage_index: step.position,
+      expected_output: kind,
+      output_spec: from?.output_spec ?? {},
+      result_summary: from?.result_summary?.trim() || summary,
+      inbox_summary: (from as { inbox_summary?: string | null } | null)?.inbox_summary ?? null,
+      owner_scope_user_id: ownerScope,
+      created_by: ownerScope,
+      input_artifact_ids: [],
+      output_artifact_ids: [],
+    })
+    .select("id")
+    .single();
+  if (inserted.error || !inserted.data) throw new HubError(inserted.error?.message ?? "Could not open the review task", 500);
+  await logActivity(loop.workspace_id, null, (inserted.data as { id: string }).id, "review_opened", { loop: loop.slug, step: step.position });
+  return (inserted.data as { id: string }).id;
+}
+
+/** An approval that was opened before review tasks existed still needs one. */
+async function ensureReviewTask(workspaceId: string, approval: { loop_id: string; loop_run_id: string; step_position: number; previous_task_id: string | null; summary: string }) {
+  const loop = (await db.from("loops").select("*").eq("id", approval.loop_id).eq("workspace_id", workspaceId).maybeSingle()).data as Loop | null;
+  const run = (await db.from("loop_runs").select("*").eq("id", approval.loop_run_id).eq("workspace_id", workspaceId).maybeSingle()).data as LoopRun | null;
+  if (!loop || !run) return;
+  const steps = await stepsFor(loop.id, workspaceId);
+  const step = steps.find((item) => item.position === approval.step_position);
+  if (!step) return;
+  const from = approval.previous_task_id
+    ? ((await db.from("tasks").select("*").eq("id", approval.previous_task_id).eq("workspace_id", workspaceId).maybeSingle()).data as Task | null)
+    : null;
+  await openHumanReviewTask(loop, run, step, from, approval.summary);
+}
+
+/** Human completion from the web UI: marks done and advances the loop. A review task approves the loop instead. */
 export async function completeHumanTask(taskId: string, summary: string, user: { id: string; email?: string | null }) {
   const loaded = await db.from("tasks").select("*").eq("id", taskId).maybeSingle();
   if (loaded.error) throw new HubError(loaded.error.message, 500);
@@ -474,6 +560,7 @@ export async function completeHumanTask(taskId: string, summary: string, user: {
     if (error instanceof HubError && error.status === 404) throw new HubError("Task: not found", 404);
     throw error;
   }
+  if (isHumanReviewTask(task)) return completeReviewTask(task, user);
   if (!["awaiting_human", "in_review", "queued", "claimed"].includes(task.status)) throw new HubError(`Task is ${task.status}`, 409);
   const now = new Date().toISOString();
   if (task.system_kind === "design_system_build") {
@@ -584,24 +671,16 @@ async function finishRun(loop: Loop, run: LoopRun, taskId: string | null, status
   if (status === "done" || status === "failed") await deliverFinishedRun(loop, { ...run, status }, taskId, status, status === "failed" ? "approval" : undefined);
 }
 
-/** One inbox note per finished run that still needs a person. A read result does not write one. Step approvals stay separate. A cancelled run does not write one. */
-export async function deliverFinishedRun(loop: Loop, run: LoopRun, taskId: string | null, status: "done" | "failed", requested?: CompletionMode) {
+/** One read-only inbox note when a run finishes, whoever's assistants did the work. A cancelled run does not write one. */
+export async function deliverFinishedRun(loop: Loop, run: LoopRun, taskId: string | null, status: "done" | "failed", _requested?: CompletionMode) {
   const steps = await stepsFor(loop.id, loop.workspace_id);
   const last = steps.length ? steps[steps.length - 1] : null;
   const finished = taskId
     ? ((await db.from("tasks").select("*").eq("id", taskId).eq("workspace_id", loop.workspace_id).maybeSingle()).data as Task | null)
     : null;
-  const producing = finished ? steps.find((step) => step.position === finished.stage_index) ?? null : last;
-  const explicitGate = status === "done" && last?.kind === "approval" && completionMode(last.completion_mode) === "approval";
-  const approvedAgent = status === "done" && producing != null && pausesForApproval(producing);
-  if (status === "done" && producing != null && isSilentProgress(producing.completion_mode)) return { created: false as const };
-  if ((explicitGate || approvedAgent) && requested !== "read") return { created: false as const };
-  const mode: CompletionMode = requested ?? (status === "failed" ? "approval" : "read");
-  if (mode === "read" || mode === "progress") return { created: false as const };
-  const stage = finished?.stage_index ?? last?.position ?? run.current_stage;
-  const prior = await db.from("tasks").select("id, stage_index").eq("workspace_id", loop.workspace_id).eq("loop_run_id", run.id).eq("system_kind", "loop_delivery");
+  const prior = await db.from("tasks").select("id").eq("workspace_id", loop.workspace_id).eq("loop_run_id", run.id).eq("system_kind", "loop_delivery");
   if (prior.error) throw new HubError(prior.error.message, 500);
-  if (((prior.data ?? []) as { stage_index?: number | null }[]).some((row) => row.stage_index === stage)) return { created: false as const };
+  if ((prior.data ?? []).length > 0) return { created: false as const };
   const agentId = finished?.assignee_agent_id ?? finished?.claimed_by ?? last?.agent_id ?? null;
   const agent = agentId
     ? ((await db.from("agents").select("name").eq("id", agentId).eq("workspace_id", loop.workspace_id).maybeSingle()).data as { name?: string } | null)
@@ -622,12 +701,12 @@ export async function deliverFinishedRun(loop: Loop, run: LoopRun, taskId: strin
       workspace_id: loop.workspace_id,
       title,
       brief,
-      status: "awaiting_human",
+      status: "done",
       priority: 2,
       assignee_agent_id: agentId,
       is_human: true,
       system_kind: "loop_delivery",
-      review_mode: null,
+      review_mode: "read",
       loop_run_id: run.id,
       stage_index: finished?.stage_index ?? last?.position ?? run.current_stage,
       result_summary: summary,
@@ -1119,7 +1198,19 @@ async function openApproval(loop: Loop, run: LoopRun, step: LoopStepRow, from: T
     "Approval",
   ) as { id: string };
   await logActivity(loop.workspace_id, from?.claimed_by ?? null, from?.id ?? null, "approval_requested", { loop: loop.slug, approval_id: row.id, step: step.position });
+  await openHumanReviewTask(loop, run, step, from, summary);
   return row.id;
+}
+
+async function completeReviewTask(task: Task, user: { id: string }) {
+  if (!["awaiting_human", "in_review"].includes(task.status)) throw new HubError(`Task is ${task.status}`, 409);
+  if (!task.loop_run_id || task.stage_index == null) throw new HubError("This review is not attached to a loop", 409);
+  const found = await db.from("loop_approvals").select("id").eq("workspace_id", task.workspace_id).eq("loop_run_id", task.loop_run_id).eq("step_position", task.stage_index).eq("status", "open").maybeSingle();
+  if (found.error) throw new HubError(found.error.message, 500);
+  const approval = found.data as { id: string } | null;
+  if (!approval) throw new HubError("This review is already closed", 409);
+  const result = await approveLoopApproval({ userId: user.id, workspaceId: task.workspace_id, approvalId: approval.id });
+  return { ok: true as const, ...result };
 }
 
 export async function createNamedLoop(input: { userId: string; workspaceId: string; name: string }): Promise<{ id: string; name: string; slug: string }> {
@@ -1413,13 +1504,14 @@ export async function requestRework(input: { userId: string; workspaceId: string
   const loop = (await db.from("loops").select("*").eq("id", run.loop_id).eq("workspace_id", input.workspaceId).maybeSingle()).data as Loop | null;
   if (!loop) throw new HubError("Not found", 404);
   const steps = await stepsFor(loop.id, input.workspaceId);
-  const step = steps.find((item) => item.position === input.stepPosition && item.kind === "agent");
+  const direct = steps.find((item) => item.position === input.stepPosition && item.kind === "agent");
+  const step = direct ?? [...steps].reverse().find((item) => item.kind === "agent" && item.position < input.stepPosition);
   const done = await db
     .from("tasks")
     .select("*")
     .eq("workspace_id", input.workspaceId)
     .eq("loop_run_id", run.id)
-    .eq("stage_index", input.stepPosition)
+    .eq("stage_index", step?.position ?? input.stepPosition)
     .in("status", ["done", "failed"])
     .order("completed_at", { ascending: false })
     .limit(1);
@@ -1462,6 +1554,7 @@ export async function requestRework(input: { userId: string; workspaceId: string
     const closed = await db.from("loop_approvals").update({ status: "changes_requested", response: "Needs re-review", resolved_at: new Date().toISOString() }).eq("id", row.id).eq("workspace_id", input.workspaceId);
     if (closed.error) throw new HubError(closed.error.message, 500);
   }
+  await closeHumanReviewTasks(input.workspaceId, run.id, step.position, "cancelled", note);
   const reopened = await db.from("loop_runs").update({ status: "running", completed_at: null, current_stage: step.position, waiting_on: null, waiting_approval_id: null }).eq("id", run.id).eq("workspace_id", input.workspaceId);
   if (reopened.error) throw new HubError(reopened.error.message, 500);
   if (run.status === "done") {
@@ -1517,6 +1610,7 @@ export async function listOpenApprovals(workspaceId: string, userId?: string) {
   if (result.error) throw new HubError(result.error.message, 500);
   const approvals = (result.data ?? []) as LoopApprovalRow[];
   if (!approvals.length) return [];
+  for (const approval of approvals) await ensureReviewTask(workspaceId, approval);
   const runIds = approvals.map((approval) => approval.loop_run_id);
   const loopIds = approvals.map((approval) => approval.loop_id);
   const files = await db.from("loop_files").select("id, name, content_type, size_bytes, step_position, loop_run_id").eq("workspace_id", workspaceId).in("loop_run_id", runIds);
@@ -1654,8 +1748,8 @@ export async function approveLoopApproval(input: {
   const { approval, loop, run, steps } = await loadOpenApproval(input.userId, input.workspaceId, input.approvalId);
   if (approval.previous_task_id) {
     const previous = (await db.from("tasks").select("*").eq("id", approval.previous_task_id).eq("workspace_id", input.workspaceId).maybeSingle()).data as Task | null;
-    if (previous && asKind(previous.expected_output) === "checklist") {
-      await saveChecklistPicks(input.workspaceId, previous, input.picks ?? []);
+    if (previous && asKind(previous.expected_output) === "checklist" && input.picks) {
+      await saveChecklistPicks(input.workspaceId, previous, input.picks);
     }
     if (previous && asKind(previous.expected_output) === "contacts") {
       await assertContactsDecided(input.workspaceId, previous.id);
@@ -1680,6 +1774,7 @@ export async function approveLoopApproval(input: {
   const updated = await db.from("loop_approvals").update({ status: "approved", resolved_at: now }).eq("id", approval.id).eq("workspace_id", input.workspaceId).eq("status", "open").select("id");
   if (updated.error) throw new HubError(updated.error.message, 500);
   if (!updated.data || (Array.isArray(updated.data) && updated.data.length === 0)) throw new HubError("Not found", 404);
+  await closeHumanReviewTasks(input.workspaceId, run.id, approval.step_position, "done", "Approved", true);
   const next = steps.find((step) => step.position === approval.step_position + 1);
   const previousTask = approval.previous_task_id
     ? ((await db.from("tasks").select("*").eq("id", approval.previous_task_id).eq("workspace_id", input.workspaceId).maybeSingle()).data as Task | null)
@@ -1718,6 +1813,7 @@ export async function respondToLoopApproval(input: { userId: string; workspaceId
     .select("id");
   if (updated.error) throw new HubError(updated.error.message, 500);
   if (!updated.data || (Array.isArray(updated.data) && updated.data.length === 0)) throw new HubError("Not found", 404);
+  await closeHumanReviewTasks(input.workspaceId, run.id, approval.step_position, "cancelled", response);
   if (stepIsBlocked(previous)) {
     const waiting = await db
       .from("loop_runs")

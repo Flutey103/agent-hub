@@ -64,11 +64,10 @@ test("email drafts and complete_task store the short summary the inbox shows", a
     assert.equal(memory.rows("tasks")[0]?.inbox_summary, "Drafted a hello for Ada.");
     await hub.completeTask(agent, { task_id: TASK, summary: "# A very long handoff\n\n" + "detail ".repeat(40), inbox_summary: "Sent the approved hello to Ada." });
     assert.equal(memory.rows("tasks").find((row) => row.id === TASK)?.inbox_summary, "Sent the approved hello to Ada.");
+    const review = memory.rows("tasks").find((row) => row.is_human === true && row.review_mode === "approval");
+    assert.equal(review?.inbox_summary, "Sent the approved hello to Ada.");
     const inbox = await listInbox(USER, WS, {});
-    const message = inbox.items.find((item) => item.item_key === "task:" + TASK);
-    assert.ok(message, inbox.items.map((item) => item.item_key).join(","));
-    assert.match(message.body, /Sent the approved hello to Ada/);
-    assert.equal(message.body.includes("very long handoff"), false);
+    assert.equal(inbox.items.some((item) => item.needs_action || item.body.includes("very long handoff")), false);
     for (const name of ["complete_task", "submit_for_approval", "put_loop_emails", "put_task_emails"]) {
       assert.match(tools.find((tool) => tool.name === name)?.description ?? "", /inbox_summary/);
       assert.match(tools.find((tool) => tool.name === name)?.description ?? "", /no markdown/);

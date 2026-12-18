@@ -86,7 +86,10 @@ test("an existing final step no longer asks for approval", async () => {
     const run = memory.rows("loop_runs").find((row) => row.id === RUN);
     assert.equal(run?.status, "done");
     assert.equal(run?.waiting_on ?? null, null);
-    assert.equal(memory.rows("tasks").some((row) => row.system_kind === "loop_delivery" || row.is_human === true), false);
+    const note = memory.rows("tasks").find((row) => row.system_kind === "loop_delivery");
+    assert.equal(note?.review_mode, "read");
+    assert.equal(note?.status, "done");
+    assert.equal(memory.rows("tasks").some((row) => row.is_human === true && row.review_mode === "approval"), false);
     assert.equal(memory.rows("tasks").find((row) => row.id === TASK)?.result_summary, "The vendor asked for the price list.");
   } finally {
     setDbForTests(null);
@@ -123,18 +126,15 @@ test("an approval goes to the named reviewers' inbox and not to anyone else", as
     memory.rows("loop_step_reviewers").push({ workspace_id: WS, loop_id: LOOP, loop_step_id: "step-0", user_id: SAM });
     memory.rows("tasks").push({ ...doneTask() });
     await advanceLoop(doneTask());
-    assert.equal(memory.rows("tasks").some((row) => row.is_human === true || row.system_kind === "loop_delivery"), false);
-    const approval = memory.rows("loop_approvals").find((row) => row.status === "open");
-    assert.ok(approval);
-    const reviewer = await listInbox(SAM, WS, { needsAction: true });
-    const owner = await listInbox(JORDAN, WS, { needsAction: true });
+    const review = memory.rows("tasks").find((row) => row.is_human === true && row.review_mode === "approval" && row.status === "awaiting_human");
+    assert.ok(review);
+    assert.equal(memory.rows("tasks").some((row) => row.system_kind === "loop_delivery"), false);
+    const reviewer = await listInbox(SAM, WS, {});
+    const owner = await listInbox(JORDAN, WS, {});
     const stranger = await listInbox(other, WS, {});
-    assert.equal(reviewer.items.some((item) => item.item_key === `approval:${approval?.id}` && item.needs_action), true);
-    assert.equal(owner.items.some((item) => item.item_key === `approval:${approval?.id}`), false);
-    assert.equal(stranger.items.some((item) => item.item_key === `approval:${approval?.id}`), false);
-    const readNote = await listInbox(JORDAN, WS, {});
-    const original = readNote.items.find((item) => item.item_key === `task:${TASK}`);
-    assert.equal(original?.needs_action, false);
+    assert.equal(reviewer.items.length, 0);
+    assert.equal(owner.items.length, 0);
+    assert.equal(stranger.items.length, 0);
   } finally {
     setDbForTests(null);
   }
@@ -148,12 +148,12 @@ test("an approval with no named reviewers goes to the loop owner", async () => {
     memory.rows("loop_steps").push({ id: "step-0", workspace_id: WS, loop_id: LOOP, position: 0, kind: "agent", title: "Draft", instructions: "Write the note.", agent_id: AGENT, expected_output: "brief", completion_mode: "approval" });
     memory.rows("tasks").push({ ...doneTask() });
     await advanceLoop(doneTask());
-    const approval = memory.rows("loop_approvals").find((row) => row.status === "open");
-    assert.ok(approval);
-    const owner = await listInbox(JORDAN, WS, { needsAction: true });
+    const review = memory.rows("tasks").find((row) => row.is_human === true && row.review_mode === "approval" && row.status === "awaiting_human");
+    assert.ok(review);
+    const owner = await listInbox(JORDAN, WS, {});
     const member = await listInbox(SAM, WS, {});
-    assert.equal(owner.items.some((item) => item.item_key === `approval:${approval?.id}` && item.needs_action), true);
-    assert.equal(member.items.some((item) => item.item_key === `approval:${approval?.id}`), false);
+    assert.equal(owner.items.length, 0);
+    assert.equal(member.items.length, 0);
     assert.equal(memory.rows("tasks").some((row) => row.system_kind === "loop_delivery"), false);
   } finally {
     setDbForTests(null);

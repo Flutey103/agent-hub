@@ -53,11 +53,7 @@ test("only a member can read a step's full output", async () => {
     assert.equal(body.at, "2026-12-09T12:00:00.000Z");
 
     const listed = await listInbox(USER, WS, {});
-    const message = listed.items.find((item) => item.item_key === "task:step-1");
-    assert.match(message?.body ?? "", /\/tasks\/step-1\/output/);
-    assert.equal((message?.body ?? "").includes("/loops/"), false);
-    const blank = listed.items.find((item) => item.item_key === "task:blank-1");
-    assert.equal((blank?.body ?? "").includes("View full output"), false);
+    assert.equal(listed.items.some((item) => item.item_key === "task:step-1" || item.item_key === "task:blank-1"), false);
 
     memory.setUser({ id: OTHER, email: "bea@example.com" });
     const hidden = await app.request(`http://localhost/api/workspaces/${WS}/tasks/step-1/output`, { headers: { authorization: "Bearer session" } });
