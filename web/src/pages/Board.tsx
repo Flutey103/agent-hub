@@ -1006,7 +1006,7 @@ function ReviewCheck({ checked, onChange }: { checked: boolean; onChange: (value
       <input type="checkbox" className="mt-0.5 size-4" checked={checked} onChange={(event) => onChange(event.target.checked)} />
       <span>
         <span className="font-medium">Needs reviewing</span>
-        <span className="mt-1 block text-muted-foreground">It stays in Review until you review it in the inbox.</span>
+        <span className="mt-1 block text-muted-foreground">It stays in Review until you review it on the Tasks board.</span>
       </span>
     </label>
   )

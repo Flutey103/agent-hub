@@ -536,7 +536,7 @@ export default function WorkflowEditorPage() {
       </Link>
       <PageHeader
         title={sample ? sampleLoop?.name || "Loop" : name.trim() || "Loop"}
-        description={sample ? "Sample loop. Nothing you change here is saved. A loop runs only when it is Active and an assistant checks in." : "Steps run in order. Turn it Active for an assistant to pick up the next check-in. An approval stops in your inbox."}
+        description={sample ? "Sample loop. Nothing you change here is saved. A loop runs only when it is Active and an assistant checks in." : "Steps run in order. Turn it Active for an assistant to pick up the next check-in. A review waits on the Tasks board."}
         actions={
           <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
           {canAdmin && id ? (
@@ -615,7 +615,7 @@ export default function WorkflowEditorPage() {
                     <span className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
                       <span>{step.kind === "approval" ? "You" : owner?.name ?? "No assistant"}</span>
                       {step.kind === "agent" ? <span>{OUTPUT_PICKER[step.expected_output]}</span> : <span>{completionLabel(step.completion_mode)}</span>}
-                      {step.kind === "agent" && steps[index + 1]?.kind === "approval" ? <span>{completionMode(steps[index + 1]?.completion_mode) === "progress" ? "Then it continues" : completionMode(steps[index + 1]?.completion_mode) === "read" ? "Then you read it" : "Then you approve"}</span> : null}
+                      {step.kind === "agent" && steps[index + 1]?.kind === "approval" ? <span>{completionMode(steps[index + 1]?.completion_mode) === "progress" ? "Then it continues" : completionMode(steps[index + 1]?.completion_mode) === "read" ? "Then you read it" : "Then you review"}</span> : null}
                       {step.kind === "agent" && (index === steps.length - 1 || completionMode(step.completion_mode) === "progress") ? <span>{completionLabel(step.completion_mode)}</span> : null}
                       {step.kind === "agent" && actionIsApproval(step) ? <span className="basis-full">Reviewing: {(step.reviewer_ids ?? []).length ? (step.reviewer_ids ?? []).map((id) => memberLabel(id, members.data ?? [], demo ? [{ user_id: demoUserId, display_name: "Jordan Lee" }, { user_id: "user-sam", display_name: "Sam Rivera" }] : (memberNames.data ?? []), userId)).join(", ") : "Loop owner"}</span> : null}
                       {step.use_approval_status === "pending" ? <span className="basis-full font-medium text-amber-800 dark:text-amber-200">{loopApprovalLine(useApprovals.data ?? [], step, id) ?? "Waiting on the owner's approval"}</span> : null}

@@ -77,6 +77,7 @@ export function InboxMailList({
             <Search className="size-5" />
           </button>
         </div>
+        <p className="text-sm text-muted-foreground md:hidden">Read-only results and deliveries. Newest first. Reviews happen on the Tasks board.</p>
         <Input className={cn(!searching && "hidden md:flex")} value={query.q ?? ""} onChange={(event) => onQuery({ ...query, q: event.target.value, page: 1 })} placeholder="Search subject and message" aria-label="Search inbox" />
         <div className="flex flex-wrap items-center gap-2">
           <div role="tablist" aria-label="Inbox" className="inline-flex h-12 min-w-0 items-center rounded-full bg-muted p-1">

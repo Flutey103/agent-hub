@@ -42,7 +42,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
   {
     id: "draft-review",
     name: "Draft and review",
-    description: "One assistant drafts, a second reviews, and you approve from the inbox.",
+    description: "One assistant drafts, a second reviews, and you review from the Tasks board.",
     cron: "0 9 * * 1-5",
     stages: [
       {
