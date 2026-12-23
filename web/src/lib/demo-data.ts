@@ -910,6 +910,61 @@ export const demoTasks: Task[] = [
     updated_at: ago(8 * minute),
     completed_at: null,
   },
+  {
+    id: "task-launch-images",
+    title: "Launch posts: image selects",
+    brief: "Send the launch posts with the caption that goes with each image.",
+    acceptance_criteria: null,
+    status: "done",
+    priority: 2,
+    assignee_capability: null,
+    assignee_agent_id: "agent-claude",
+    is_human: false,
+    claimed_by: null,
+    lease_expires_at: null,
+    claim_count: 1,
+    scheduled_for: null,
+    due_at: null,
+    parent_task_id: null,
+    loop_run_id: "run-images",
+    stage_index: 0,
+    review_by_capability: null,
+    input_artifact_ids: [],
+    output_artifact_ids: [],
+    result_summary: "Three launch posts are ready to review. Two of the captions are full posts, and one is a short reminder.",
+    expected_output: "image_selects",
+    created_at: ago(35 * minute),
+    updated_at: ago(9 * minute),
+    completed_at: ago(9 * minute),
+  },
+  {
+    id: "task-review-images",
+    title: "Review: Launch posts",
+    brief: "Claude sent three launch posts for the surgical training campaign. Check the images and captions that should progress. Leave the others unchecked. A comment is sent back only for the posts you write on. The overview is long on purpose so the review can be scanned without scrolling past every caption: robotic surgery is no longer a one platform room, hospitals now run mixed fleets, and trainees need console time on more than one system before the first case. Pick the posts that are accurate, sourced, and ready to publish.",
+    acceptance_criteria: "Each included post names a source and stays within the brand voice.",
+    status: "awaiting_human",
+    priority: 1,
+    assignee_capability: null,
+    assignee_agent_id: null,
+    is_human: true,
+    review_mode: "approval",
+    claimed_by: null,
+    lease_expires_at: null,
+    claim_count: 0,
+    scheduled_for: null,
+    due_at: null,
+    parent_task_id: "task-launch-images",
+    loop_run_id: "run-images",
+    stage_index: 1,
+    review_by_capability: null,
+    input_artifact_ids: [],
+    output_artifact_ids: [],
+    result_summary: "Claude sent three launch posts for the surgical training campaign. Check the images and captions that should progress. Leave the others unchecked. A comment is sent back only for the posts you write on. The overview is long on purpose so the review can be scanned without scrolling past every caption: robotic surgery is no longer a one platform room, hospitals now run mixed fleets, and trainees need console time on more than one system before the first case. Pick the posts that are accurate, sourced, and ready to publish.",
+    expected_output: "image_selects",
+    created_at: ago(8 * minute),
+    updated_at: ago(8 * minute),
+    completed_at: null,
+  },
 ]
 
 const sampleTokens = starterTokens()
@@ -1270,6 +1325,68 @@ export const demoLoopSteps = [
 const demoChecklistImage = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAUAAAAC0CAIAAABqhmJGAAAD20lEQVR4nO3TQU0EABREsXWAGrQgBSQhZE0gghsJR5AxyX9NaqGPr/e3lJ/nZ8rH60vK3+93ymM+SmCBBRZYYIEFDpiPElhggQUWWGCBA+ajBBZYYIEFFljggPkogQUWWGCBBRY4QODj5qMEFlhggQUWWOCA+SiBBRZYYIEFFjhA4OPmowQWWGCBBRZY4ID5KIEFFlhggQUWOEDg4+ajBBZYYIEFFljggPkogQUWWGCBBRY4QODj5qMEFlhggQUWWOCA+SiBBRZYYIEFFjhA4OPmowQWWGCBBRZY4ID5KIEFFlhggQUWOEDg4+ajBBZYYIEFFljggPkogQUWWGCBBRY4QODj5qMEFlhggQUWWOCA+SiBBRZYYIEFFjhA4OPmowQWWGCBBRZY4ID5KIEFFlhggQUWOEDg4+ajBBZYYIEFFljggPkogQUWWGCBBRY4QODj5qMEFlhggQUWWOCA+SiBBRZYYIEFFjhA4OPmowQWWGCBBRZY4ID5KIEFFlhggQUWOEDg4+ajBBZYYIEFFljggPkogQUWWGCBBRY4QODj5qMEFlhggQUWWOCA+SiBBRZYYIEFFjhA4OPmowQWWGCBBRZY4ID5KIEFFlhggQUWOEDg4+ajBBZYYIEFFljggPkogQUWWGCBBRY4QODj5qMEFlhggQUWWOCA+SiBBRZYYIEFFjhA4OPmowQWWGCBBRZY4ID5KIEFFlhggQUWOEDg4+ajBBZYYIEFFljggPkogQUWWGCBBRY4QODj5qMEFlhggQUWWOCA+SiBBRZYYIEFFjhA4OPmowQWWGCBBRZY4ID5KIEFFlhggQUWOEDg4+ajBBZYYIEFFljggPkogQUWWGCBBRY4QODj5qMEFlhggQUWWOCA+SiBBRZYYIEFFjhA4OPmowQWWGCBBRZY4ID5KIEFFlhggQUWOEDg4+ajBBZYYIEFFljggPkogQUWWGCBBRY4QODj5qMEFlhggQUWWOCA+SiBBRZYYIEFFjhA4OPmowQWWGCBBRZY4ID5KIEFFlhggQUWOEDg4+ajBBZYYIEFFljggPkogQUWWGCBBRY4QODj5qMEFlhggQUWWOCA+SiBBRZYYIEFFjjgHwVpUrOhJ/uEAAAAAElFTkSuQmCC"
 const demoChecklistImageAlt = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAUAAAAC0CAIAAABqhmJGAAAERUlEQVR4nO3TAQmAAADEQMuYzKAGMYIdxBTPYAwuwnac1xux+/kiduCFZQovLFMNLIcXlqkGlsMLy1QDy+GFZaqB5fDCMtXAcnhhmWpgObywTDWwHF5YphpYDi8sUw0shxeWqQaWwwvLVAPL4YVlqoHl8MIy1cByeGGZamA5vLBMNbAcXlimGlgOLyxTDSyHF5apBpbDC8tUA8vhhWWqgeXwwjLVwHJ4YZlqYDm8sEw1sBxeWKYaWA4vLFMNLIcXlqkGlsMLy1QDy+GFZaqB5fDCMtXAcnhhmWpgObywTDWwHF5YphpYDi8sUw0shxeWqQaWwwvLVAPL4YVlqoHl8MIy1cByeGGZamA5vLBMNbAcXlimGlgOLyxTDSyHF5apBpbDC8tUA8vhhWWqgeXwwjLVwHJ4YZlqYDm8sEw1sBxeWKYaWA4vLFMNLIcXlqkGlsMLy1QDy+GFZaqB5fDCMtXAcnhhmWpgObywTDWwHF5YphpYDi8sUw0shxeWqQaWwwvLVAPL4YVlqoHl8MIy1cByeGGZamA5vLBMNbAcXlimGlgOLyxTDSyHF5apBpbDC8tUA8vhhWWqgeXwwjLVwHJ4YZlqYDm8sEw1sBxeWKYaWA4vLFMNLIcXlqkGlsMLy1QDy+GFZaqB5fDCMtXAcnhhmWpgObywTDWwHF5YphpYDi8sUw0shxeWqQaWwwvLVAPL4YVlqoHl8MIy1cByeGGZamA5vLBMNbAcXlimGlgOLyxTDSyHF5apBpbDC8tUA8vhhWWqgeXwwjLVwHJ4YZlqYDm8sEw1sBxeWKYaWA4vLFMNLIcXlqkGlsMLy1QDy+GFZaqB5fDCMtXAcnhhmWpgObywTDWwHF5YphpYDi8sUw0shxeWqQaWwwvLVAPL4YVlqoHl8MIy1cByeGGZamA5vLBMNbAcXlimGlgOLyxTDSyHF5apBpbDC8tUA8vhhWWqgeXwwjLVwHJ4YZlqYDm8sEw1sBxeWKYaWA4vLFMNLIcXlqkGlsMLy1QDy+GFZaqB5fDCMtXAcnhhmWpgObywTDWwHF5YphpYDi8sUw0shxeWqQaWwwvLVAPL4YVlqoHl8MIy1cByeGGZamA5vLBMNbAcXlimGlgOLyxTDSyHF5apBpbDC8tUA8vhhWWqgeXwwjLVwHJ4YZlqYDm8sEw1sBxeWKYaWA4vLFMNLIcXlqkGlsMLy1QDy+GFZaqB5fDCMtXAcnhhmWpgObywTDWwHF5YphpYDi8sUw0shxeWqQaWwwvL1A/BxfAbuJCbvQAAAABJRU5ErkJggg=="
 
+const demoLaunchPostHugo = `Robotic surgery is no longer a one platform room.
+
+Last month the FDA cleared Medtronic's Hugo system for general surgery, covering procedures. Medtronic says account for around 3.5 million US operations a year. J&J's Ottava was authorised for general surgery in July, and Stryker now distributes CMR Surgical's Versius in the US.
+
+More choice for hospitals is good news. It also means more surgeons and trainees who need console time on more than one system, and theatre lists are not the place to find it.
+
+Our robotic trainers let teams practise on the real robot console with real soft tissue, so the first case on a new platform is not the first time the skills are used.
+
+How is your unit planning console time for trainees as new platforms arrive?
+
+#RoboticSurgery #SurgicalTraining #Simulation
+
+Source:
+https://www.medtechdive.com/news/medtronics-hugo-robot-gets-expanded-fda-clearance-in-general-surgery/874904/`
+
+const demoLaunchPostSim = `Simulation halved recorded errors. A month later, the scores had started to slip.
+
+A new single centre pilot in Frontiers in Medicine followed 76 surgical trainees through a modular laparoscopic simulation programme. Median recorded errors fell from 8 to 4 and median task time dropped from about 41 to 31 minutes. One month on, 79% of trainees scored lower than they had straight after training, although still above where they started.
+
+It is an uncontrolled pilot, so it cannot prove cause. But the pattern is one every trainer recognises: skills fade when practice stops.
+
+That is why we build laparoscopic simulators that are affordable and portable enough to sit in the department or go home with the trainee, so practice is little and often and not a once a year course.
+
+#Laparoscopy #SurgicalTraining #Simulation
+
+Source:
+https://www.frontiersin.org/journals/medicine/articles/10.3389/fmed.2026.2031719/full`
+
+export const demoImageSelects = [
+  {
+    id: "img-hugo",
+    text: demoLaunchPostHugo,
+    url: demoChecklistImage,
+    alt: "Hugo clearance post",
+    comment: null,
+    status: "pending" as const,
+    selected: false,
+  },
+  {
+    id: "img-sim",
+    text: demoLaunchPostSim,
+    url: demoChecklistImageAlt,
+    alt: "Laparoscopic simulation post",
+    comment: null,
+    status: "pending" as const,
+    selected: false,
+  },
+  {
+    id: "img-short",
+    text: "Office hours stay on Thursday at 10.",
+    url: demoChecklistImage,
+    alt: "Short reminder post",
+    comment: null,
+    status: "pending" as const,
+    selected: false,
+  },
+]
+
+export function demoImageSelectsFor(taskId: string) {
+  return taskId === "task-launch-images" || taskId === "task-review-images" ? demoImageSelects : []
+}
+
 export const demoApprovals = [
   {
     id: "appr-checklist",
@@ -1285,7 +1402,7 @@ export const demoApprovals = [
     expected_output: "checklist",
     output_spec: { allow_edits: true, pick: "multi" as const },
     checklist: [
-      { id: "c1", agent_item_id: "c1", title: "Publish the clinic note", body: "Short post for the newsletter.", selected: true, images: [{ url: demoChecklistImage, alt: "Clinic note visual" }, { url: demoChecklistImageAlt, alt: "Clinic note, second frame" }] },
+      { id: "c1", agent_item_id: "c1", title: "Publish the clinic note", body: "Short post for the newsletter. Lead with the Friday clinic hours, name the source note, and keep the public price at $29. Do not mention the early-access offer. The newsletter goes out Monday morning, so the copy should stand alone if a reader never opens the research pack. Include the booking link and the one-line reminder that Thursday office hours are unchanged.", selected: true, images: [{ url: demoChecklistImage, alt: "Clinic note visual" }, { url: demoChecklistImageAlt, alt: "Clinic note, second frame" }] },
       { id: "c2", agent_item_id: "c2", title: "Hold the pricing change", body: "Wait for the review.", selected: true, images: [{ url: demoChecklistImage, alt: "Pricing visual" }] },
       { id: "c3", agent_item_id: "c3", title: "Skip the vendor recap", body: "Nothing new this week.", selected: false },
     ],

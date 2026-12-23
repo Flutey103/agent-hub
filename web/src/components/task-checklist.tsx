@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { toast } from "sonner"
+import { CollapsibleText } from "@/components/collapsible-text"
 import { Button } from "@/components/ui/button"
 import { serverPost, serverSend } from "@/lib/api"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -15,7 +16,7 @@ interface ChecklistRow {
 }
 
 const demoItems: ChecklistRow[] = [
-  { id: "item-clinic", title: "Publish the clinic note", body: "Short post for the newsletter.", selected: true },
+  { id: "item-clinic", title: "Publish the clinic note", body: "Short post for the newsletter. Lead with the Friday clinic hours, name the source note, and keep the public price at $29. Do not mention the early-access offer. The newsletter goes out Monday morning, so the copy should stand alone if a reader never opens the research pack. Include the booking link and the one-line reminder that Thursday office hours are unchanged.", selected: true },
   { id: "item-pricing", title: "Hold the pricing change", body: "Wait for the review.", selected: false },
   { id: "item-vendor", title: "Skip the vendor recap", body: "Nothing new this week.", selected: null },
 ]
@@ -27,7 +28,7 @@ export function TaskChecklist({ taskId }: { taskId: string }) {
   const query = useQuery({
     queryKey: ["task-checklist", workspaceId, taskId, demo],
     queryFn: async () => {
-      if (demo) return taskId === "task-checklist" ? demoItems : []
+      if (demo) return taskId === "task-checklist" || taskId === "task-review-checklist" ? demoItems : []
       const body = await serverSend<{ items: ChecklistRow[] }>("GET", `/workspaces/${workspaceId}/tasks/${taskId}/checklist`)
       return body.items
     },
@@ -72,11 +73,9 @@ export function TaskChecklist({ taskId }: { taskId: string }) {
             <li key={item.id} className="rounded-md border p-2">
               <label className="flex min-h-11 items-start gap-2 text-sm">
                 <input type="checkbox" className="mt-1 size-4" checked={Boolean(item.selected)} onChange={(event) => void toggle(item.id, event.target.checked)} />
-                <span>
-                  <span className="font-medium">{item.title}</span>
-                  {item.body ? <span className="mt-1 block text-muted-foreground">{item.body}</span> : null}
-                </span>
+                <span className="font-medium">{item.title}</span>
               </label>
+              {item.body ? <CollapsibleText text={item.body} className="mt-1 pl-6 text-sm text-muted-foreground" /> : null}
             </li>
           ))}
         </ul>
