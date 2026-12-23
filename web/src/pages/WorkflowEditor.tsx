@@ -6,11 +6,11 @@ import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
 import { scheduleOf, type LoopSchedule } from "../../../shared/loop-schedule"
 import { OUTPUT_PICKER, asKind, invalidLoopStepIndexes, normalizeSpec, type OutputKind, type OutputSpec } from "../../../shared/loop-output"
-import { activationBlockers, stageDoneForSave, type StageDone } from "../../../shared/step-guide"
+import { actionIsApproval, activationBlockers, stageDoneForSave, type StageDone } from "../../../shared/step-guide"
 import { saveFailureMessage, stepForSave } from "../../../shared/loop-editor"
-import { StepGuide } from "@/components/step-guide"
+import { StepGuide, memberLabel } from "@/components/step-guide"
 import { LoopScheduleForm } from "@/components/loop-schedule-form"
-import { demoApprovals, demoLoopSteps, demoLoops, demoRuns, demoTasks } from "@/lib/demo-data"
+import { demoApprovals, demoLoopSteps, demoLoops, demoRuns, demoTasks, demoUserId } from "@/lib/demo-data"
 import { loopApprovalLine } from "@/components/approval-card"
 import { ActivateSwitch } from "@/components/activate-switch"
 import { Button } from "@/components/ui/button"
@@ -211,7 +211,7 @@ export default function WorkflowEditorPage() {
     if (sample) {
       setSteps(demoLoopSteps.filter((step) => step.loop_id === id).map((step) => {
         const draft = { kind: step.kind, title: step.title, instructions: step.instructions, agent_id: step.agent_id ?? "", expected_output: asKind((step as { expected_output?: string }).expected_output), output_spec: normalizeSpec(asKind((step as { expected_output?: string }).expected_output), (step as { output_spec?: unknown }).output_spec), completion_mode: completionMode((step as { completion_mode?: string }).completion_mode) }
-        return { ...draft, can_request_rework: true, local_key: step.id, stage_done: stageDoneForSave(draft, undefined) }
+        return { ...draft, reviewer_ids: (step as { reviewer_ids?: string[] }).reviewer_ids ?? [], can_request_rework: true, local_key: step.id, stage_done: stageDoneForSave(draft, undefined) }
       }))
       setName(sampleLoop?.name ?? "")
       setDesignSystemId(null)
@@ -617,6 +617,7 @@ export default function WorkflowEditorPage() {
                       {step.kind === "agent" ? <span>{OUTPUT_PICKER[step.expected_output]}</span> : <span>{completionLabel(step.completion_mode)}</span>}
                       {step.kind === "agent" && steps[index + 1]?.kind === "approval" ? <span>{completionMode(steps[index + 1]?.completion_mode) === "progress" ? "Then it continues" : completionMode(steps[index + 1]?.completion_mode) === "read" ? "Then you read it" : "Then you approve"}</span> : null}
                       {step.kind === "agent" && (index === steps.length - 1 || completionMode(step.completion_mode) === "progress") ? <span>{completionLabel(step.completion_mode)}</span> : null}
+                      {step.kind === "agent" && actionIsApproval(step) ? <span className="basis-full">Reviewing: {(step.reviewer_ids ?? []).length ? (step.reviewer_ids ?? []).map((id) => memberLabel(id, members.data ?? [], demo ? [{ user_id: demoUserId, display_name: "Jordan Lee" }, { user_id: "user-sam", display_name: "Sam Rivera" }] : (memberNames.data ?? []), userId)).join(", ") : "Loop owner"}</span> : null}
                       {step.use_approval_status === "pending" ? <span className="basis-full font-medium text-amber-800 dark:text-amber-200">{loopApprovalLine(useApprovals.data ?? [], step, id) ?? "Waiting on the owner's approval"}</span> : null}
                       {step.use_approval_status === "approved" ? <span>{loopApprovalLine(useApprovals.data ?? [], step, id) ?? "Owner approved"}</span> : null}
                       {step.use_approval_status === "declined" || step.use_approval_status === "revoked" ? <span className="basis-full font-medium text-red-700 dark:text-red-300">{loopApprovalLine(useApprovals.data ?? [], step, id) ?? "Owner declined. This step will not run."}</span> : null}
@@ -643,7 +644,7 @@ export default function WorkflowEditorPage() {
                     agents={agents}
                     userId={userId}
                     members={members.data ?? []}
-                    memberNames={memberNames.data ?? []}
+                    memberNames={demo ? [{ user_id: demoUserId, display_name: "Jordan Lee" }, { user_id: "user-sam", display_name: "Sam Rivera" }] : (memberNames.data ?? [])}
                     folders={folderQuery.data?.folders ?? []}
                     designSystems={designSystems.data ?? []}
                     designSystemId={designSystemId}
