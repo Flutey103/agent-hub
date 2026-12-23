@@ -623,6 +623,6 @@ export async function approveImageSelects(input: { userId: string; workspaceId: 
 
 export async function assertImageSelectsApproved(workspaceId: string, taskId: string): Promise<void> {
   const current = readyRows(await rowsForTask(workspaceId, taskId));
-  if (!current.length) throw new HubError("This step needs image selects. Send them with put_loop_image_selects, or call release_task with a reason.", 409);
+  if (!current.length) throw new HubError("This step needs image selects. Send them with put_loop_image_selects. Send each image in pieces with append_image_chunk, and include the sha256 checksum on every piece. Only call release_task after a small test piece has failed.", 409);
   if (!current.some((item) => item.status === "approved" && item.selected)) throw new HubError("Select at least one image to progress.", 409);
 }

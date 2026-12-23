@@ -4,7 +4,7 @@ import { useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
-import { STALE_LABEL, STALE_MARKER } from "../../../shared/rework"
+import { STALE_LABEL, STALE_MARKER, queuedReleaseReason } from "../../../shared/rework"
 import { dedupeBrief } from "../../../shared/loop-output"
 import { AgentAvatar, AgentIdentity, findAgent } from "@/components/agent-avatar"
 import { DeleteIconButton } from "@/components/delete-icon-button"
@@ -180,6 +180,13 @@ export default function TaskDetailPage() {
             <StatusLabel status={task.status} />
             {task.status === "done" ? <span>Done by {named(task.completed_by_agent_id ?? null)?.name ?? "you"}</span> : null}
             {task.last_release_reason === STALE_MARKER ? <span className="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-950 dark:bg-amber-950 dark:text-amber-100">{STALE_LABEL}</span> : null}
+          </div>
+          {queuedReleaseReason(task) ? (
+            <p className="mt-3 max-w-prose break-words whitespace-pre-wrap rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">
+              <span className="font-medium">Released:</span> {queuedReleaseReason(task)}
+            </p>
+          ) : null}
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
             <span>{PRIORITY_LABEL[task.priority]}</span>
             {task.source_loop_run_id ? <SourceRunLink runId={task.source_loop_run_id} /> : null}
             <span className="inline-flex items-center gap-1.5">

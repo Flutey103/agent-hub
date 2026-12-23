@@ -81,9 +81,12 @@ test("image selects force approval and a comment can be sent back", async () => 
 test("full images upload by signed URL, and only the checked ones progress", async () => {
   const loopTool = tools.find((tool) => tool.name === "put_loop_image_selects");
   const confirmTool = tools.find((tool) => tool.name === "confirm_image_select_uploads");
-  assert.match(loopTool?.description ?? "", /upload_url/);
+  assert.match(loopTool?.description ?? "", /upload_id/);
   assert.match(loopTool?.description ?? "", /15 MB/);
   assert.match(loopTool?.description ?? "", /does not resize/);
+  assert.match(loopTool?.description ?? "", /sha256 checksum on every piece/);
+  assert.match(loopTool?.description ?? "", /400 to 1,000 bytes/);
+  assert.doesNotMatch(loopTool?.description ?? "", /48 to 96 KB pieces/);
   assert.match(confirmTool?.description ?? "", /not resized/);
   assert.throws(() => assertImageSelectBytes("image/png", new Uint8Array(IMAGE_SELECT_MAX_BYTES + 1)), /15 MB/);
   const picks = readFileSync(new URL("../../supabase/migrations/20261214214146_image_select_picks.sql", import.meta.url), "utf8");

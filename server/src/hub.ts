@@ -18,6 +18,7 @@ import { noteLoopPickup } from "./loop-service.js";
 import { advanceLoop, assertLoopOutput, assertLoopTaskClaimable, failLastLoopStep, loopClaimExtras, startDueLoops } from "./loops.js";
 import { cleanInboxSummary } from "../../shared/inbox-summary.js";
 import { OUTPUT_EXPECTATION, asKind } from "../../shared/loop-output.js";
+import { IMAGE_SELECT_UPLOAD_GUIDANCE } from "../../shared/response-types.js";
 import { taskReturnExpectation } from "../../shared/task-return.js";
 import type { Agent, Artifact, Task } from "./types.js";
 
@@ -304,7 +305,11 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
     return attachDesign({
       ...built,
       task: { ...built.task, response_type: kind, instructions: task.brief },
-      instructions: kind === "brief" ? built.instructions : `${expectation}\n\nBrief:\n${task.brief}\n\n${built.instructions}`,
+      instructions: kind === "brief"
+        ? built.instructions
+        : kind === "image_selects"
+          ? `${expectation}\n\nBrief:\n${task.brief}\n\nDo the work described in brief. Read knowledge.required before you start. That includes General sections set to always include. knowledge.available can be opened with read_knowledge. Send the image selects with put_task_image_selects. ${IMAGE_SELECT_UPLOAD_GUIDANCE} Every claimed task must end in complete_task, submit_for_approval, or release_task before this check-in ends. Do not hand the work off to another environment mid-task.`
+          : `${expectation}\n\nBrief:\n${task.brief}\n\n${built.instructions}`,
     }, design);
   }
   const loop = await loopClaimExtras(task);
@@ -335,6 +340,8 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
       ? "The accepted contacts in previous_output.contacts and accepted_contacts are the input for this step. Add them as leads, then call record_contact_outcome for each one with done or failed and a note. Read knowledge.required, then finish with complete_task."
       : loop.previous_output?.items?.length
       ? "The picked items in previous_output, and the same list in the brief and instructions, are the input for this step. Each item may include images with a signed url and alt text. Use those images. Do not redo items that were not picked. Read knowledge.required, then finish with complete_task or submit_for_approval. Call release_task with a reason if you cannot do it."
+      : asKind(task.expected_output) === "image_selects"
+      ? `This is a loop step. Read knowledge.required, the instructions, earlier steps, files, comments (open ones are flagged), and any rework note. Send the image selects with put_loop_image_selects. ${IMAGE_SELECT_UPLOAD_GUIDANCE}`
       : loop.next_is_approval
       ? "This is a loop step. Read knowledge.required, the instructions, earlier steps, files, comments (open ones are flagged), and any rework note. Save files with put_loop_file. The next step is a person's approval: call submit_for_approval with a summary they can read."
       : loop.completion_mode === "progress"

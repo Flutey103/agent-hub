@@ -12,8 +12,18 @@ export const SUPERSEDED_MARKER = "superseded"
 
 export const STALE_LABEL = "Needs re-review"
 
+const INTERNAL_RELEASE_MARKERS = new Set([REWORK_MARKER, STALE_MARKER, SUPERSEDED_MARKER])
+
 export function isParkedTask(task: { status?: string | null; scheduled_for?: string | null; last_release_reason?: string | null }): boolean {
   return (task.status === "queued" || task.status === "claimed") && task.last_release_reason === STALE_MARKER && task.scheduled_for === STALE_HOLD
+}
+
+/** Agent-written reason on a queued task. Internal rework, stale, and superseded markers stay hidden. */
+export function queuedReleaseReason(task: { status?: string | null; last_release_reason?: string | null }): string | null {
+  if (task.status !== "queued" && task.status !== "assigned") return null
+  const reason = typeof task.last_release_reason === "string" ? task.last_release_reason.trim() : ""
+  if (!reason || INTERNAL_RELEASE_MARKERS.has(reason)) return null
+  return reason
 }
 
 /** Who may send a finished step or task back. Named reviewers win. Otherwise the loop owner, or for a standalone task the creator, an owner or admin, or the assistant's owner. */

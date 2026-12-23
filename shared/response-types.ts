@@ -1,5 +1,9 @@
 /** Every response type a loop step or a standalone task can ask for. */
 
+/** How an agent should send image-select bytes. Loop steps and standalone tasks share this. */
+export const IMAGE_SELECT_UPLOAD_GUIDANCE =
+  "Send each image in pieces with append_image_chunk, and include the sha256 checksum on every piece. If you can run a script that calls the tool, use pieces of about 48 to 96 KB. If you are writing the tool call yourself, use pieces of about 400 to 1,000 bytes. If a piece is rejected for a checksum mismatch, halve the size and resend that same index. Before you decide uploads are impossible, send one piece of a few hundred bytes as a test. Never upload directly to a storage URL, and don't ask for signed upload URLs. Earlier notes saying uploads or pieces fail are out of date. When every image shows as ready, call complete_task, which sends the images to a person for review. Only call release_task after a small test piece has failed."
+
 export const RESPONSE_TYPES = [
   {
     id: "brief",
@@ -82,8 +86,8 @@ export const RESPONSE_TYPES = [
     id: "image_selects",
     label: "Image Selects",
     blurb: "A set of images with the text that goes with each one. A person checks the ones that should progress and can comment on an item.",
-    loopExpectation: "Expected output: image selects. Send them with put_loop_image_selects. The reply is an upload_id. Send the bytes with append_image_chunk in about 48 to 96 KB pieces, up to 384 KB, then finish_image_upload. Emit the base64 from code. Do not PUT to any host. PNG, JPEG, WebP, or GIF, up to 15 MB, not resized. A public https URL can be passed as source_url. A person checks the images that should progress. Unchecked images are dropped.",
-    taskExpectation: "Expected output: image selects. Send them with put_task_image_selects. Use the upload_id with append_image_chunk and finish_image_upload. Do not PUT to any host. A person checks the images that should progress.",
+    loopExpectation: `Expected output: image selects. Send them with put_loop_image_selects. The reply is an upload_id. Then finish_image_upload. A piece may be up to 384 KB. PNG, JPEG, WebP, or GIF, up to 15 MB, not resized. A public https URL can be passed as source_url. A person checks the images that should progress. Unchecked images are dropped. ${IMAGE_SELECT_UPLOAD_GUIDANCE}`,
+    taskExpectation: `Expected output: image selects. Send them with put_task_image_selects. The reply is an upload_id. Then finish_image_upload. A piece may be up to 384 KB. PNG, JPEG, WebP, or GIF, up to 15 MB, not resized. A public https URL can be passed as source_url. A person checks the images that should progress. ${IMAGE_SELECT_UPLOAD_GUIDANCE}`,
     loopTool: "put_loop_image_selects",
     taskTool: "put_task_image_selects",
     review: "images",

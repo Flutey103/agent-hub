@@ -87,7 +87,7 @@ export function missingOutputMessage(kind: OutputKind): string {
   if (kind === "checklist") return "This step needs a checklist. Send items with put_loop_checklist, or call release_task with a reason."
   if (kind === "contacts") return "This step needs contacts. Send them with put_loop_contacts, or call release_task with a reason."
   if (kind === "emails") return "This step needs email drafts. Send them with put_loop_emails, or call release_task with a reason."
-  if (kind === "image_selects") return "This step needs image selects. Send them with put_loop_image_selects, or call release_task with a reason."
+  if (kind === "image_selects") return "This step needs image selects. Send them with put_loop_image_selects. Send each image in pieces with append_image_chunk, and include the sha256 checksum on every piece. Only call release_task after a small test piece has failed."
   return `This step needs a written brief of at least ${BRIEF_MIN} characters.`
 }
 

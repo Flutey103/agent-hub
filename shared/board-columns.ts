@@ -2,7 +2,7 @@
 
 import { OUTPUT_LABEL, asKind } from "./loop-output.js"
 import { isReadOnlyLoopNote } from "./loop-result.js"
-import { isParkedTask } from "./rework.js"
+import { isParkedTask, queuedReleaseReason } from "./rework.js"
 
 export const BOARD_COLUMNS = [
   { id: "todo", label: "To do" },
@@ -47,6 +47,8 @@ export interface WorkCard {
   /** Set for hub tasks the product created, such as a design-system build. */
   systemKind: string | null
   canRequestRework?: boolean
+  /** Agent-written reason when this queued card was released. Internal markers are omitted. */
+  releaseReason?: string | null
 }
 
 /** Short label for a finished card. Failed work is not "done by" anyone. */
@@ -351,6 +353,7 @@ export function hubWorkCards(input: {
       outputLabel: task.expected_output && task.system_kind !== "loop_delivery" ? OUTPUT_LABEL[asKind(task.expected_output)] : null,
       systemKind: task.system_kind ?? null,
       canRequestRework: task.can_request_rework === true,
+      releaseReason: queuedReleaseReason(task),
     })
   }
   const covered = new Set(cards.filter((card) => card.loopRunId).map((card) => `${card.loopRunId}:${card.stepPosition}`))

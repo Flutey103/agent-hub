@@ -27,6 +27,7 @@ import * as hub from "./hub.js";
 import type { Agent, BoardTaskSource } from "./types.js";
 import { listAccessibleWorkspaces, resolveToolWorkspace, type WorkspaceEcho } from "./workspace-access.js";
 import { COMPLETION_OPTIONS } from "../../shared/loop-result.js";
+import { IMAGE_SELECT_UPLOAD_GUIDANCE } from "../../shared/response-types.js";
 
 const FINISH_SETTINGS = COMPLETION_OPTIONS.map((option) => `${option.label} (${option.value})`).join(", ");
 
@@ -680,7 +681,7 @@ export const tools: ToolDef[] = [
   {
     name: "put_loop_image_selects",
     description:
-      "Send the image selects for the image selects step you hold. Each item needs text and one image. When you have the bytes, pass media_type (image/png, image/jpeg, image/webp, or image/gif) and omit the file. The reply is an upload_id and nothing else. Send the bytes with append_image_chunk, then finish_image_upload. That is the only standard path and needs no outbound network. Use chunks of about 48 to 96 KB of raw bytes. A chunk may be up to 384 KB. A full 15 MB image should use chunks of about 192 to 384 KB so it stays under 80 chunks. Produce the base64 in code. Do not type or copy it by hand. Do not PUT anywhere and do not ask anyone to allow a host. Pass source_url only when the image is already at a public https URL. include_signed_upload_url is an opt-in for a client that can already reach storage; leave it off. This hub does not resize images. Also pass inbox_summary: a short plain summary, a few sentences and no markdown. A person checks which images progress. Unchecked images are dropped. Comments come back in image_select_feedback. Approved images are in approved_image_selects.",
+      `Send the image selects for the image selects step you hold. Each item needs text and one image. When you have the bytes, pass media_type (image/png, image/jpeg, image/webp, or image/gif) and omit the file. The reply is an upload_id and nothing else. Then finish_image_upload. That is the only standard path and needs no outbound network. A piece may be up to 384 KB. PNG, JPEG, WebP, or GIF, up to 15 MB. This hub does not resize images. Pass source_url only when the image is already at a public https URL. Leave include_signed_upload_url off. Also pass inbox_summary: a short plain summary, a few sentences and no markdown. A person checks which images progress. Unchecked images are dropped. Comments come back in image_select_feedback. Approved images are in approved_image_selects. ${IMAGE_SELECT_UPLOAD_GUIDANCE}`,
     shape: {
       task_id: uuid,
       inbox_summary: z.string().max(400).optional(),
@@ -698,7 +699,7 @@ export const tools: ToolDef[] = [
   {
     name: "put_task_image_selects",
     description:
-      "Send the image selects for a standalone task whose response type is image_selects. Do not use this for a loop step; that step uses put_loop_image_selects. When you have the bytes, pass media_type and omit the file. The reply is an upload_id. Send chunks with append_image_chunk (about 48 to 96 KB raw, up to 384 KB) and finish_image_upload. Produce the base64 in code. Do not PUT anywhere. Pass source_url only when the image is already at a public https URL. include_signed_upload_url is off unless the client can already reach storage. Up to 15 MB, PNG, JPEG, WebP, or GIF. This hub does not resize the file. Also pass inbox_summary when you have a short plain summary.",
+      `Send the image selects for a standalone task whose response type is image_selects. Do not use this for a loop step; that step uses put_loop_image_selects. When you have the bytes, pass media_type and omit the file. The reply is an upload_id. Then finish_image_upload. A piece may be up to 384 KB. PNG, JPEG, WebP, or GIF, up to 15 MB. This hub does not resize the file. Pass source_url only when the image is already at a public https URL. Leave include_signed_upload_url off. Also pass inbox_summary when you have a short plain summary. ${IMAGE_SELECT_UPLOAD_GUIDANCE}`,
     shape: {
       task_id: uuid,
       inbox_summary: z.string().max(400).optional(),
@@ -716,7 +717,7 @@ export const tools: ToolDef[] = [
   {
     name: "begin_image_upload",
     description:
-      "Reserve one image select when you are not sending the whole list with put_loop_image_selects or put_task_image_selects. Returns upload_id only. Then append_image_chunk and finish_image_upload. Pass text and media_type. Optional total_bytes and sha256 are the full-image checks you will pass again to finish_image_upload. include_signed_upload_url stays off.",
+      `Reserve one image select when you are not sending the whole list with put_loop_image_selects or put_task_image_selects. Returns upload_id only. Then finish_image_upload. Pass text and media_type. Optional total_bytes and sha256 are the full-image checks you will pass again to finish_image_upload. A piece may be up to 384 KB. PNG, JPEG, WebP, or GIF, up to 15 MB. Leave include_signed_upload_url off. ${IMAGE_SELECT_UPLOAD_GUIDANCE}`,
     shape: {
       task_id: uuid,
       text: z.string().min(1).max(4000),
@@ -739,7 +740,7 @@ export const tools: ToolDef[] = [
   {
     name: "append_image_chunk",
     description:
-      "Send one piece of an image select. upload_id comes from put_loop_image_selects, put_task_image_selects, or begin_image_upload. index starts at 0. data_base64 is the raw chunk, about 48 to 96 KB and at most 384 KB, encoded by your code as base64. Do not transcribe it by hand. Optional sha256 is the lowercase hex of those raw bytes; a mismatch is rejected with the expected and received hash and the received byte count. Sending the same index again replaces that chunk. The reply includes bytes_received, chunk_sha256, chunks_stored, and total_bytes_so_far. No outbound network. This hub does not resize the file.",
+      `Send one piece of an image select. upload_id comes from put_loop_image_selects, put_task_image_selects, or begin_image_upload. index starts at 0. data_base64 is the raw piece, at most 384 KB, encoded as base64. sha256 is the lowercase hex of those raw bytes; include it on every piece. A mismatch is rejected with the expected and received hash and the received byte count. Sending the same index again replaces that piece. The reply includes bytes_received, chunk_sha256, chunks_stored, and total_bytes_so_far. No outbound network. PNG, JPEG, WebP, or GIF, up to 15 MB. This hub does not resize the file. ${IMAGE_SELECT_UPLOAD_GUIDANCE}`,
     shape: {
       upload_id: uuid,
       index: z.number().int().min(0).max(79),
