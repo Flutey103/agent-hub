@@ -12,7 +12,7 @@ import { DOCX_TYPE, assertLoopFileInput, docxPreview, signLoopObject, storeLoopO
 import { acceptedContactsForRun, assertContactsDecided, listTaskContacts } from "./loop-contacts.js";
 import { approvedEmailsForRun, assertEmailsDecided, listTaskEmails, presentEmailRow } from "./loop-emails.js";
 import { approvedImageSelectsForRun, assertImageSelectsApproved, imageSelectFeedbackForRun, listTaskImageSelects } from "./loop-image-selects.js";
-import { BRIEF_MIN, CHECKLIST_HARD_CAP, OUTPUT_EXPECTATION, asKind, formatPrevious, missingOutputMessage, normalizeSpec, type OutputKind, type OutputSpec, type PreviousOutput } from "../../shared/loop-output.js";
+import { BRIEF_MIN, CHECKLIST_HARD_CAP, OUTPUT_EXPECTATION, asKind, formatPrevious, missingOutputMessage, normalizeSpec, withCurrentImageSelectBrief, type OutputKind, type OutputSpec, type PreviousOutput } from "../../shared/loop-output.js";
 import { fileLoopStepDocument } from "./document-folders.js";
 import { completionMode, type CompletionMode } from "../../shared/loop-result.js";
 import { latestArtifactByKey, logActivity } from "./hub.js";
@@ -1935,7 +1935,7 @@ export async function loopClaimExtras(task: Task) {
     const picks = previous?.kind === "checklist" && previous.items.length ? `These picked items are the input for this step.\n${formatPrevious(previous)}` : "";
     const attached = await loopDesignSystemId(task.workspace_id, run.loop_id);
     const approvedEmails = previous?.kind === "emails" ? previous.emails : await approvedEmailsBefore(task);
-    return { kind: "loop_step" as const, step_index: task.stage_index, instructions: [task.brief, picks].filter(Boolean).join("\n\n"), next_is_approval: false, completion_mode: "read" as const, design_system_id: attached, earlier: [], files: signedBare, comments, open_comments: comments.filter((comment) => comment.open).length, rework_notes: [], rework_count: 0, image_select_feedback: task.loop_run_id ? await imageSelectFeedbackForRun(task.workspace_id, task.loop_run_id) : [], approved_image_selects: task.loop_run_id ? await approvedImageSelectsForRun(task.workspace_id, task.loop_run_id) : [], previous_output: previous, accepted_contacts: previous?.kind === "contacts" ? previous.contacts : [], approved_emails: approvedEmails };
+    return { kind: "loop_step" as const, step_index: task.stage_index, instructions: [withCurrentImageSelectBrief(task.brief, task.expected_output, true), picks].filter(Boolean).join("\n\n"), next_is_approval: false, completion_mode: "read" as const, design_system_id: attached, earlier: [], files: signedBare, comments, open_comments: comments.filter((comment) => comment.open).length, rework_notes: [], rework_count: 0, image_select_feedback: task.loop_run_id ? await imageSelectFeedbackForRun(task.workspace_id, task.loop_run_id) : [], approved_image_selects: task.loop_run_id ? await approvedImageSelectsForRun(task.workspace_id, task.loop_run_id) : [], previous_output: previous, accepted_contacts: previous?.kind === "contacts" ? previous.contacts : [], approved_emails: approvedEmails };
   }
   const next = steps.find((step) => step.position === (task.stage_index ?? 0) + 1);
   const earlier = await earlierNotes(task.workspace_id, run.id);
@@ -1959,7 +1959,7 @@ export async function loopClaimExtras(task: Task) {
   return {
     kind: "loop_step" as const,
     step_index: task.stage_index,
-    instructions: [current?.instructions, picks].filter(Boolean).join("\n\n") || task.brief,
+    instructions: [current?.instructions, picks].filter(Boolean).join("\n\n") || withCurrentImageSelectBrief(task.brief, task.expected_output, true),
     next_is_approval: next?.kind === "approval",
     completion_mode: completionMode(current?.completion_mode),
     design_system_id: await loopDesignSystemId(task.workspace_id, run.loop_id),

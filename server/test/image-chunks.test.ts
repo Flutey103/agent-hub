@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { IMAGE_SELECT_MAX_BYTES } from "../src/checklist-images.js";
 import { HubError, setDbForTests } from "../src/db.js";
 import { releaseTask } from "../src/hub.js";
+import { IMAGE_CHUNK_MAX_INDEX } from "../../shared/response-types.js";
 import { appendImageChunk, beginImageUpload, chunkBytes, encodeBytea, finishImageUpload, putLoopImageSelects, sha256Hex, sweepUnreadyImageUploads } from "../src/loop-image-selects.js";
 import { setLoopStorageForTests } from "../src/loop-files.js";
 import type { Agent } from "../src/types.js";
@@ -192,4 +193,20 @@ test("bytea hex from PostgREST round-trips for PNG, JPEG, WebP, and GIF, and has
     const path = String(memory.rows("loop_image_selects").find((row) => row.id === begun.upload_id)?.image_path);
     assert.equal(Buffer.from(files.get(path) ?? []).equals(Buffer.from(format.bytes)), true);
   }
+});
+
+test("a piece index above the old 80-piece cap is accepted, and the new cap is enforced", async () => {
+  setup();
+  const opened = await putLoopImageSelects(agent, {
+    task_id: TASK,
+    items: [{ text: "Full photo", media_type: "image/png" }],
+  });
+  const uploadId = opened.uploads[0]?.upload_id ?? "";
+  const piece = Buffer.from("abcd").toString("base64");
+  const stored = await appendImageChunk(agent, { upload_id: uploadId, index: 80, data_base64: piece, sha256: sha256Hex(Buffer.from("abcd")) });
+  assert.equal(stored.index, 80);
+  await assert.rejects(
+    () => appendImageChunk(agent, { upload_id: uploadId, index: IMAGE_CHUNK_MAX_INDEX + 1, data_base64: piece }),
+    (error: unknown) => error instanceof HubError && new RegExp(`0 to ${IMAGE_CHUNK_MAX_INDEX}`).test((error as Error).message),
+  );
 });

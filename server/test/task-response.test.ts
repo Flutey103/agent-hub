@@ -23,6 +23,10 @@ test("tasks and loops share one list of response types", () => {
   assert.match(taskReturnExpectation("checklist"), /put_task_checklist/);
   assert.match(taskReturnExpectation("pdf"), /put_task_file/);
   assert.match(taskReturnExpectation("contacts"), /put_task_contacts/);
+  assert.match(taskReturnExpectation("image_selects"), /put_task_image_selects/);
+  assert.match(taskReturnExpectation("image_selects"), /sha256 checksum on every piece/);
+  assert.match(taskReturnExpectation("image_selects"), /400 to 1,000 bytes/);
+  assert.match(taskReturnExpectation("image_selects"), /don't ask for signed upload URLs/);
   const sql = readFileSync(new URL("../../supabase/migrations/20261209320000_task_response_types.sql", import.meta.url), "utf8");
   assert.match(sql, /'brief', 'pdf', 'docx', 'csv', 'checklist', 'contacts'/);
   assert.doesNotMatch(sql, /references auth\.users/i);

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { cleanInboxSummary } from "../../shared/inbox-summary.js";
+import { IMAGE_CHUNK_MAX_INDEX } from "../../shared/response-types.js";
 import { IMAGE_SELECT_MAX_BYTES, assertImageSelectBytes, type ChecklistImageType } from "./checklist-images.js";
 import { db, HubError } from "./db.js";
 import { createLoopUploadUrl, readLoopObject, removeLoopObject, signLoopObject, storeLoopObject } from "./loop-files.js";
@@ -433,7 +434,7 @@ export async function beginImageUpload(agent: Agent, input: { task_id: string; t
 
 export async function appendImageChunk(agent: Agent, input: { upload_id: string; index: number; data_base64: string; sha256?: string }) {
   const row = await unreadyHeldUpload(agent, input.upload_id);
-  if (!Number.isInteger(input.index) || input.index < 0 || input.index > 79) throw new HubError("Chunk index must be 0 to 79.", 400);
+  if (!Number.isInteger(input.index) || input.index < 0 || input.index > IMAGE_CHUNK_MAX_INDEX) throw new HubError(`Chunk index must be 0 to ${IMAGE_CHUNK_MAX_INDEX}.`, 400);
   const bytes = decodeChunk(input.data_base64);
   const receivedHash = sha256Hex(bytes);
   if (input.sha256) {
@@ -623,6 +624,6 @@ export async function approveImageSelects(input: { userId: string; workspaceId: 
 
 export async function assertImageSelectsApproved(workspaceId: string, taskId: string): Promise<void> {
   const current = readyRows(await rowsForTask(workspaceId, taskId));
-  if (!current.length) throw new HubError("This step needs image selects. Send them with put_loop_image_selects, or call release_task with a reason.", 409);
+  if (!current.length) throw new HubError("This step needs image selects. Send them with put_loop_image_selects. Send each image in pieces with append_image_chunk, and include the sha256 checksum on every piece. Only call release_task after a small test piece has failed.", 409);
   if (!current.some((item) => item.status === "approved" && item.selected)) throw new HubError("Select at least one image to progress.", 409);
 }

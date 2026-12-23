@@ -5,6 +5,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
 import { agentPickerLabel, sortAgentsForPicker } from "../../../shared/agent-label"
 import { BOARD_COLUMNS, EMPTY_FILTERS, activeFilterKeys, boardTaskIsOpen, columnForBoard, countFor, doneByLabel, filtersFromSearch, hiddenByFilters, hubWorkCards, matchesFilters, searchParamsForFilters, statusChoices, type BoardColumnId, type BoardFilters, type StatusChoice, type WorkCard } from "../../../shared/board-columns"
+import { queuedReleaseReason } from "../../../shared/rework"
 import { completionEventsFromActivity, handedToAiTrend, summarizeBoardWeeks } from "../../../shared/board-metrics"
 import { productName } from "../../../shared/brand"
 import { picksFromBrief } from "../../../shared/loop-output"
@@ -514,6 +515,12 @@ function WorkCardView({
         {card.approvalStatus === "declined" ? <span className="rounded-full bg-red-100 px-2 py-0.5 text-red-800">Declined</span> : null}
         {card.approvalStatus === "approved" ? <span className="rounded-full bg-muted px-2 py-0.5">Approved</span> : null}
         {card.abandonedCount > 0 ? <span className="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-950 dark:bg-amber-950 dark:text-amber-100">Claimed but not completed · {card.abandonedCount}</span> : null}
+        {card.releaseReason ? (
+          <p className="basis-full min-w-0 break-words text-xs text-amber-950 dark:text-amber-100">
+            <span className="font-medium">Released:</span>{" "}
+            <span className="line-clamp-3">{card.releaseReason}</span>
+          </p>
+        ) : null}
         {card.dueAt ? <span className={overdue ? "text-amber-700 dark:text-amber-300" : undefined}>Due {formatDue(card.dueAt)}</span> : null}
       </div>
       <div className="flex items-center justify-between gap-2 border-t px-2 py-1">
@@ -750,6 +757,7 @@ function buildCards(input: {
       archived: false,
       outputLabel: null,
       systemKind: null,
+      releaseReason: queuedReleaseReason(task),
     })
   }
   cards.push(...hubWorkCards(input))

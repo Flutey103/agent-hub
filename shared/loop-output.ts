@@ -1,4 +1,4 @@
-import { RESPONSE_TYPES, type ResponseTypeId } from "./response-types.js"
+import { RESPONSE_TYPES, responseType, type ResponseTypeId } from "./response-types.js"
 
 export const OUTPUT_KINDS = RESPONSE_TYPES.map((type) => type.id) as readonly ResponseTypeId[]
 
@@ -44,6 +44,29 @@ export function asKind(value: unknown): OutputKind {
   return OUTPUT_KINDS.includes(value as OutputKind) ? (value as OutputKind) : "brief"
 }
 
+const IMAGE_SELECT_EXPECTATION = /^Expected output: image selects\./
+
+/** Replace a stored image-selects expectation with the current one. Does not rewrite the database. */
+export function withCurrentImageSelectBrief(brief: string, expected: string | null | undefined, loop: boolean): string {
+  const parts = brief.split(/\n\n/)
+  const stale = parts.some((part) => IMAGE_SELECT_EXPECTATION.test(part.trim()))
+  if (asKind(expected) !== "image_selects" && !stale) return brief
+  const current = loop ? responseType("image_selects").loopExpectation : responseType("image_selects").taskExpectation
+  let replaced = false
+  const next: string[] = []
+  for (const part of parts) {
+    if (!IMAGE_SELECT_EXPECTATION.test(part.trim())) {
+      next.push(part)
+      continue
+    }
+    if (replaced) continue
+    next.push(current)
+    replaced = true
+  }
+  if (!replaced) next.push(current)
+  return next.join("\n\n")
+}
+
 function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min
   return Math.min(max, Math.max(min, Math.trunc(value)))
@@ -87,7 +110,7 @@ export function missingOutputMessage(kind: OutputKind): string {
   if (kind === "checklist") return "This step needs a checklist. Send items with put_loop_checklist, or call release_task with a reason."
   if (kind === "contacts") return "This step needs contacts. Send them with put_loop_contacts, or call release_task with a reason."
   if (kind === "emails") return "This step needs email drafts. Send them with put_loop_emails, or call release_task with a reason."
-  if (kind === "image_selects") return "This step needs image selects. Send them with put_loop_image_selects, or call release_task with a reason."
+  if (kind === "image_selects") return "This step needs image selects. Send them with put_loop_image_selects. Send each image in pieces with append_image_chunk, and include the sha256 checksum on every piece. Only call release_task after a small test piece has failed."
   return `This step needs a written brief of at least ${BRIEF_MIN} characters.`
 }
 
