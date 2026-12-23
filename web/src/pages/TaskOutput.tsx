@@ -4,13 +4,15 @@ import { useState } from "react"
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
+import { InboxAttachments, type InboxChecklistItem } from "@/components/inbox-attachments"
 import { InboxMarkdown } from "@/components/inbox-markdown"
-import { OutputFiles, type OutputFileLink } from "@/components/output-files"
+import { type OutputFileLink } from "@/components/output-files"
+import { type ReviewImageSelect } from "@/components/image-select-review"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/input"
 import { LoadingBlock } from "@/components/ui-bits"
 import { serverSend } from "@/lib/api"
-import { demoLoops, demoRuns, demoTasks } from "@/lib/demo-data"
+import { demoInboxOutput, demoLoops, demoRuns, demoTasks } from "@/lib/demo-data"
 import { requestTaskChanges, usePreviewLock } from "@/lib/task-actions"
 import { timeAgo } from "@/lib/types"
 import { usePageTitle } from "@/lib/utils"
@@ -24,6 +26,8 @@ interface OutputPayload {
   at: string
   can_request_rework?: boolean
   files?: OutputFileLink[]
+  image_selects?: ReviewImageSelect[]
+  checklist?: InboxChecklistItem[]
 }
 
 function demoOutput(taskId: string): OutputPayload | null {
@@ -39,6 +43,7 @@ function demoOutput(taskId: string): OutputPayload | null {
     output,
     at: task.completed_at || task.updated_at || task.created_at,
     can_request_rework: true,
+    ...demoInboxOutput(task.id),
   }
 }
 
@@ -95,7 +100,7 @@ export default function TaskOutputPage() {
           <div className="mt-4">
             <InboxMarkdown source={output.output} />
           </div>
-          <OutputFiles files={output.files ?? []} />
+          <InboxAttachments files={output.files} imageSelects={output.image_selects} checklist={output.checklist} />
           {output.can_request_rework ? <form
             className="mt-6 max-w-xl rounded-lg border p-4"
             onSubmit={(event) => {
