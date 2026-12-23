@@ -25,3 +25,29 @@ export function reviewLineCount(text: string): number {
 export function reviewTextNeedsCollapse(text: string): boolean {
   return reviewWordCount(text) > REVIEW_TEXT_WORD_LIMIT || reviewLineCount(text) > REVIEW_TEXT_LINE_LIMIT
 }
+
+export interface ReviewLineBox {
+  top: number
+  bottom: number
+}
+
+/**
+ * Height that ends on the last whole preview line.
+ * Returns null when every measured line can stay visible.
+ * The cut sits in the gap before the next line, so no letters are sliced.
+ */
+export function collapsedClipHeight(
+  lines: ReviewLineBox[],
+  wrapperTop: number,
+  lineLimit = REVIEW_TEXT_LINE_LIMIT,
+): number | null {
+  if (lines.length <= lineLimit) return null
+  const last = lines[lineLimit - 1]
+  const next = lines[lineLimit]
+  if (!last || !next) return null
+  const lastBottom = last.bottom - wrapperTop
+  const nextTop = next.top - wrapperTop
+  const gap = nextTop - lastBottom
+  if (gap > 0) return lastBottom + Math.min(gap / 2, 1)
+  return lastBottom
+}

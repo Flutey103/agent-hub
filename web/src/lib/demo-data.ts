@@ -850,7 +850,7 @@ export const demoTasks: Task[] = [
     review_by_capability: null,
     input_artifact_ids: [],
     output_artifact_ids: [],
-    result_summary: "## What changed\n\nTwo sources moved this week. The clinic note shipped, and the vendor list is unchanged.",
+    result_summary: "## What changed\n\nTwo sources moved this week. The clinic note shipped, and the vendor list is unchanged.\n\nThe Friday clinic note now leads with the public hours and the booking link. The early-access price stays out of the public copy. Thursday office hours are unchanged, and the newsletter still goes out on Monday morning.\n\n### Still open\n\n- Confirm the vendor questionnaire before Friday.\n- Keep the public price at $29 in every post.\n- Hold the pricing change until the review is signed off.\n\nA reader should be able to act on this without opening the research pack. The source list is attached as the CSV.",
     expected_output: "csv",
     output_spec: { columns: ["Source", "Note"] },
     created_at: ago(26 * 60 * minute),
