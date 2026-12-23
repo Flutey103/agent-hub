@@ -1144,6 +1144,9 @@ export const demoLoopSteps = [
     title: "Research the week (sample)",
     instructions: "Sample step. Collect what changed and leave a short brief.",
     agent_id: "agent-claude",
+    expected_output: "brief" as const,
+    completion_mode: "approval" as const,
+    reviewer_ids: [demoUserId, "user-sam"],
   },
   {
     id: "step-approve",
