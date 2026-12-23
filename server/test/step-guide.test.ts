@@ -45,7 +45,7 @@ test("a new step walks through Jordan's stages, and review appears only for appr
   assert.match(activationBlockers([{ kind: "agent", title: "Draft", instructions: "Do it", agent_id: "a", expected_output: "contacts", completion_mode: "approval", stage_done: { title: true, instructions: true, agent: true, format: true, action: true, review: true, extras: true } }]).join(" "), /^$/);
   assert.match(activationBlockers([{ kind: "agent", title: "Notes", instructions: "Do it", agent_id: "a", expected_output: "brief", completion_mode: "read", stage_done: { title: true, instructions: true, agent: true, format: true, action: true, extras: true } }])[0], /Where should we save the document/);
   assert.equal(stageSummary("review", { reviewerNames: [] }), "Loop owner");
-  assert.equal(stageSummary("action", { forced: true, completionMode: "read" }), "Needs approval");
+  assert.equal(stageSummary("action", { forced: true, completionMode: "read" }), "Needs reviewing");
   const guide = readFileSync(new URL("../../web/src/components/step-guide.tsx", import.meta.url), "utf8");
   const editor = readFileSync(new URL("../../web/src/pages/WorkflowEditor.tsx", import.meta.url), "utf8");
   assert.match(guide, /Mark as complete/);

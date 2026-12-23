@@ -79,7 +79,7 @@ export function stageSummary(stage: StepStage, input: {
   }
   if (stage === "agent") return input.agentName?.trim() || "No assistant yet"
   if (stage === "format") return input.formatLabel || "Brief"
-  if (stage === "action") return input.forced ? "Needs approval" : completionLabel(input.completionMode)
+  if (stage === "action") return input.forced ? "Needs reviewing" : completionLabel(input.completionMode)
   if (stage === "document") {
     if (input.destination === "personal") return "Personal"
     if (input.destination === "folder") return input.folderName?.trim() || "A shared folder"

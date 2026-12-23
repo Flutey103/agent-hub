@@ -31,7 +31,7 @@ const KIND_OPTIONS = [
   { value: "any", label: "Any kind" },
   { value: "task", label: "Task" },
   { value: "loop", label: "Loop step" },
-  { value: "approval", label: "Needs approval" },
+  { value: "approval", label: "Needs reviewing" },
   { value: "system", label: "System" },
 ]
 
@@ -273,7 +273,7 @@ export default function BoardPage() {
     <div>
       <PageHeader
         title="Board"
-        description="Every task, including reviews and work assigned to an assistant. Filter by Needs approval. Moving a card updates that same task."
+        description="Every task, including reviews and work assigned to an assistant. Filter by Needs reviewing. Moving a card updates that same task."
         actions={
           <Button className="w-full sm:w-auto" asChild>
             <Link to={paths.newTask}>New task</Link>
@@ -1005,8 +1005,8 @@ function ReviewCheck({ checked, onChange }: { checked: boolean; onChange: (value
     <label className="flex min-h-11 items-start gap-3 rounded-md border px-3 py-3 text-sm">
       <input type="checkbox" className="mt-0.5 size-4" checked={checked} onChange={(event) => onChange(event.target.checked)} />
       <span>
-        <span className="font-medium">Requires review</span>
-        <span className="mt-1 block text-muted-foreground">It stays in Review until you approve it in the inbox.</span>
+        <span className="font-medium">Needs reviewing</span>
+        <span className="mt-1 block text-muted-foreground">It stays in Review until you review it in the inbox.</span>
       </span>
     </label>
   )

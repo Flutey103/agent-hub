@@ -19,7 +19,7 @@ const NARROWING_ICON: Record<InboxNarrowing, typeof Mail> = {
 
 const TYPE_LABEL: Record<InboxType, string> = {
   loop_result: "Loop result",
-  approval: "Approval",
+  approval: "Review",
   task: "Task",
   contacts: "Contacts",
   emails: "Email drafts",

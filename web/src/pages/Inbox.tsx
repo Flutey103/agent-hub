@@ -83,7 +83,7 @@ function rowToMail(item: Row): MailItem {
 }
 const TABS: { id: InboxFilter; label: string }[] = [
   { id: "all", label: "All" },
-  { id: "approvals", label: "Approvals" },
+  { id: "approvals", label: "Reviews" },
   { id: "messages", label: "Messages" },
   { id: "unread", label: "Unread" },
 ]

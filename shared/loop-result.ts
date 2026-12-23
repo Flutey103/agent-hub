@@ -1,7 +1,7 @@
 export type CompletionMode = "approval" | "read" | "progress"
 
 export const COMPLETION_OPTIONS: { value: CompletionMode; label: string; description: string }[] = [
-  { value: "approval", label: "Needs approval", description: "The loop waits until you approve it, or you send it back." },
+  { value: "approval", label: "Needs reviewing", description: "The loop waits until you review it, or you send it back." },
   { value: "read", label: "Just read", description: "Shown in your inbox to read. The loop does not wait. You can create a task from it." },
   { value: "progress", label: "Just complete and progress", description: "The output is saved. The loop moves on. Nobody is asked to do anything." },
 ]
@@ -11,7 +11,7 @@ export function isReadOnlyLoopNote(task: { system_kind?: string | null; review_m
   return task.system_kind === "loop_delivery" && task.review_mode === "read"
 }
 
-/** Needs approval pauses. Just read leaves an inbox message. Just complete and progress leaves nothing. */
+/** Needs reviewing pauses. Just read leaves an inbox message. Just complete and progress leaves nothing. */
 export function completionMode(value: unknown): CompletionMode {
   if (value === "approval" || value === "progress" || value === "read") return value
   return "read"

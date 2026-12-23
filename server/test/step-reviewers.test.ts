@@ -53,7 +53,7 @@ test("one of two approvals does not move the loop, and the other member is not c
     seed(memory);
     const first = await approveLoopApproval({ userId: A, workspaceId: WS, approvalId: "appr-1" });
     assert.equal(first.status, "pending");
-    assert.equal(first.label, "1 of 2 approved");
+    assert.equal(first.label, "1 of 2 reviewed");
     assert.equal(memory.rows("loop_approvals")[0]?.status, "open");
     assert.equal(memory.rows("tasks").some((row) => row.stage_index === 2), false);
     await assert.rejects(
@@ -95,7 +95,7 @@ test("review progress waits for every assignee", () => {
   assert.deepEqual(resolveAssignees(["a", "b"], "owner-1"), ["a", "b"]);
   const halfway = reviewProgress(["a", "b"], [{ user_id: "a", decision: "approved" }]);
   assert.equal(halfway.complete, false);
-  assert.equal(halfway.label, "1 of 2 approved");
+  assert.equal(halfway.label, "1 of 2 reviewed");
   assert.deepEqual(halfway.pending, ["b"]);
   const blocked = reviewProgress(["a", "b"], [{ user_id: "a", decision: "rejected" }]);
   assert.equal(blocked.blocked, true);

@@ -32,7 +32,7 @@ const items = [
 ];
 
 test("the inbox chrome is a lens plus one narrowing", () => {
-  assert.deepEqual(INBOX_NARROWINGS.map((item) => item.label), ["Unread", "Starred", "Approvals", "From agents", "Trash"]);
+  assert.deepEqual(INBOX_NARROWINGS.map((item) => item.label), ["Unread", "Starred", "Reviews", "From agents", "Trash"]);
   const base = { q: "price", needsAction: true, page: 3, loopId: "old", from: "2026-01-01", sort: "oldest" as const };
   const unread = withInboxNarrowing(base, "unread");
   assert.equal(inboxLens(unread), "needs_action");
