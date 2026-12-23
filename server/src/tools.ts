@@ -27,7 +27,7 @@ import * as hub from "./hub.js";
 import type { Agent, BoardTaskSource } from "./types.js";
 import { listAccessibleWorkspaces, resolveToolWorkspace, type WorkspaceEcho } from "./workspace-access.js";
 import { COMPLETION_OPTIONS } from "../../shared/loop-result.js";
-import { IMAGE_SELECT_UPLOAD_GUIDANCE } from "../../shared/response-types.js";
+import { IMAGE_CHUNK_MAX_INDEX, IMAGE_SELECT_UPLOAD_GUIDANCE } from "../../shared/response-types.js";
 
 const FINISH_SETTINGS = COMPLETION_OPTIONS.map((option) => `${option.label} (${option.value})`).join(", ");
 
@@ -743,7 +743,7 @@ export const tools: ToolDef[] = [
       `Send one piece of an image select. upload_id comes from put_loop_image_selects, put_task_image_selects, or begin_image_upload. index starts at 0. data_base64 is the raw piece, at most 384 KB, encoded as base64. sha256 is the lowercase hex of those raw bytes; include it on every piece. A mismatch is rejected with the expected and received hash and the received byte count. Sending the same index again replaces that piece. The reply includes bytes_received, chunk_sha256, chunks_stored, and total_bytes_so_far. No outbound network. PNG, JPEG, WebP, or GIF, up to 15 MB. This hub does not resize the file. ${IMAGE_SELECT_UPLOAD_GUIDANCE}`,
     shape: {
       upload_id: uuid,
-      index: z.number().int().min(0).max(79),
+      index: z.number().int().min(0).max(IMAGE_CHUNK_MAX_INDEX),
       data_base64: z.string().min(1).max(524296),
       sha256: z.string().regex(/^[0-9a-fA-F]{64}$/).optional(),
     },

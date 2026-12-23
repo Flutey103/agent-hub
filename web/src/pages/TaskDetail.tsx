@@ -5,7 +5,7 @@ import { Link, useNavigate, useParams } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
 import { STALE_LABEL, STALE_MARKER, queuedReleaseReason } from "../../../shared/rework"
-import { dedupeBrief } from "../../../shared/loop-output"
+import { dedupeBrief, withCurrentImageSelectBrief } from "../../../shared/loop-output"
 import { AgentAvatar, AgentIdentity, findAgent } from "@/components/agent-avatar"
 import { DeleteIconButton } from "@/components/delete-icon-button"
 import { KnowledgeLinks } from "@/components/knowledge-links"
@@ -220,7 +220,7 @@ export default function TaskDetailPage() {
         <TaskDocuments task={task} />
         <section className="rounded-lg border p-4">
           <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Brief</h2>
-          <p className="mt-2 text-sm whitespace-pre-wrap">{dedupeBrief(task.brief)}</p>
+          <p className="mt-2 text-sm whitespace-pre-wrap">{dedupeBrief(withCurrentImageSelectBrief(task.brief, task.expected_output, Boolean(task.loop_run_id)))}</p>
           {task.acceptance_criteria ? (
             <>
               <h2 className="mt-4 text-xs font-medium tracking-wide text-muted-foreground uppercase">Acceptance</h2>

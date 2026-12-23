@@ -2,7 +2,11 @@
 
 /** How an agent should send image-select bytes. Loop steps and standalone tasks share this. */
 export const IMAGE_SELECT_UPLOAD_GUIDANCE =
-  "Send each image in pieces with append_image_chunk, and include the sha256 checksum on every piece. If you can run a script that calls the tool, use pieces of about 48 to 96 KB. If you are writing the tool call yourself, use pieces of about 400 to 1,000 bytes. If a piece is rejected for a checksum mismatch, halve the size and resend that same index. Before you decide uploads are impossible, send one piece of a few hundred bytes as a test. Never upload directly to a storage URL, and don't ask for signed upload URLs. Earlier notes saying uploads or pieces fail are out of date. When every image shows as ready, call complete_task, which sends the images to a person for review. Only call release_task after a small test piece has failed."
+  "Send each image in pieces with append_image_chunk, and include the sha256 checksum on every piece. If you can run a script that calls the tool, use pieces of about 48 to 96 KB. If you are writing the tool call yourself, use pieces of about 400 to 1,000 bytes. If an image would need more pieces than the limit allows at the chosen piece size, use larger pieces. If a piece is rejected for a checksum mismatch, halve the size and resend that same index. Before you decide uploads are impossible, send one piece of a few hundred bytes as a test. Never upload directly to a storage URL, and don't ask for signed upload URLs. Earlier notes saying uploads or pieces fail are out of date. When every image shows as ready, call complete_task, which sends the images to a person for review. Only call release_task after a small test piece has failed."
+
+/** 15 MB fits in 65,536 pieces of 240 bytes, so a few-hundred-byte piece can still carry a full image. */
+export const IMAGE_CHUNK_MAX_COUNT = 65536
+export const IMAGE_CHUNK_MAX_INDEX = IMAGE_CHUNK_MAX_COUNT - 1
 
 export const RESPONSE_TYPES = [
   {

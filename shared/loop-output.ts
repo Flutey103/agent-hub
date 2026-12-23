@@ -1,4 +1,4 @@
-import { RESPONSE_TYPES, type ResponseTypeId } from "./response-types.js"
+import { RESPONSE_TYPES, responseType, type ResponseTypeId } from "./response-types.js"
 
 export const OUTPUT_KINDS = RESPONSE_TYPES.map((type) => type.id) as readonly ResponseTypeId[]
 
@@ -42,6 +42,29 @@ export function invalidLoopStepIndexes(steps: { kind: string; title: string; age
 
 export function asKind(value: unknown): OutputKind {
   return OUTPUT_KINDS.includes(value as OutputKind) ? (value as OutputKind) : "brief"
+}
+
+const IMAGE_SELECT_EXPECTATION = /^Expected output: image selects\./
+
+/** Replace a stored image-selects expectation with the current one. Does not rewrite the database. */
+export function withCurrentImageSelectBrief(brief: string, expected: string | null | undefined, loop: boolean): string {
+  const parts = brief.split(/\n\n/)
+  const stale = parts.some((part) => IMAGE_SELECT_EXPECTATION.test(part.trim()))
+  if (asKind(expected) !== "image_selects" && !stale) return brief
+  const current = loop ? responseType("image_selects").loopExpectation : responseType("image_selects").taskExpectation
+  let replaced = false
+  const next: string[] = []
+  for (const part of parts) {
+    if (!IMAGE_SELECT_EXPECTATION.test(part.trim())) {
+      next.push(part)
+      continue
+    }
+    if (replaced) continue
+    next.push(current)
+    replaced = true
+  }
+  if (!replaced) next.push(current)
+  return next.join("\n\n")
 }
 
 function clamp(value: number, min: number, max: number): number {

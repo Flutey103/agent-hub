@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { cleanInboxSummary } from "../../shared/inbox-summary.js";
+import { IMAGE_CHUNK_MAX_INDEX } from "../../shared/response-types.js";
 import { IMAGE_SELECT_MAX_BYTES, assertImageSelectBytes, type ChecklistImageType } from "./checklist-images.js";
 import { db, HubError } from "./db.js";
 import { createLoopUploadUrl, readLoopObject, removeLoopObject, signLoopObject, storeLoopObject } from "./loop-files.js";
@@ -433,7 +434,7 @@ export async function beginImageUpload(agent: Agent, input: { task_id: string; t
 
 export async function appendImageChunk(agent: Agent, input: { upload_id: string; index: number; data_base64: string; sha256?: string }) {
   const row = await unreadyHeldUpload(agent, input.upload_id);
-  if (!Number.isInteger(input.index) || input.index < 0 || input.index > 79) throw new HubError("Chunk index must be 0 to 79.", 400);
+  if (!Number.isInteger(input.index) || input.index < 0 || input.index > IMAGE_CHUNK_MAX_INDEX) throw new HubError(`Chunk index must be 0 to ${IMAGE_CHUNK_MAX_INDEX}.`, 400);
   const bytes = decodeChunk(input.data_base64);
   const receivedHash = sha256Hex(bytes);
   if (input.sha256) {

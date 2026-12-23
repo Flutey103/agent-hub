@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { missingOutputMessage } from "../../shared/loop-output.js";
-import { IMAGE_SELECT_UPLOAD_GUIDANCE, responseType } from "../../shared/response-types.js";
+import { missingOutputMessage, withCurrentImageSelectBrief } from "../../shared/loop-output.js";
+import { IMAGE_CHUNK_MAX_COUNT, IMAGE_CHUNK_MAX_INDEX, IMAGE_SELECT_UPLOAD_GUIDANCE, responseType } from "../../shared/response-types.js";
 import { setDbForTests } from "../src/db.js";
-import { claimTask } from "../src/hub.js";
-import { tools } from "../src/tools.js";
+import { claimTask, listMyTasks } from "../src/hub.js";
+import { jsonSchemaFor, tools } from "../src/tools.js";
 import type { Agent } from "../src/types.js";
 import { MemoryDb } from "./memory-db.js";
 
@@ -21,6 +22,7 @@ const GUIDANCE = [
   /sha256 checksum on every piece/,
   /48 to 96 KB/,
   /400 to 1,000 bytes/,
+  /more pieces than the limit allows at the chosen piece size, use larger pieces/,
   /checksum mismatch, halve the size/,
   /few hundred bytes as a test/,
   /Never upload directly to a storage URL/,
@@ -95,4 +97,63 @@ test("claiming an image selects step or task includes the upload guidance and do
   } finally {
     setDbForTests(null);
   }
+});
+
+test("a stored image selects brief is refreshed to the current expectation when claimed", async () => {
+  const stale = "Expected output: image selects. Send them with put_loop_image_selects. The reply is an upload_id. Send the bytes with append_image_chunk in about 48 to 96 KB pieces, up to 384 KB, then finish_image_upload. Emit the base64 from code. Do not PUT to any host.";
+  const refreshed = withCurrentImageSelectBrief(`Send the launch images.\n\n${stale}\n\nPrevious output: none.`, "image_selects", true);
+  assert.equal(refreshed.includes(responseType("image_selects").loopExpectation), true);
+  assert.doesNotMatch(refreshed, /48 to 96 KB pieces/);
+  assert.doesNotMatch(refreshed, /Emit the base64 from code/);
+  assert.match(refreshed, /Send the launch images/);
+  assert.match(refreshed, /Previous output: none/);
+  assert.equal(withCurrentImageSelectBrief("Write a brief.", "brief", true), "Write a brief.");
+
+  const memory = new MemoryDb();
+  setDbForTests(memory.client() as never);
+  try {
+    memory.rows("workspace_members").push({ workspace_id: WS, user_id: USER, role: "owner" });
+    memory.rows("agents").push({ id: AGENT, workspace_id: WS, is_active: true, created_by: USER, owner_user_id: USER, capabilities: [] });
+    memory.rows("loops").push({ id: LOOP, workspace_id: WS, name: "Social Posts", slug: "social-posts", is_active: true, archived_at: null });
+    memory.rows("loop_runs").push({ id: RUN, workspace_id: WS, loop_id: LOOP, status: "running", current_stage: 0, started_at: "2026-12-23T08:00:00.000Z" });
+    memory.rows("loop_steps").push({ id: "step-1", workspace_id: WS, loop_id: LOOP, position: 0, kind: "agent", title: "Image selects", agent_id: AGENT, expected_output: "image_selects", completion_mode: "approval" });
+    memory.rows("tasks").push({
+      id: TASK,
+      workspace_id: WS,
+      loop_run_id: RUN,
+      stage_index: 0,
+      status: "queued",
+      expected_output: "image_selects",
+      assignee_agent_id: AGENT,
+      brief: `Send the launch images.\n\n${stale}`,
+      title: "Social Posts: Image selects",
+      input_artifact_ids: [],
+      output_artifact_ids: [],
+    });
+    const agent = { id: AGENT, workspace_id: WS, created_by: USER } as Agent;
+    const listed = await listMyTasks(agent) as { id: string; brief_preview: string; instructions: string }[];
+    const preview = listed.find((item) => item.id === TASK);
+    assert.equal(preview?.brief_preview.includes("48 to 96 KB pieces"), false);
+    assert.equal(preview?.instructions.includes("48 to 96 KB pieces"), false);
+    assert.equal((preview?.brief_preview ?? "").includes("Expected output: image selects."), true);
+    const claimed = await claimTask(agent, { task_id: TASK }) as { task: { brief: string }; instructions: string };
+    assert.equal(claimed.task.brief.includes(responseType("image_selects").loopExpectation), true);
+    assert.doesNotMatch(claimed.task.brief, /48 to 96 KB pieces/);
+    assert.doesNotMatch(claimed.task.brief, /Emit the base64 from code/);
+    assert.equal(claimed.instructions.includes(IMAGE_SELECT_UPLOAD_GUIDANCE), true);
+    assert.equal(memory.rows("tasks").find((row) => row.id === TASK)?.brief, `Send the launch images.\n\n${stale}`);
+  } finally {
+    setDbForTests(null);
+  }
+});
+
+test("image pieces may use the raised index limit", () => {
+  assert.equal(IMAGE_CHUNK_MAX_COUNT, 65536);
+  assert.equal(IMAGE_CHUNK_MAX_INDEX, 65535);
+  assert.equal(Math.ceil((15 * 1024 * 1024) / 240), IMAGE_CHUNK_MAX_COUNT);
+  const schema = jsonSchemaFor(tools.find((tool) => tool.name === "append_image_chunk")!) as { properties?: { index?: { maximum?: number } } };
+  assert.equal(schema.properties?.index?.maximum, IMAGE_CHUNK_MAX_INDEX);
+  const sql = readFileSync(new URL("../../supabase/migrations/20261223121000_image_chunk_limit.sql", import.meta.url), "utf8");
+  assert.match(sql, /chunk_index < 65536/);
+  assert.doesNotMatch(sql, /chunk_index < 80/);
 });
