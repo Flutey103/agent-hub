@@ -13,7 +13,7 @@ export interface ReviewProgress {
   pending: string[]
   blocked: boolean
   complete: boolean
-  /** Shown as "1 of 2 approved". */
+  /** Shown as "1 of 2 reviewed". */
   label: string
 }
 
@@ -36,7 +36,7 @@ export function reviewProgress(assigneeIds: string[], signoffs: ReviewSignoff[])
     pending,
     blocked,
     complete: assigned.length > 0 && pending.length === 0 && !blocked,
-    label: assigned.length ? `${approved} of ${assigned.length} approved` : "Waiting on a reviewer",
+    label: assigned.length ? `${approved} of ${assigned.length} reviewed` : "Waiting on a reviewer",
   }
 }
 

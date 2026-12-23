@@ -130,8 +130,8 @@ export default function NewTaskPage() {
       <label className="flex min-h-11 items-start gap-3 rounded-md border px-3 py-3 text-sm">
         <input type="checkbox" className="mt-0.5 size-4" checked={requiresReview} onChange={(event) => setRequiresReview(event.target.checked)} />
         <span>
-          <span className="font-medium">Requires review</span>
-          <span className="mt-1 block text-muted-foreground">The result waits in your inbox. It is done only after you approve it. You can send it back with a note.</span>
+          <span className="font-medium">Needs reviewing</span>
+          <span className="mt-1 block text-muted-foreground">The result waits on the Tasks board. It is done only after you review it. You can send it back with a note.</span>
         </span>
       </label>
       <DocumentPicker selected={documents} onChange={setDocuments} />

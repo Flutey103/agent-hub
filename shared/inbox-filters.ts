@@ -9,7 +9,6 @@ export type InboxNarrowing = "unread" | "starred" | "approvals" | "agents" | "tr
 export const INBOX_NARROWINGS: { id: InboxNarrowing; label: string }[] = [
   { id: "unread", label: "Unread" },
   { id: "starred", label: "Starred" },
-  { id: "approvals", label: "Approvals" },
   { id: "agents", label: "From agents" },
   { id: "trash", label: "Trash" },
 ]

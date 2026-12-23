@@ -55,7 +55,7 @@ export function Onboarding() {
     },
     { gate: SETUP_GATES["second-assistant"], done: second, title: "Connect a second assistant", detail: "A handoff needs two. Grok or ChatGPT uses the same URL.", action: "Add another", to: paths.agents },
     { gate: SETUP_GATES.task, done: hasTask, title: "Give them a shared task", detail: "Or load the draft-and-review loop. Aim for a handoff in the first 10 minutes.", action: "New task", to: paths.newTask },
-    { gate: SETUP_GATES.handoff, done: handedOff, title: "Approve the first handoff", detail: "When a draft reaches the inbox, approve it or send it back.", action: "Open inbox", to: paths.inbox },
+    { gate: SETUP_GATES.handoff, done: handedOff, title: "Review the first handoff", detail: "When a draft is ready, review it on the Tasks board or send it back.", action: "Open board", to: paths.board },
   ], workspace.role, mine.length > 0)
   if (!setupChecklistOpen(steps)) return null
   const finished = steps.filter((step) => step.done).length
@@ -82,7 +82,7 @@ export function Onboarding() {
         <div>
           <h2 className="text-sm font-medium">First handoff</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            {finished} of {steps.length}. Connect two assistants and approve one piece of work.
+            {finished} of {steps.length}. Connect two assistants and review one piece of work.
           </p>
         </div>
         <Button variant="ghost" className="self-start" onClick={() => { localStorage.setItem(DISMISS_KEY, "1"); setHidden(true) }}>

@@ -83,7 +83,7 @@ function rowToMail(item: Row): MailItem {
 }
 const TABS: { id: InboxFilter; label: string }[] = [
   { id: "all", label: "All" },
-  { id: "approvals", label: "Approvals" },
+  { id: "approvals", label: "Reviews" },
   { id: "messages", label: "Messages" },
   { id: "unread", label: "Unread" },
 ]
@@ -512,7 +512,7 @@ export default function InboxPage() {
 
   return (
     <div className="md:flex md:h-[calc(100dvh-3rem)] md:flex-col md:overflow-hidden">
-      {messageOnly ? null : <div className="hidden md:block"><PageHeader title="Inbox" description="Messages stay here after you act on them. Newest first. J and K move, A approves a task, R asks for changes." /></div>}
+      {messageOnly ? null : <div className="hidden md:block"><PageHeader title="Inbox" description="Read-only results and deliveries. Newest first. Reviews happen on the Tasks board." /></div>}
       {messageOnly ? (
         <div>
           <button type="button" className="mb-3 inline-flex min-h-11 items-center gap-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={backToInbox}>
@@ -554,11 +554,11 @@ export default function InboxPage() {
           {messageBody()}
         </section>
       </div>
-      {visible.length === 0 && tab === "all" && !remote.error ? <div className="mt-4"><EmptyState title="Nothing is waiting" body="When an assistant needs a decision, it lands here." action={{ label: "Open the board", to: paths.board }} /></div> : null}
-      <ResponsiveDialog open={Boolean(confirmDelete)} onOpenChange={(next) => !next && setConfirmDelete(null)} title="Delete these messages?" description={mailItemsNeedAction(demo ? demoMail : mail.items, confirmDelete ?? []) ? "This only hides them in your inbox. It does not decline or cancel an approval. You can still decide on the Approvals page. You can restore them from Trash." : "They move to Trash. You can restore them. Empty trash removes the copies."}>
+      {visible.length === 0 && tab === "all" && !remote.error ? <div className="mt-4"><EmptyState title="Nothing is waiting" body="Finished results and deliveries land here to read. Reviews happen on the Tasks board." action={{ label: "Open the board", to: paths.board }} /></div> : null}
+      <ResponsiveDialog open={Boolean(confirmDelete)} onOpenChange={(next) => !next && setConfirmDelete(null)} title="Delete these messages?" description={mailItemsNeedAction(demo ? demoMail : mail.items, confirmDelete ?? []) ? "This only hides them in your inbox. It does not cancel a review on the Tasks board. Assistant-use requests stay on the Approvals page. You can restore them from Trash." : "They move to Trash. You can restore them. Empty trash removes the copies."}>
         <Button className="w-full" onClick={() => { const keys = confirmDelete ?? []; setConfirmDelete(null); void changeMail(keys, "delete") }}>Delete</Button>
       </ResponsiveDialog>
-      <ResponsiveDialog open={confirmEmpty} onOpenChange={setConfirmEmpty} title="Empty trash?" description="This removes every message in Trash. It cannot be undone. Approvals you already decided stay decided.">
+      <ResponsiveDialog open={confirmEmpty} onOpenChange={setConfirmEmpty} title="Empty trash?" description="This removes every message in Trash. It cannot be undone. Reviews you already finished stay finished.">
         <Button className="w-full" onClick={() => { setConfirmEmpty(false); void emptyTrash() }}>Empty trash</Button>
       </ResponsiveDialog>
       <ResponsiveDialog open={Boolean(changesFor)} onOpenChange={(open) => !open && setChangesFor(null)} title="Request changes" description="The task goes back to the assistant with your note.">
@@ -649,7 +649,7 @@ function InboxDetail({
     <article>
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-base font-semibold">{item.title}</h2>
-        <span className="rounded-full border px-2 py-0.5 text-xs">{item.kind === "approval" ? "Approval" : "Message"}</span>
+        <span className="rounded-full border px-2 py-0.5 text-xs">{item.kind === "approval" ? "Review" : "Message"}</span>
         {item.pending ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-950 dark:bg-amber-950 dark:text-amber-100">Action required</span> : null}
         {item.status ? <span className="rounded-full bg-muted px-2 py-0.5 text-xs">{item.status}</span> : null}
       </div>
@@ -722,7 +722,7 @@ function KnowledgeDetail({ id, versions, busy, onApprove }: { id: string; versio
   const diff = lineDiff(version.previous, version.markdown).filter((line) => line.kind !== "same").slice(0, 12)
   return (
     <div className="mt-4 space-y-3">
-      <p className="text-sm text-muted-foreground">Version {version.version}. It does not replace the current document until you approve it.</p>
+      <p className="text-sm text-muted-foreground">Version {version.version}. It does not replace the current document until you review it.</p>
       <MarkdownView content={version.markdown} />
       {diff.length ? (
         <pre className="overflow-x-auto text-xs">
@@ -1007,7 +1007,7 @@ function ApprovalCard({
 
   return (
     <article className="rounded-lg border p-3">
-      <div className="text-sm font-medium">{approval.loop_name ?? "Loop approval"}</div>
+      <div className="text-sm font-medium">{approval.loop_name ?? "Loop review"}</div>
       {approval.review && approval.review.total > 1 ? <p className="mt-1 text-sm font-medium">{approval.review.label}. {approval.review.pending.length} still to sign off.</p> : null}
       <p className="mt-2 text-sm whitespace-pre-wrap">{approval.summary}</p>
       {imageReview ? (

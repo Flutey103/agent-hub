@@ -337,7 +337,7 @@ export const tools: ToolDef[] = [
   },
   {
     name: "create_task",
-    description: "Create a task for one of your own assistants, or for a human. Naming another person's assistant does not create the task: it sends a request their owner approves in the Inbox, and this returns pending_approval plus a request id. Set requires_review when a person must approve the result before it is done.",
+    description: "Create a task for one of your own assistants, or for a human. Naming another person's assistant does not create the task: it sends a request their owner approves in the Inbox, and this returns pending_approval plus a request id. Set requires_review when a person must review the result before it is done.",
     shape: {
       title: z.string().min(1),
       brief: z.string().min(1),
@@ -351,7 +351,7 @@ export const tools: ToolDef[] = [
       input_artifact_keys: z.array(z.string()).optional(),
       document_ids: z.array(uuid).optional().describe("Approved Knowledge document ids to attach"),
       review_by: z.string().optional(),
-      requires_review: z.boolean().optional().describe("Wait for the person to approve before the task is done"),
+      requires_review: z.boolean().optional().describe("Wait for the person to review before the task is done"),
       parent_task_id: uuid.optional(),
     },
     run: (agent, input) => hub.createTask(agent, input as never),
@@ -858,7 +858,7 @@ export const tools: ToolDef[] = [
   {
     name: "submit_for_approval",
     description:
-      "Finish the loop step you hold when the next step is a person's approval. The summary is the full handoff. Also pass inbox_summary: a short plain summary of what you did, a few sentences and no markdown. That text is the email in the person's inbox, together with the files you attached with put_loop_file. Do not use this for ordinary tasks. If the next step is not an approval, use complete_task. A step set to Just complete and progress uses complete_task. That finish setting does not open an approval.",
+      "Finish the loop step you hold when the next step is a person's review. The summary is the full handoff. Also pass inbox_summary: a short plain summary of what you did, a few sentences and no markdown. That text is the email in the person's inbox, together with the files you attached with put_loop_file. Do not use this for ordinary tasks. If the next step is not a review, use complete_task. A step set to Just complete and progress uses complete_task. That finish setting does not open a review.",
     shape: {
       task_id: uuid,
       summary: z.string().min(1).max(8000).describe("Full handoff. Not the short inbox email."),
