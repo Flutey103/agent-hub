@@ -187,6 +187,44 @@ export interface SelectOption {
   avatar?: { name: string; url?: string | null; seed?: string }
 }
 
+function SelectOverflowBar({
+  viewportRef,
+  active,
+}: {
+  viewportRef: React.RefObject<HTMLDivElement | null>
+  active: boolean
+}) {
+  const [thumb, setThumb] = React.useState({ top: 0, height: 28 })
+  const update = React.useCallback(() => {
+    const el = viewportRef.current
+    if (!el) return
+    const track = el.clientHeight
+    const height = Math.max(28, Math.round(track * (el.clientHeight / Math.max(el.scrollHeight, 1))))
+    const maxTop = Math.max(0, track - height)
+    const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight)
+    setThumb({ top: Math.round((el.scrollTop / maxScroll) * maxTop), height })
+  }, [viewportRef])
+  React.useLayoutEffect(() => {
+    if (!active) return
+    const el = viewportRef.current
+    if (!el) return
+    update()
+    el.addEventListener("scroll", update, { passive: true })
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    return () => {
+      el.removeEventListener("scroll", update)
+      observer.disconnect()
+    }
+  }, [active, update, viewportRef])
+  if (!active) return null
+  return (
+    <div className="pointer-events-none absolute inset-y-1 right-1 w-2 rounded-full bg-muted" aria-hidden data-select-scrollbar="">
+      <div className="absolute inset-x-0 rounded-full bg-muted-foreground/75" style={{ top: thumb.top, height: thumb.height }} />
+    </div>
+  )
+}
+
 export function Select({
   value,
   onValueChange,
@@ -205,9 +243,36 @@ export function Select({
   const [open, setOpen] = React.useState(false)
   const triggerRef = React.useRef<HTMLElement | null>(null)
   const contentRef = React.useRef<HTMLElement | null>(null)
+  const viewportRef = React.useRef<HTMLDivElement | null>(null)
   const blockUntil = React.useRef(0)
   const guard = React.useMemo<MenuGuard>(() => ({ open, setOpen, triggerRef, contentRef, blockUntil }), [open])
+  const [overflowing, setOverflowing] = React.useState(false)
   useOutsideClose(guard)
+  const updateOverflow = React.useCallback(() => {
+    const el = viewportRef.current
+    setOverflowing(Boolean(el && el.scrollHeight > el.clientHeight + 2))
+  }, [])
+  const attachViewport = React.useCallback((node: HTMLDivElement | null) => {
+    viewportRef.current = node
+    if (node) updateOverflow()
+  }, [updateOverflow])
+  React.useLayoutEffect(() => {
+    if (!open) {
+      setOverflowing(false)
+      return
+    }
+    const el = viewportRef.current
+    if (!el) return
+    updateOverflow()
+    const frame = requestAnimationFrame(updateOverflow)
+    const observer = new ResizeObserver(updateOverflow)
+    observer.observe(el)
+    for (const child of el.children) observer.observe(child)
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+    }
+  }, [open, options.length, updateOverflow])
   const groups = new Map<string, SelectOption[]>()
   for (const option of options) {
     const key = option.group ?? ""
@@ -264,24 +329,27 @@ export function Select({
           position="popper"
           sideOffset={4}
           collisionPadding={8}
-          className="z-50 max-h-[min(20rem,70vh)] w-[var(--radix-select-trigger-width)] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-md border bg-popover p-1 shadow-md"
+          className="relative z-50 flex max-h-[min(20rem,70vh)] w-[var(--radix-select-trigger-width)] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-md border bg-popover p-1 shadow-md"
         >
-          <SelectPrimitive.Viewport>
-            {[...groups.entries()].map(([group, items]) => (
-              <SelectPrimitive.Group key={group || "default"}>
-                {group ? <SelectPrimitive.Label className="px-3 py-1 text-xs text-muted-foreground">{group}</SelectPrimitive.Label> : null}
-                {items.map((option) => (
-                  <SelectPrimitive.Item key={option.value} value={option.value} className="flex min-h-11 cursor-pointer items-center gap-2 rounded-sm px-3 text-sm outline-none data-[highlighted]:bg-accent">
-                    {option.avatar ? <AgentAvatar name={option.avatar.name} avatarUrl={option.avatar.url} seed={option.avatar.seed} size="sm" /> : showAvatars ? <span className="size-5 shrink-0" /> : null}
-                    <SelectPrimitive.ItemText className="min-w-0 flex-1 whitespace-normal text-left">{option.label}</SelectPrimitive.ItemText>
-                    <SelectPrimitive.ItemIndicator className="ml-auto">
-                      <Check className="size-4" />
-                    </SelectPrimitive.ItemIndicator>
-                  </SelectPrimitive.Item>
-                ))}
-              </SelectPrimitive.Group>
-            ))}
-          </SelectPrimitive.Viewport>
+          <div className="relative min-h-0 flex-1 overflow-hidden">
+            <SelectPrimitive.Viewport ref={attachViewport} className={cn("select-options-list max-h-[min(19.5rem,calc(70vh-0.5rem))]", overflowing && "pr-3")}>
+              {[...groups.entries()].map(([group, items]) => (
+                <SelectPrimitive.Group key={group || "default"}>
+                  {group ? <SelectPrimitive.Label className="px-3 py-1 text-xs text-muted-foreground">{group}</SelectPrimitive.Label> : null}
+                  {items.map((option) => (
+                    <SelectPrimitive.Item key={option.value} value={option.value} className="flex min-h-11 cursor-pointer items-center gap-2 rounded-sm px-3 text-sm outline-none data-[highlighted]:bg-accent">
+                      {option.avatar ? <AgentAvatar name={option.avatar.name} avatarUrl={option.avatar.url} seed={option.avatar.seed} size="sm" /> : showAvatars ? <span className="size-5 shrink-0" /> : null}
+                      <SelectPrimitive.ItemText className="min-w-0 flex-1 whitespace-normal text-left">{option.label}</SelectPrimitive.ItemText>
+                      <SelectPrimitive.ItemIndicator className="ml-auto">
+                        <Check className="size-4" />
+                      </SelectPrimitive.ItemIndicator>
+                    </SelectPrimitive.Item>
+                  ))}
+                </SelectPrimitive.Group>
+              ))}
+            </SelectPrimitive.Viewport>
+            <SelectOverflowBar viewportRef={viewportRef} active={overflowing} />
+          </div>
         </SelectPrimitive.Content>
       </SelectPrimitive.Portal>
     </SelectPrimitive.Root>
