@@ -138,7 +138,7 @@ export function StepGuide({
               <StageMark complete={complete} number={number} label={STEP_STAGE_HEADINGS[stage]} />
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-medium">{STEP_STAGE_HEADINGS[stage]}</span>
-                <span className="block truncate text-sm text-muted-foreground">{summary(stage)}</span>
+                <span className={cn("block text-sm text-muted-foreground", stage === "review" ? "whitespace-normal break-words" : "truncate")}>{summary(stage)}</span>
               </span>
               <span className="text-xs text-muted-foreground">{complete ? "Edit" : "Open"}</span>
             </button>
@@ -318,25 +318,45 @@ function ActionPicker({ step, forced, onChange }: { step: GuideStep; forced: boo
 }
 
 function ReviewPicker({ step, members, memberNames, userId, onChange }: { step: GuideStep; members: MemberChoice[]; memberNames: { user_id: string; display_name: string | null }[]; userId?: string | null; onChange: (patch: Partial<GuideStep>) => void }) {
+  const selectedIds = step.reviewer_ids ?? []
+  const selectedNames = selectedIds.map((id) => memberLabel(id, members, memberNames, userId))
+  const missing = selectedIds.filter((id) => !members.some((member) => member.user_id === id))
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">Everyone selected has to approve before the loop continues. One rejection sends the step back. With nobody selected, the loop owner signs off.</p>
-      <div className="flex flex-wrap gap-2">
+      <p className="text-sm font-medium" aria-live="polite">
+        {selectedNames.length ? `Selected: ${selectedNames.join(", ")}` : "None selected. The loop owner signs off."}
+      </p>
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Who's reviewing?">
         {members.map((member) => {
-          const selected = (step.reviewer_ids ?? []).includes(member.user_id)
+          const selected = selectedIds.includes(member.user_id)
           return (
             <button
               key={member.user_id}
               type="button"
               aria-pressed={selected}
-              className={cn("inline-flex min-h-11 items-center rounded-md border px-3 text-sm", selected && "border-foreground bg-accent")}
-              onClick={() => onChange({ reviewer_ids: selected ? (step.reviewer_ids ?? []).filter((id) => id !== member.user_id) : [...(step.reviewer_ids ?? []), member.user_id] })}
+              className={cn("inline-flex min-h-11 items-center gap-2 rounded-md border px-3 text-sm", selected ? "border-foreground bg-foreground text-background" : "bg-background")}
+              onClick={() => onChange({ reviewer_ids: selected ? selectedIds.filter((id) => id !== member.user_id) : [...selectedIds, member.user_id] })}
             >
+              {selected ? <Check className="size-4 shrink-0" aria-hidden /> : null}
               {memberLabel(member.user_id, members, memberNames, userId)}
             </button>
           )
         })}
+        {missing.map((id) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={true}
+            className="inline-flex min-h-11 items-center gap-2 rounded-md border border-foreground bg-foreground px-3 text-sm text-background"
+            onClick={() => onChange({ reviewer_ids: selectedIds.filter((item) => item !== id) })}
+          >
+            <Check className="size-4 shrink-0" aria-hidden />
+            {memberLabel(id, members, memberNames, userId)}
+          </button>
+        ))}
       </div>
+      {members.length === 0 && missing.length === 0 ? <p className="text-sm text-muted-foreground">No workspace members are available to choose.</p> : null}
       <Field label="Note for the reviewer" hint="Optional. Shown with the output when this step is reviewed.">
         <Textarea value={step.output_spec.review_note ?? ""} onChange={(event) => onChange({ output_spec: normalizeSpec(step.expected_output, { ...step.output_spec, review_note: event.target.value }) })} maxLength={2000} />
       </Field>
@@ -412,7 +432,7 @@ function stageNeed(stage: StepStage): string {
   return "Add the required details before marking this complete."
 }
 
-function memberLabel(id: string, members: MemberChoice[], names: { user_id: string; display_name: string | null }[], userId?: string | null): string {
+export function memberLabel(id: string, members: MemberChoice[], names: { user_id: string; display_name: string | null }[], userId?: string | null): string {
   if (id === userId) return "You"
   const named = names.find((profile) => profile.user_id === id)?.display_name?.trim()
   if (named) return named

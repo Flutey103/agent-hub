@@ -49,6 +49,9 @@ test("a new step walks through Jordan's stages, and review appears only for appr
   const guide = readFileSync(new URL("../../web/src/components/step-guide.tsx", import.meta.url), "utf8");
   const editor = readFileSync(new URL("../../web/src/pages/WorkflowEditor.tsx", import.meta.url), "utf8");
   assert.match(guide, /Mark as complete/);
+  assert.match(guide, /Selected:/);
+  assert.match(guide, /aria-pressed=\{selected\}/);
+  assert.match(guide, /stage === "review" \? "whitespace-normal break-words"/);
   assert.equal(guide.includes(">Continue<"), false);
   assert.match(guide, /aria-label=\{complete \? `/);
   assert.match(guide, /Knowledge for this loop/);
