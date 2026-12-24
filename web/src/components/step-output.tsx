@@ -3,6 +3,7 @@ import { useState } from "react"
 import { Link } from "react-router-dom"
 import { toast } from "sonner"
 import { OUTPUT_LABEL, asKind, parseCsv, type OutputKind } from "../../../shared/loop-output"
+import { CollapsibleBlock, CollapsibleText } from "@/components/collapsible-text"
 import { MarkdownView } from "@/components/markdown-view"
 import { Button } from "@/components/ui/button"
 import { serverPost, serverSend } from "@/lib/api"
@@ -95,7 +96,11 @@ export function StepOutput({ task }: { task: Pick<Task, "id" | "title" | "status
       {kind === "brief" || summary ? (
         <div className="mt-3">
           {kind !== "brief" ? <h3 className="mb-1 text-sm font-medium">Brief</h3> : null}
-          {summary ? <MarkdownView content={summary} /> : <p className="text-sm text-muted-foreground">No written brief.</p>}
+          {summary ? (
+            <CollapsibleBlock source={summary}>
+              <MarkdownView content={summary} />
+            </CollapsibleBlock>
+          ) : <p className="text-sm text-muted-foreground">No written brief.</p>}
           {kind === "brief" && canAdmin && summary ? (
             <Button variant="outline" className="mt-3" disabled={added} onClick={() => void addBrief()}>{added ? "In Knowledge" : "Add to Knowledge"}</Button>
           ) : null}
@@ -151,7 +156,7 @@ function FileBody({
       {pdf && desktop && file.url ? <iframe title={file.name} src={file.url} className="h-96 w-full rounded-md border" /> : null}
       {pdf && !desktop ? <p className="text-sm text-muted-foreground">Open the download on this phone. The preview is on a wider screen.</p> : null}
       {(file.content_type?.includes("wordprocessingml") || kind === "docx") && file.text_preview ? (
-        <p className="text-sm whitespace-pre-wrap text-muted-foreground">{file.text_preview}</p>
+        <CollapsibleText text={file.text_preview} className="text-sm text-muted-foreground" />
       ) : null}
     </div>
   )

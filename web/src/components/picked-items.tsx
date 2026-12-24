@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
 import { picksFromBrief, type PickedItem } from "../../../shared/loop-output"
 import { ChecklistThumbs } from "@/components/checklist-images"
+import { CollapsibleText } from "@/components/collapsible-text"
 import { serverSend } from "@/lib/api"
 import type { Task } from "@/lib/types"
 import { useWorkspace } from "@/lib/workspace"
@@ -23,8 +24,8 @@ export function PickedItems({ task }: { task: Task }) {
         {items.map((item, index) => (
           <li key={`${item.title}-${index}`} className="rounded-md bg-muted/50 p-3">
             <div className="text-sm font-medium">{item.title}</div>
-            {item.body ? <p className="mt-1 text-sm whitespace-pre-wrap">{item.body}</p> : null}
-            {item.note ? <p className="mt-1 text-xs text-muted-foreground">Note: {item.note}</p> : null}
+            {item.body ? <CollapsibleText text={item.body} className="mt-1 text-sm" /> : null}
+            {item.note ? <CollapsibleText text={`Note: ${item.note}`} className="mt-1 text-xs text-muted-foreground" /> : null}
             <ChecklistThumbs images={item.images ?? []} label={item.title} />
           </li>
         ))}
@@ -49,7 +50,7 @@ export function ChecklistResult({ task }: { task: Task }) {
         {items.map((item) => (
           <li key={item.title} className="rounded-md border p-3">
             <div className="text-sm font-medium">{item.title}</div>
-            {item.body ? <p className="mt-1 text-sm whitespace-pre-wrap">{item.body}</p> : null}
+            {item.body ? <CollapsibleText text={item.body} className="mt-1 text-sm" /> : null}
             <ChecklistThumbs images={item.images ?? []} label={item.title} />
           </li>
         ))}

@@ -4,6 +4,7 @@ import { useState } from "react"
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom"
 import { toast } from "sonner"
 import { productName } from "../../../shared/brand"
+import { CollapsibleBlock } from "@/components/collapsible-text"
 import { InboxMarkdown } from "@/components/inbox-markdown"
 import { OutputFiles, type OutputFileLink } from "@/components/output-files"
 import { Button } from "@/components/ui/button"
@@ -93,7 +94,9 @@ export default function TaskOutputPage() {
           <h1 className="text-lg font-semibold">{output.title}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{timeAgo(output.at)}</p>
           <div className="mt-4">
-            <InboxMarkdown source={output.output} />
+            <CollapsibleBlock source={output.output}>
+              <InboxMarkdown source={output.output} />
+            </CollapsibleBlock>
           </div>
           <OutputFiles files={output.files ?? []} />
           {output.can_request_rework ? <form
