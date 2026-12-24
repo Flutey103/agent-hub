@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react"
+import { CollapsibleText } from "@/components/collapsible-text"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ResponsiveDialog } from "@/components/responsive-dialog"
@@ -92,8 +93,8 @@ export function ContactReview({
               <p className="text-sm font-medium">{contact.name}</p>
               <p className="break-all text-sm text-muted-foreground">{contact.email}</p>
               {contact.company || contact.role ? <p className="mt-1 text-xs text-muted-foreground">{[contact.role, contact.company].filter(Boolean).join(" · ")}</p> : null}
-              {contact.fit_reason ? <p className="mt-2 text-sm">{contact.fit_reason}</p> : null}
-              {contact.about ? <p className="mt-1 text-sm text-muted-foreground">{contact.about}</p> : null}
+              {contact.fit_reason ? <CollapsibleText text={contact.fit_reason} className="mt-2 text-sm" /> : null}
+              {contact.about ? <CollapsibleText text={contact.about} className="mt-1 text-sm text-muted-foreground" /> : null}
               {contact.url ? <a className="mt-1 inline-flex min-h-11 items-center text-sm underline" href={contact.url}>{contact.url.replace(/^https?:\/\//, "")}</a> : null}
               {contact.sources?.length ? <p className="text-xs text-muted-foreground">{contact.sources.length} source{contact.sources.length === 1 ? "" : "s"}</p> : null}
               {contact.decision_note ? <p className="text-xs text-muted-foreground">Rejected: {contact.decision_note}</p> : null}

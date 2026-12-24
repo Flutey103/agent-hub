@@ -14,6 +14,7 @@ import { Textarea } from "@/components/ui/input"
 import { EmptyState, ErrorText, LoadingBlock, PageHeader } from "@/components/ui-bits"
 import { AgentAvatar, approvalAgent } from "@/components/agent-avatar"
 import { ChecklistThumbs, type ChecklistImage } from "@/components/checklist-images"
+import { CollapsibleBlock, CollapsibleText } from "@/components/collapsible-text"
 import { ContactReview, type ReviewContact } from "@/components/contact-review"
 import { EmailDraftReview, type ReviewEmail } from "@/components/email-draft-review"
 import { ImageSelectReview, type ReviewImageSelect } from "@/components/image-select-review"
@@ -616,7 +617,9 @@ function StoredMessage({ item }: { item: MailItem }) {
     <article className="space-y-3">
       <h2 className="text-lg font-medium">{item.subject}</h2>
       <p className="text-sm text-muted-foreground">{item.sender_name}{item.outcome ? ` · ${item.outcome}` : ""} · Read only</p>
-      <InboxMarkdown source={displayInboxBody(item.body || item.snippet)} />
+      <CollapsibleBlock source={displayInboxBody(item.body || item.snippet)}>
+        <InboxMarkdown source={displayInboxBody(item.body || item.snippet)} />
+      </CollapsibleBlock>
       <InboxAttachments files={output.data?.files} imageSelects={output.data?.image_selects} checklist={output.data?.checklist} />
     </article>
   )
@@ -673,8 +676,14 @@ function InboxDetail({
       {item.status ? <p className="mt-4 text-sm text-muted-foreground">This is marked {item.status.toLowerCase()}. The next item is ready in the list.</p> : null}
       {!item.status && idKind === "task" && task ? (
         <div className="mt-4 space-y-4">
-          <MarkdownView content={task.brief} />
-          {task.result_summary ? <MarkdownView content={task.result_summary} /> : null}
+          <CollapsibleBlock source={task.brief}>
+            <MarkdownView content={task.brief} />
+          </CollapsibleBlock>
+          {task.result_summary ? (
+            <CollapsibleBlock source={task.result_summary}>
+              <MarkdownView content={task.result_summary} />
+            </CollapsibleBlock>
+          ) : null}
           {(task.abandoned_count ?? 0) >= 3 ? <p className="text-sm text-amber-800">Claimed and not finished {task.abandoned_count} times.</p> : null}
           <Link className="inline-flex min-h-11 items-center text-sm underline" to={paths.task(task.id)}>Open the full task</Link>
           {task.system_kind === "design_system_build" ? <Link className="inline-flex min-h-11 items-center text-sm underline" to={`${paths.knowledge}?build=${task.id}`}>Open the draft preview</Link> : null}
@@ -698,16 +707,22 @@ function InboxDetail({
         <KnowledgeDetail id={id} versions={knowledge.data ?? []} busy={busy} onApprove={onApproveKnowledge} />
       ) : null}
       {!item.status && idKind === "request" ? <RequestDetail id={id} rows={requests.data?.incoming ?? []} note={note} setNote={setNote} busy={busy} onDecide={onDecide} /> : null}
-      {!item.status && idKind === "waiting" ? <MarkdownView content={(requests.data?.waiting ?? []).find((row) => row.id === id)?.brief || item.body} /> : null}
+      {!item.status && idKind === "waiting" ? (
+        <CollapsibleBlock source={(requests.data?.waiting ?? []).find((row) => row.id === id)?.brief || item.body}>
+          <MarkdownView content={(requests.data?.waiting ?? []).find((row) => row.id === id)?.brief || item.body} />
+        </CollapsibleBlock>
+      ) : null}
       {!item.status && idKind === "result" ? (
         <div className="mt-4 space-y-3">
-          <MarkdownView content={(requests.data?.results ?? []).find((row) => row.id === id)?.result || item.body} />
+          <CollapsibleBlock source={(requests.data?.results ?? []).find((row) => row.id === id)?.result || item.body}>
+            <MarkdownView content={(requests.data?.results ?? []).find((row) => row.id === id)?.result || item.body} />
+          </CollapsibleBlock>
           <Button variant="outline" onClick={() => onSeen(id, "result")}>Mark seen</Button>
         </div>
       ) : null}
       {!item.status && idKind === "notice-request" ? (
         <div className="mt-4 space-y-3">
-          <p className="text-sm">{(requests.data?.notices ?? []).find((row) => row.id === id)?.detail || item.body}</p>
+          <CollapsibleText text={(requests.data?.notices ?? []).find((row) => row.id === id)?.detail || item.body} className="text-sm" />
           <Button variant="outline" onClick={() => onSeen(id, "notice")}>Mark seen</Button>
         </div>
       ) : null}
@@ -715,7 +730,9 @@ function InboxDetail({
       {!item.status && idKind === "stalled" && task ? (
         <div className="mt-4 space-y-3">
           <p className="text-sm">This keeps stalling with {item.sender}. They claimed it and didn't finish {task.abandoned_count} times.</p>
-          <MarkdownView content={task.brief} />
+          <CollapsibleBlock source={task.brief}>
+            <MarkdownView content={task.brief} />
+          </CollapsibleBlock>
           <Link className="inline-flex min-h-11 items-center text-sm underline" to={paths.task(task.id)}>Open the task</Link>
         </div>
       ) : null}
@@ -736,7 +753,9 @@ function KnowledgeDetail({ id, versions, busy, onApprove }: { id: string; versio
   return (
     <div className="mt-4 space-y-3">
       <p className="text-sm text-muted-foreground">Version {version.version}. It does not replace the current document until you review it.</p>
-      <MarkdownView content={version.markdown} />
+      <CollapsibleBlock source={version.markdown}>
+        <MarkdownView content={version.markdown} />
+      </CollapsibleBlock>
       {diff.length ? (
         <pre className="overflow-x-auto text-xs">
           {diff.map((line, index) => (
@@ -757,7 +776,9 @@ function RequestDetail({ id, rows, note, setNote, busy, onDecide }: { id: string
   return (
     <div className="mt-4 space-y-3">
       <p className="text-sm text-muted-foreground">{request ? `${request.requester_name} asked ${request.target_name}` : ""}</p>
-      <MarkdownView content={request?.brief || ""} />
+      <CollapsibleBlock source={request?.brief || ""}>
+        <MarkdownView content={request?.brief || ""} />
+      </CollapsibleBlock>
       <Textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="Optional note" />
       <div className="grid grid-cols-2 gap-2">
         <Button disabled={busy} onClick={() => onDecide(id, "approve")}>Approve</Button>
@@ -774,7 +795,9 @@ function CheckInDetail({ id, notices, agents }: { id: string; notices: { id: str
   if (!notice) return null
   return (
     <div className="mt-4 space-y-3">
-      <MarkdownView content={notice.body} />
+      <CollapsibleBlock source={notice.body}>
+        <MarkdownView content={notice.body} />
+      </CollapsibleBlock>
       {agent ? <Link className="inline-flex min-h-11 items-center text-sm underline" to={notice.kind === "load" ? paths.agentAnalytics(agent.id) : paths.checkIns(agent.id)}>{notice.kind === "load" ? "See analytics" : "Open the check-in prompt"}</Link> : null}
     </div>
   )
@@ -825,7 +848,9 @@ function LoopMail({
         Done by {agentName}
       </p>
       <div className="mt-3">
-        <InboxMarkdown source={displayInboxBody(task.result_summary?.trim() || task.brief)} />
+        <CollapsibleBlock source={displayInboxBody(task.result_summary?.trim() || task.brief)}>
+          <InboxMarkdown source={displayInboxBody(task.result_summary?.trim() || task.brief)} />
+        </CollapsibleBlock>
       </div>
       <InboxAttachments files={output.data?.files} imageSelects={output.data?.image_selects} checklist={output.data?.checklist} />
       {(task.result_summary?.trim() || task.brief?.trim()) ? <Link className="mt-3 inline-flex min-h-11 items-center text-sm underline" to={paths.taskOutput(task.id)}>View full output</Link> : null}
@@ -983,7 +1008,7 @@ function ApprovalCard({
     <article className="rounded-lg border p-3">
       <div className="text-sm font-medium">{approval.loop_name ?? "Loop review"}</div>
       {approval.review && approval.review.total > 1 ? <p className="mt-1 text-sm font-medium">{approval.review.label}. {approval.review.pending.length} still to sign off.</p> : null}
-      <p className="mt-2 text-sm whitespace-pre-wrap">{approval.summary}</p>
+      <CollapsibleText text={approval.summary} className="mt-2 text-sm" />
       {imageReview ? (
         <div className="mt-3">
           <ImageSelectReview
@@ -1105,11 +1130,9 @@ function ApprovalCard({
                     return { ...row, selected: event.target.checked }
                   }))}
                 />
-                <span className="min-w-0">
-                  <span className="font-medium">{item.edited_title || item.title}</span>
-                  {item.body ? <span className="mt-1 block text-muted-foreground">{item.edited_body || item.body}</span> : null}
-                </span>
+                <span className="min-w-0 font-medium">{item.edited_title || item.title}</span>
               </label>
+              {item.body ? <CollapsibleText text={item.edited_body || item.body} className="mt-1 pl-6 text-sm text-muted-foreground" /> : null}
               <ChecklistThumbs images={item.images ?? []} label={item.edited_title || item.title} />
               {approval.output_spec?.allow_edits && item.images?.length ? <p className="mt-1 text-xs text-muted-foreground">Images stay as the assistant sent them.</p> : null}
               {approval.output_spec?.allow_edits && item.selected ? (

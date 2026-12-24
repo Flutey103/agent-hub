@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { EMAIL_STATUS_LABEL, emailDraftStatus, type EmailAddress, type EmailDraftStatus } from "../../../shared/loop-output"
+import { CollapsibleText } from "@/components/collapsible-text"
 import { Button } from "@/components/ui/button"
 import { Field, Input, Textarea } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
@@ -132,8 +133,8 @@ export function EmailDraftReview({
                   <p className="break-all text-sm text-muted-foreground">To {item.to_name} &lt;{item.to_email}&gt;</p>
                   {item.cc?.length ? <p className="break-all text-xs text-muted-foreground">Cc {ccText(item.cc)}</p> : null}
                   {item.in_reply_to ? <p className="text-xs text-muted-foreground">Thread {item.in_reply_to}</p> : null}
-                  {item.reason ? <p className="mt-2 text-sm">{item.reason}</p> : null}
-                  <p className="mt-2 whitespace-pre-wrap text-sm">{item.body}</p>
+                  {item.reason ? <CollapsibleText text={item.reason} className="mt-2 text-sm" /> : null}
+                  <CollapsibleText text={item.body} className="mt-2 text-sm" />
                   {item.decision_note ? <p className="text-xs text-muted-foreground">Rejected: {item.decision_note}</p> : null}
                   {item.send_note ? <p className="text-xs text-muted-foreground">{item.send_note}</p> : null}
                 </div>

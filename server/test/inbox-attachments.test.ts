@@ -63,8 +63,10 @@ test("a finished review delivery includes image selects, checklist images, and d
     const files = readFileSync(new URL("../../web/src/components/output-files.tsx", import.meta.url), "utf8");
     assert.match(inbox, /InboxAttachments/);
     assert.match(inbox, /image_selects/);
+    assert.match(inbox, /CollapsibleBlock/);
     assert.match(attachments, /Included/);
     assert.match(attachments, /ChecklistThumbs/);
+    assert.match(attachments, /CollapsibleText/);
     assert.match(files, /Download/);
     assert.match(files, /content_type\.startsWith\("image\/"\)/);
   } finally {

@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { ChecklistThumbs } from "@/components/checklist-images"
+import { CollapsibleText } from "@/components/collapsible-text"
 import { type ReviewImageSelect } from "@/components/image-select-review"
 import { OutputFiles, type OutputFileLink } from "@/components/output-files"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -44,9 +45,9 @@ function ImageSelectResult({ items }: { items: ReviewImageSelect[] }) {
             <button type="button" className="block w-full overflow-hidden rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setOpenId(item.id)} aria-label={`Open full image: ${item.alt || item.text}`}>
               <img src={item.url} alt={item.alt || item.text} className="aspect-square w-full object-cover" />
             </button>
-            <p className="mt-2 line-clamp-4 whitespace-pre-wrap text-sm">{item.text}</p>
+            <CollapsibleText text={item.text} className="mt-2 text-sm" />
             <p className="mt-2 text-sm text-muted-foreground">{item.selected ? "Included" : "Not included"}</p>
-            {item.comment ? <p className="mt-1 text-sm text-muted-foreground">{item.comment}</p> : null}
+            {item.comment ? <CollapsibleText text={item.comment} className="mt-1 text-sm text-muted-foreground" /> : null}
           </li>
         ))}
       </ul>
@@ -73,8 +74,8 @@ function ChecklistResult({ items }: { items: InboxChecklistItem[] }) {
               <div className="text-sm font-medium">{item.title}</div>
               <span className="text-xs text-muted-foreground">{item.selected === true ? "Included" : item.selected === false ? "Not included" : ""}</span>
             </div>
-            {item.body ? <p className="mt-1 text-sm whitespace-pre-wrap">{item.body}</p> : null}
-            {item.note ? <p className="mt-1 text-xs text-muted-foreground">Note: {item.note}</p> : null}
+            {item.body ? <CollapsibleText text={item.body} className="mt-1 text-sm" /> : null}
+            {item.note ? <CollapsibleText text={`Note: ${item.note}`} className="mt-1 text-xs text-muted-foreground" /> : null}
             <ChecklistThumbs images={item.images ?? []} label={item.title} />
           </li>
         ))}

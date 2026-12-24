@@ -9,6 +9,7 @@ import { dedupeBrief, withCurrentImageSelectBrief } from "../../../shared/loop-o
 import { AgentAvatar, AgentIdentity, findAgent } from "@/components/agent-avatar"
 import { DeleteIconButton } from "@/components/delete-icon-button"
 import { KnowledgeLinks } from "@/components/knowledge-links"
+import { CollapsibleText } from "@/components/collapsible-text"
 import { ImageSelectReview, type ReviewImageSelect } from "@/components/image-select-review"
 import { ChecklistResult, PickedItems } from "@/components/picked-items"
 import { TaskChecklist } from "@/components/task-checklist"
@@ -21,7 +22,7 @@ import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/input"
 import { ErrorText, LoadingBlock, StatusLabel } from "@/components/ui-bits"
-import { demoLoops, demoRuns } from "@/lib/demo-data"
+import { demoImageSelectsFor, demoLoops, demoRuns } from "@/lib/demo-data"
 import { useAgents, useArtifactsByIds, useHandoffNotes, useTask, useToolCalls } from "@/lib/queries"
 import { supabase } from "@/lib/supabase"
 import { serverSend } from "@/lib/api"
@@ -207,7 +208,11 @@ export default function TaskDetailPage() {
             <span>Updated {timeAgo(task.updated_at)}</span>
           </div>
         </div>
-        {reviewing && task.result_summary ? <p className="rounded-lg border p-4 text-sm whitespace-pre-wrap">{task.result_summary}</p> : null}
+        {reviewing && task.result_summary ? (
+          <div className="rounded-lg border p-4">
+            <CollapsibleText text={task.result_summary} className="text-sm" />
+          </div>
+        ) : null}
         {task.expected_output === "image_selects" ? <ImageSelectTask taskId={sourceId} reviewing={reviewing} onApproved={() => void approve()} /> : null}
         {task.expected_output === "contacts" ? <TaskContacts taskId={sourceId} /> : null}
         {task.expected_output === "emails" ? <TaskEmails taskId={sourceId} /> : null}
@@ -220,11 +225,11 @@ export default function TaskDetailPage() {
         <TaskDocuments task={task} />
         <section className="rounded-lg border p-4">
           <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Brief</h2>
-          <p className="mt-2 text-sm whitespace-pre-wrap">{dedupeBrief(withCurrentImageSelectBrief(task.brief, task.expected_output, Boolean(task.loop_run_id)))}</p>
+          <CollapsibleText text={dedupeBrief(withCurrentImageSelectBrief(task.brief, task.expected_output, Boolean(task.loop_run_id)))} className="mt-2 text-sm" />
           {task.acceptance_criteria ? (
             <>
               <h2 className="mt-4 text-xs font-medium tracking-wide text-muted-foreground uppercase">Acceptance</h2>
-              <p className="mt-2 text-sm whitespace-pre-wrap">{task.acceptance_criteria}</p>
+              <CollapsibleText text={task.acceptance_criteria} className="mt-2 text-sm" />
             </>
           ) : null}
         </section>
@@ -239,8 +244,8 @@ export default function TaskDetailPage() {
                   {named(item.note.agent_id) ? <AgentAvatar name={named(item.note.agent_id)!.name} avatarUrl={named(item.note.agent_id)?.avatar_url} seed={item.note.agent_id ?? undefined} className="mt-0.5" /> : null}
                   <div className="min-w-0">
                     <div className="font-medium">{named(item.note.agent_id)?.name ?? "You"} handed off</div>
-                    <p className="mt-1 whitespace-pre-wrap">{item.note.summary}</p>
-                    {item.note.suggested_next ? <p className="mt-2 text-xs text-muted-foreground">Next: {item.note.suggested_next}</p> : null}
+                    <CollapsibleText text={item.note.summary} className="mt-1" />
+                    {item.note.suggested_next ? <CollapsibleText text={`Next: ${item.note.suggested_next}`} className="mt-2 text-xs text-muted-foreground" /> : null}
                   </div>
                 </div>
               ) : null}
@@ -311,7 +316,7 @@ function ImageSelectTask({ taskId, reviewing, onApproved }: { taskId: string; re
   const query = useQuery({
     queryKey: ["task-image-selects", workspaceId, taskId, demo],
     queryFn: async () => {
-      if (demo) return [] as ReviewImageSelect[]
+      if (demo) return demoImageSelectsFor(taskId)
       const body = await serverSend<{ items: ReviewImageSelect[] }>("GET", `/workspaces/${workspaceId}/tasks/${taskId}/image-selects`)
       return body.items
     },

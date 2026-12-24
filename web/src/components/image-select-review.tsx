@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { CollapsibleText } from "@/components/collapsible-text"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/input"
@@ -41,7 +42,7 @@ export function ImageSelectReview({
             <button type="button" className="block w-full overflow-hidden rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setOpenId(item.id)} aria-label={`Open full image: ${item.alt || item.text}`}>
               <img src={item.url} alt={item.alt || item.text} className="aspect-square w-full object-cover" />
             </button>
-            <p className="mt-2 whitespace-pre-wrap text-sm">{item.text}</p>
+            <CollapsibleText text={item.text} className="mt-2 text-sm" />
             {reviewing ? (
               <label className="mt-2 flex min-h-11 items-center gap-3 text-sm">
                 <input
