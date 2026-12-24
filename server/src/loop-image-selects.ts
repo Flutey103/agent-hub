@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { cleanInboxSummary } from "../../shared/inbox-summary.js";
 import { IMAGE_CHUNK_MAX_INDEX } from "../../shared/response-types.js";
 import { IMAGE_SELECT_MAX_BYTES, assertImageSelectBytes, type ChecklistImageType } from "./checklist-images.js";
+import { listPickFromSpec } from "../../shared/list-select.js";
+import { asKind, normalizeSpec } from "../../shared/loop-output.js";
 import { db, HubError } from "./db.js";
 import { createLoopUploadUrl, readLoopObject, removeLoopObject, signLoopObject, storeLoopObject } from "./loop-files.js";
 import { assertCanDecideOutput } from "./step-reviewers.js";
@@ -608,8 +610,13 @@ export async function approveImageSelects(input: { userId: string; workspaceId: 
   await assertCanDecideOutput(input.userId, input.workspaceId, input.taskId);
   const current = readyRows(await rowsForTask(input.workspaceId, input.taskId));
   if (!current.length) throw new HubError("This step has no image selects yet", 404);
+  const task = await db.from("tasks").select("expected_output, output_spec").eq("id", input.taskId).eq("workspace_id", input.workspaceId).maybeSingle();
+  if (task.error) throw new HubError(task.error.message, 500);
+  const pick = listPickFromSpec(normalizeSpec(asKind((task.data as { expected_output?: string | null } | null)?.expected_output), (task.data as { output_spec?: unknown } | null)?.output_spec));
+  if (pick === "vote") throw new HubError("This step is a vote. Rank the images instead of checking them.", 409);
   const chosen = new Set(input.selectedIds);
   if (![...chosen].some((id) => current.some((item) => item.id === id))) throw new HubError("Select at least one image to progress.", 400);
+  if (pick === "single" && [...chosen].filter((id) => current.some((item) => item.id === id)).length !== 1) throw new HubError("This step allows one image.", 400);
   for (const item of current) {
     const picked = chosen.has(item.id);
     const saved = await db.from("loop_image_selects").update(picked ? { status: "approved", selected: true } : { selected: false }).eq("id", item.id).eq("workspace_id", input.workspaceId);
@@ -626,4 +633,8 @@ export async function assertImageSelectsApproved(workspaceId: string, taskId: st
   const current = readyRows(await rowsForTask(workspaceId, taskId));
   if (!current.length) throw new HubError("This step needs image selects. Send them with put_loop_image_selects. Send each image in pieces with append_image_chunk, and include the sha256 checksum on every piece. Only call release_task after a small test piece has failed.", 409);
   if (!current.some((item) => item.status === "approved" && item.selected)) throw new HubError("Select at least one image to progress.", 409);
+  const task = await db.from("tasks").select("expected_output, output_spec").eq("id", taskId).eq("workspace_id", workspaceId).maybeSingle();
+  if (task.error) throw new HubError(task.error.message, 500);
+  const pick = listPickFromSpec(normalizeSpec(asKind((task.data as { expected_output?: string | null } | null)?.expected_output), (task.data as { output_spec?: unknown } | null)?.output_spec));
+  if (pick === "single" && current.filter((item) => item.selected).length !== 1) throw new HubError("This step allows one image.", 409);
 }

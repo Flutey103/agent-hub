@@ -106,7 +106,7 @@ export interface Task {
   archived_at?: string | null;
   input_document_ids?: string[];
   expected_output?: string | null;
-  output_spec?: { columns?: string[]; min_items?: number; max_items?: number; pick?: "single" | "multi"; allow_edits?: boolean } | null;
+  output_spec?: { columns?: string[]; min_items?: number; max_items?: number; pick?: "single" | "multi" | "vote"; allow_edits?: boolean } | null;
   system_kind?: "system_capability_sync" | "system_health_check" | "design_system_share" | "design_system_build" | "loop_delivery" | string | null;
 }
 

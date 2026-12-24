@@ -1,6 +1,7 @@
 import { Check } from "lucide-react"
 import { useEffect, useId, useState } from "react"
 import { agentPickerLabel, sortAgentsForPicker } from "../../../shared/agent-label"
+import { LIST_PICK_OPTIONS, isListKind, listPick } from "../../../shared/list-select"
 import { OUTPUT_BLURB, OUTPUT_KINDS, OUTPUT_PICKER, asKind, normalizeSpec, type OutputKind, type OutputSpec } from "../../../shared/loop-output"
 import { COMPLETION_OPTIONS, completionDescription, completionMode, type CompletionMode } from "../../../shared/loop-result"
 import { forcedActionReason, formatForcesApproval, stageCanContinue, stageSummary, stagesForStep, STEP_STAGE_HEADINGS, type StepStage } from "../../../shared/step-guide"
@@ -233,7 +234,16 @@ function FormatPicker({ step, onReturn, onChange }: { step: GuideStep; onReturn:
           options={OUTPUT_KINDS.map((kind) => ({ value: kind, label: OUTPUT_PICKER[kind] }))}
         />
       </Field>
-      {step.expected_output === "csv" || step.expected_output === "checklist" || step.expected_output === "contacts" || step.expected_output === "emails" ? (
+      {isListKind(step.expected_output) ? (
+        <Field label="Selection" hint={LIST_PICK_OPTIONS.find((option) => option.value === listPick(step.output_spec.pick))?.hint}>
+          <Select
+            value={listPick(step.output_spec.pick)}
+            onValueChange={(value) => onChange({ output_spec: normalizeSpec(step.expected_output, { ...step.output_spec, pick: listPick(value) }) })}
+            options={LIST_PICK_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
+          />
+        </Field>
+      ) : null}
+      {step.expected_output === "csv" || step.expected_output === "checklist" || step.expected_output === "contacts" || step.expected_output === "emails" || step.expected_output === "image_selects" ? (
         <div>
           <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={() => setOptions((open) => !open)}>{options ? "Hide options" : "Options"}</Button>
           {options ? (
@@ -242,13 +252,13 @@ function FormatPicker({ step, onReturn, onChange }: { step: GuideStep; onReturn:
                 <Field label="CSV columns" hint="One column name per line. Leave empty to accept any header.">
                   <Textarea value={(step.output_spec.columns ?? []).join("\n")} onChange={(event) => onChange({ output_spec: { columns: event.target.value.split("\n").map((column) => column.trim()).filter(Boolean) } })} />
                 </Field>
-              ) : step.expected_output === "contacts" || step.expected_output === "emails" ? (
+              ) : step.expected_output === "contacts" || step.expected_output === "emails" || step.expected_output === "image_selects" ? (
                 <>
-                  <Field label={step.expected_output === "emails" ? "Minimum drafts" : "Minimum contacts"}>
+                  <Field label={step.expected_output === "emails" ? "Minimum drafts" : step.expected_output === "image_selects" ? "Minimum images" : "Minimum contacts"}>
                     <Input type="number" min={1} max={50} value={step.output_spec.min_items ?? 1} onChange={(event) => onChange({ output_spec: normalizeSpec(step.expected_output, { ...step.output_spec, min_items: Number(event.target.value) }) })} />
                   </Field>
-                  <Field label={step.expected_output === "emails" ? "Maximum drafts" : "Maximum contacts"}>
-                    <Input type="number" min={1} max={50} value={step.output_spec.max_items ?? (step.expected_output === "emails" ? 10 : 25)} onChange={(event) => onChange({ output_spec: normalizeSpec(step.expected_output, { ...step.output_spec, max_items: Number(event.target.value) }) })} />
+                  <Field label={step.expected_output === "emails" ? "Maximum drafts" : step.expected_output === "image_selects" ? "Maximum images" : "Maximum contacts"}>
+                    <Input type="number" min={1} max={50} value={step.output_spec.max_items ?? (step.expected_output === "emails" ? 10 : step.expected_output === "image_selects" ? 12 : 25)} onChange={(event) => onChange({ output_spec: normalizeSpec(step.expected_output, { ...step.output_spec, max_items: Number(event.target.value) }) })} />
                   </Field>
                 </>
               ) : (
@@ -258,9 +268,6 @@ function FormatPicker({ step, onReturn, onChange }: { step: GuideStep; onReturn:
                   </Field>
                   <Field label="Maximum items">
                     <Input type="number" min={1} max={50} value={step.output_spec.max_items ?? 20} onChange={(event) => onChange({ output_spec: normalizeSpec("checklist", { ...step.output_spec, max_items: Number(event.target.value) }) })} />
-                  </Field>
-                  <Field label="Picks">
-                    <Select value={step.output_spec.pick ?? "multi"} onValueChange={(value) => onChange({ output_spec: { ...step.output_spec, pick: value === "single" ? "single" : "multi" } })} options={[{ value: "multi", label: "Several items" }, { value: "single", label: "One item" }]} />
                   </Field>
                   <label className="flex min-h-11 items-center gap-2 text-sm">
                     <input type="checkbox" checked={step.output_spec.allow_edits === true} onChange={(event) => onChange({ output_spec: { ...step.output_spec, allow_edits: event.target.checked } })} />
