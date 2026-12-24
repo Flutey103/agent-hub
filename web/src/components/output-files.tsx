@@ -37,18 +37,26 @@ export function OutputFiles({ files }: { files: OutputFileLink[] }) {
           const kind = label(file.content_type)
           const Icon = kind.icon === "image" ? FileImage : kind.icon === "pdf" ? FileType : FileText
           const meta = [kind.text, sizeLabel(file.size_bytes), file.step_position != null ? `Step ${file.step_position + 1}` : ""].filter(Boolean).join(" · ")
+          const image = file.content_type.startsWith("image/")
           return (
-            <li key={file.id} className="flex flex-col gap-2 rounded-md border p-2 sm:flex-row sm:items-center">
-              <Link to={paths.file(file.id)} className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-md px-1">
-                <span className="inline-flex size-10 shrink-0 items-center justify-center rounded bg-muted text-muted-foreground">
-                  <Icon className="size-5" />
-                </span>
-                <span className="min-w-0">
-                  <span className="block truncate text-sm font-medium">{file.name}</span>
-                  <span className="block text-xs text-muted-foreground">{meta}</span>
-                </span>
-              </Link>
-              <a className="inline-flex min-h-11 items-center justify-center rounded-md border px-3 text-sm" href={file.url} target="_blank" rel="noopener noreferrer">Download</a>
+            <li key={file.id} className="flex flex-col gap-2 rounded-md border p-2">
+              {image ? (
+                <a href={file.url} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-md">
+                  <img src={file.url} alt={file.name} className="max-h-64 w-full object-contain" />
+                </a>
+              ) : null}
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <Link to={paths.file(file.id)} className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-md px-1">
+                  <span className="inline-flex size-10 shrink-0 items-center justify-center rounded bg-muted text-muted-foreground">
+                    <Icon className="size-5" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-medium">{file.name}</span>
+                    <span className="block text-xs text-muted-foreground">{meta}</span>
+                  </span>
+                </Link>
+                <a className="inline-flex min-h-11 items-center justify-center rounded-md border px-3 text-sm" href={file.url} target="_blank" rel="noopener noreferrer">Download</a>
+              </div>
             </li>
           )
         })}

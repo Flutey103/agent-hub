@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowLeft, FileImage, FileText, FileType } from "lucide-react"
+import { ArrowLeft } from "lucide-react"
 import { useEffect, useLayoutEffect, useMemo, useState } from "react"
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
@@ -20,15 +20,16 @@ import { EmailDraftReview, type ReviewEmail } from "@/components/email-draft-rev
 import { ImageSelectReview, type ReviewImageSelect } from "@/components/image-select-review"
 import { ListVoteReview, type VoteView } from "@/components/list-vote-review"
 import { listPick } from "../../../shared/list-select"
+import { InboxAttachments, type InboxChecklistItem } from "@/components/inbox-attachments"
 import { InboxMarkdown } from "@/components/inbox-markdown"
-import { OutputFiles, type OutputFileLink } from "@/components/output-files"
+import { type OutputFileLink } from "@/components/output-files"
 import { MarkdownView } from "@/components/markdown-view"
 import { displayInboxBody } from "../../../shared/inbox-summary"
 import { inboxBackAction, inboxMessageKey, inboxMessagePath, inboxOpenMode } from "../../../shared/inbox-route"
 import { lineDiff } from "../../../shared/knowledge"
 import { useAgents, useOpenApprovals, usePendingKnowledge, useServiceNotices, useTasks } from "@/lib/queries"
 import { serverPost, serverSend } from "@/lib/api"
-import { demoRunAttachments, demoRuns, demoTaskRequests } from "@/lib/demo-data"
+import { demoInboxOutput, demoRunAttachments, demoRuns, demoTaskRequests } from "@/lib/demo-data"
 import { useIsDesktop } from "@/lib/media"
 import { supabase } from "@/lib/supabase"
 import { refreshLoopLists } from "@/lib/loop-refresh"
@@ -584,24 +585,36 @@ function taskIdFromMail(item: MailItem): string | null {
   return /\/tasks\/([0-9a-f-]{36})\/output/i.exec(item.body)?.[1] ?? null
 }
 
-function useOutputFiles(taskId: string | null) {
+interface TaskOutputAttachments {
+  files: OutputFileLink[]
+  image_selects: ReviewImageSelect[]
+  checklist: InboxChecklistItem[]
+}
+
+function useTaskOutput(taskId: string | null) {
   const { workspaceId, demo } = useWorkspace()
   return useQuery({
-    queryKey: ["task-output-files", workspaceId, taskId, demo],
-    enabled: Boolean(taskId) && !demo,
-    queryFn: async () => {
+    queryKey: ["task-output-attachments", workspaceId, taskId, demo],
+    enabled: Boolean(taskId),
+    queryFn: async (): Promise<TaskOutputAttachments> => {
+      if (!taskId) return { files: [], image_selects: [], checklist: [] }
+      if (demo) return demoInboxOutput(taskId)
       try {
-        const body = await serverSend<{ files?: OutputFileLink[] }>("GET", `/workspaces/${workspaceId}/tasks/${taskId}/output`)
-        return body.files ?? []
+        const body = await serverSend<TaskOutputAttachments>("GET", `/workspaces/${workspaceId}/tasks/${taskId}/output`)
+        return {
+          files: body.files ?? [],
+          image_selects: body.image_selects ?? [],
+          checklist: body.checklist ?? [],
+        }
       } catch {
-        return [] as OutputFileLink[]
+        return { files: [], image_selects: [], checklist: [] }
       }
     },
   })
 }
 
 function StoredMessage({ item }: { item: MailItem }) {
-  const files = useOutputFiles(taskIdFromMail(item))
+  const output = useTaskOutput(taskIdFromMail(item))
   return (
     <article className="space-y-3">
       <h2 className="text-lg font-medium">{item.subject}</h2>
@@ -609,7 +622,7 @@ function StoredMessage({ item }: { item: MailItem }) {
       <CollapsibleBlock source={displayInboxBody(item.body || item.snippet)}>
         <InboxMarkdown source={displayInboxBody(item.body || item.snippet)} />
       </CollapsibleBlock>
-      <OutputFiles files={files.data ?? []} />
+      <InboxAttachments files={output.data?.files} imageSelects={output.data?.image_selects} checklist={output.data?.checklist} />
     </article>
   )
 }
@@ -816,21 +829,6 @@ function useRunBundle(runId: string | null) {
   })
 }
 
-function formatBytes(bytes: number): string {
-  if (!bytes) return ""
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
-function fileKind(contentType: string): { label: string; icon: "pdf" | "image" | "text" } {
-  if (contentType === "application/pdf") return { label: "PDF", icon: "pdf" }
-  if (contentType.includes("word") || contentType.includes("officedocument")) return { label: "Word", icon: "text" }
-  if (contentType.startsWith("image/")) return { label: "Image", icon: "image" }
-  if (contentType === "text/markdown") return { label: "Markdown", icon: "text" }
-  return { label: "Text", icon: "text" }
-}
-
 function LoopMail({
   task,
   agentName,
@@ -842,8 +840,7 @@ function LoopMail({
 }) {
   const paths = usePaths()
   const bundle = useRunBundle(task.loop_run_id)
-  const outputFiles = useOutputFiles(task.id)
-  const files = bundle.data?.files ?? []
+  const output = useTaskOutput(task.id)
   const history = bundle.data?.loopId ? `${paths.loop(bundle.data.loopId)}?run=${task.loop_run_id}` : null
   return (
     <article className="rounded-lg border p-3">
@@ -857,30 +854,7 @@ function LoopMail({
           <InboxMarkdown source={displayInboxBody(task.result_summary?.trim() || task.brief)} />
         </CollapsibleBlock>
       </div>
-      {outputFiles.data?.length ? <OutputFiles files={outputFiles.data} /> : null}
-      <section className={outputFiles.data?.length ? "hidden" : "mt-3 border-t pt-3"}>
-        <h4 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Attachments</h4>
-        {files.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">No files were attached.</p> : (
-          <ul className="mt-2 space-y-2">
-            {files.map((file) => {
-              const kind = fileKind(file.content_type)
-              return (
-                <li key={file.id}>
-                  <Link to={paths.file(file.id)} className="flex min-h-11 items-center gap-3 rounded-md border px-3 py-2">
-                    <span className="inline-flex size-10 shrink-0 items-center justify-center rounded bg-muted text-muted-foreground">
-                      {kind.icon === "image" ? <FileImage className="size-5" /> : kind.icon === "pdf" ? <FileType className="size-5" /> : <FileText className="size-5" />}
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block truncate text-sm font-medium">{file.name}</span>
-                      <span className="block text-xs text-muted-foreground">{kind.label}{file.size_bytes ? ` · ${formatBytes(file.size_bytes)}` : ""}</span>
-                    </span>
-                  </Link>
-                </li>
-              )
-            })}
-          </ul>
-        )}
-      </section>
+      <InboxAttachments files={output.data?.files} imageSelects={output.data?.image_selects} checklist={output.data?.checklist} />
       {(task.result_summary?.trim() || task.brief?.trim()) ? <Link className="mt-3 inline-flex min-h-11 items-center text-sm underline" to={paths.taskOutput(task.id)}>View full output</Link> : null}
       <p className="mt-3 text-sm text-muted-foreground">This is the finished result. It does not need a decision.</p>
       <CreateTaskLink href={resultTaskHref(paths.newTask, { loopName: task.title.replace(/: (finished|stopped)$/, ""), output: task.result_summary?.trim() || task.brief, runHref: history ?? "", runId: task.loop_run_id })} />
