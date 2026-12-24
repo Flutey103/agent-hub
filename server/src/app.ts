@@ -18,6 +18,7 @@ import { checklistImagesView } from "./checklist-images.js";
 import { listTaskContacts, saveContactDecisions } from "./loop-contacts.js";
 import { listTaskEmails, saveEmailDecisions } from "./loop-emails.js";
 import { approveImageSelects, listTaskImageSelects, saveImageSelectComments } from "./loop-image-selects.js";
+import { readVoteView, submitVote } from "./list-vote.js";
 import { decisionAssignees, userCanDecide } from "./step-reviewers.js";
 import { listInboxReads, markInboxRead } from "./inbox-reads.js";
 import { deleteInboxItems, emptyInboxTrash, inboxUnreadCount, listInbox, restoreInboxItems, setInboxRead, setInboxStar } from "./inbox-mail.js";
@@ -951,6 +952,66 @@ api.post("/workspaces/:workspaceId/tasks/:taskId/contacts", async (c) => {
       decisions,
       continue: body.continue === true,
     }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/tasks/:taskId/vote", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await readVoteView(user.id, c.req.param("workspaceId"), c.req.param("taskId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/tasks/:taskId/vote", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  const ranking = Array.isArray(body.ranking) ? body.ranking.filter((id): id is string => typeof id === "string") : undefined;
+  const tieChoice = typeof body.tie_choice === "string" ? body.tie_choice : undefined;
+  try {
+    const workspaceId = c.req.param("workspaceId");
+    const taskId = c.req.param("taskId");
+    const source = await readVoteView(user.id, workspaceId, taskId);
+    const task = await db.from("tasks").select("id, parent_task_id, loop_run_id, stage_index, is_human").eq("id", taskId).eq("workspace_id", workspaceId).maybeSingle();
+    if (task.error) throw new HubError(task.error.message, 500);
+    const row = task.data as { id: string; parent_task_id: string | null; loop_run_id: string | null; stage_index: number | null; is_human: boolean } | null;
+    if (!row?.loop_run_id) throw new HubError("This vote is not attached to a loop", 409);
+    const previousId = row.is_human && row.parent_task_id ? row.parent_task_id : row.id;
+    const approval = await db.from("loop_approvals").select("id").eq("workspace_id", workspaceId).eq("previous_task_id", previousId).eq("status", "open").maybeSingle();
+    if (approval.error) throw new HubError(approval.error.message, 500);
+    const approvalId = (approval.data as { id?: string } | null)?.id;
+    if (!approvalId) throw new HubError("This review is already closed", 409);
+    const saved = await submitVote({ userId: user.id, workspaceId, approvalId, ranking, tieChoice });
+    if (saved.status === "ready") {
+      const closed = await approveLoopApproval({ userId: user.id, workspaceId, approvalId });
+      return c.json({ ...saved, ...closed, pick: source.pick });
+    }
+    return c.json(saved);
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/loop-approvals/:approvalId/vote", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  const ranking = Array.isArray(body.ranking) ? body.ranking.filter((id): id is string => typeof id === "string") : undefined;
+  const tieChoice = typeof body.tie_choice === "string" ? body.tie_choice : undefined;
+  try {
+    const saved = await submitVote({ userId: user.id, workspaceId: c.req.param("workspaceId"), approvalId: c.req.param("approvalId"), ranking, tieChoice });
+    if (saved.status === "ready") {
+      const closed = await approveLoopApproval({ userId: user.id, workspaceId: c.req.param("workspaceId"), approvalId: c.req.param("approvalId") });
+      return c.json({ ...saved, ...closed });
+    }
+    return c.json(saved);
   } catch (error) {
     return toolError(c, error);
   }

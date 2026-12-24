@@ -1,3 +1,4 @@
+import { listPick, type ListPick } from "./list-select.js"
 import { RESPONSE_TYPES, responseType, type ResponseTypeId } from "./response-types.js"
 
 export const OUTPUT_KINDS = RESPONSE_TYPES.map((type) => type.id) as readonly ResponseTypeId[]
@@ -17,9 +18,16 @@ export interface OutputSpec {
   columns?: string[]
   min_items?: number
   max_items?: number
-  pick?: "single" | "multi"
+  pick?: ListPick
   allow_edits?: boolean
   review_note?: string
+}
+
+export interface VoteHandoff {
+  winner_id: string | null
+  winner_label: string | null
+  scores: { id: string; label: string; score: number }[]
+  tied: boolean
 }
 
 export interface PreviousOutput {
@@ -30,6 +38,7 @@ export interface PreviousOutput {
   contacts: ContactHandoff[]
   emails: EmailHandoff[]
   image_selects?: { id: string; text: string; url: string; alt: string; comment: string | null; status: "pending" | "approved" | "rework"; selected?: boolean }[]
+  vote?: VoteHandoff | null
 }
 
 export const BRIEF_MIN = 8
@@ -87,7 +96,7 @@ export function normalizeSpec(kind: OutputKind, raw: unknown): OutputSpec {
     const min = clamp(Number(source.min_items ?? 1), 1, CHECKLIST_HARD_CAP)
     let max = clamp(Number(source.max_items ?? (kind === "emails" ? 10 : kind === "image_selects" ? 12 : 25)), 1, CHECKLIST_HARD_CAP)
     if (max < min) max = min
-    return withReviewNote({ min_items: min, max_items: max }, source)
+    return withReviewNote({ min_items: min, max_items: max, pick: listPick(source.pick) }, source)
   }
   if (kind === "checklist") {
     const min = clamp(Number(source.min_items ?? 1), 1, CHECKLIST_HARD_CAP)
@@ -96,7 +105,7 @@ export function normalizeSpec(kind: OutputKind, raw: unknown): OutputSpec {
     return withReviewNote({
       min_items: min,
       max_items: max,
-      pick: source.pick === "single" ? "single" : "multi",
+      pick: listPick(source.pick),
       allow_edits: source.allow_edits === true,
     }, source)
   }
@@ -366,26 +375,33 @@ export function normalizeEmailDraft(raw: EmailDraft, index: number): { draft: No
   }
 }
 
+function withVote(text: string, vote: VoteHandoff | null | undefined): string {
+  if (!vote?.scores.length) return text
+  const lines = vote.scores.map((row) => `- ${row.label}: ${row.score}`)
+  const head = vote.winner_label ? `Vote result: ${vote.winner_label} was selected.` : vote.tied ? "Vote tied. Reviewers still need to choose among the tied items." : "Vote scores:"
+  return `${text}\n\n${head}\n${lines.join("\n")}`
+}
+
 export function formatPrevious(output: PreviousOutput): string {
   if (output.kind === "image_selects") {
     const rows = output.image_selects ?? []
-    if (!rows.length) return "Previous output: no image selects were approved."
-    return `Previous output: the approved image selects. Use only these full-size images.\n${rows.map((item) => `- ${item.text}\n  Image: ${item.url}${item.comment ? `\n  Comment: ${item.comment}` : ""}`).join("\n")}`
+    if (!rows.length) return withVote("Previous output: no image selects were approved.", output.vote)
+    return withVote(`Previous output: the approved image selects. Use only these full-size images.\n${rows.map((item) => `- ${item.text}\n  Image: ${item.url}${item.comment ? `\n  Comment: ${item.comment}` : ""}`).join("\n")}`, output.vote)
   }
   if (output.kind === "emails") {
     if (!output.emails.length) return "Previous output: no email drafts were approved."
-    return `Previous output: the approved email drafts. Send each one from your own Gmail or Outlook account. Use this text exactly. Agent Hub does not send email.\n${output.emails.map((draft) => {
+    return withVote(`Previous output: the approved email drafts. Send each one from your own Gmail or Outlook account. Use this text exactly. Agent Hub does not send email.\n${output.emails.map((draft) => {
       const lines = [`- To: ${draft.to_name} <${draft.to_email}>`, `  Subject: ${draft.subject}`]
       if (draft.cc.length) lines.push(`  Cc: ${draft.cc.map((item) => item.name ? `${item.name} <${item.email}>` : item.email).join(", ")}`)
       if (draft.in_reply_to) lines.push(`  Thread: ${draft.in_reply_to}`)
       if (draft.reason) lines.push(`  Why: ${draft.reason}`)
       lines.push(`  Body:\n${draft.body}`)
       return lines.join("\n")
-    }).join("\n\n")}`
+    }).join("\n\n")}`, output.vote)
   }
   if (output.kind === "contacts") {
-    if (!output.contacts.length) return "Previous output: no contacts were accepted."
-    return `Previous output: the accepted contacts.\n${output.contacts.map((contact) => {
+    if (!output.contacts.length) return withVote("Previous output: no contacts were accepted.", output.vote)
+    return withVote(`Previous output: the accepted contacts.\n${output.contacts.map((contact) => {
       const who = [contact.company, contact.role].filter(Boolean).join(" · ")
       const lines = [`- ${contact.name} <${contact.email}>${who ? ` · ${who}` : ""}`]
       if (contact.fit_reason) lines.push(`  Fit: ${contact.fit_reason}`)
@@ -393,15 +409,15 @@ export function formatPrevious(output: PreviousOutput): string {
       if (contact.url) lines.push(`  ${contact.url}`)
       for (const source of contact.sources) lines.push(`  Source: ${source}`)
       return lines.join("\n")
-    }).join("\n")}`
+    }).join("\n")}`, output.vote)
   }
   if (output.kind === "checklist") {
-    if (!output.items.length) return "Previous output: no items were picked."
-    return `Previous output: the picked checklist items.\n${output.items.map((item) => {
+    if (!output.items.length) return withVote("Previous output: no items were picked.", output.vote)
+    return withVote(`Previous output: the picked checklist items.\n${output.items.map((item) => {
       const line = `- ${item.title}${item.body ? `: ${item.body}` : ""}${item.note ? ` (${item.note})` : ""}`
       const images = (item.images ?? []).map((image) => `  Image: ${image.url}${image.alt ? ` | ${image.alt}` : ""}`).join("\n")
       return images ? `${line}\n${images}` : line
-    }).join("\n")}`
+    }).join("\n")}`, output.vote)
   }
   if (output.kind === "brief") return output.text ? `Previous output:\n${output.text}` : "Previous output: no written brief."
   const names = output.files.map((file) => file.name).join(", ")

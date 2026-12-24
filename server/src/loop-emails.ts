@@ -1,7 +1,10 @@
 import { cleanInboxSummary } from "../../shared/inbox-summary.js";
+import { listPickFromSpec } from "../../shared/list-select.js";
 import {
+  asKind,
   emailDraftStatus,
   normalizeEmailDraft,
+  normalizeSpec,
   type EmailAddress,
   type EmailDraft,
   type EmailHandoff,
@@ -247,6 +250,10 @@ export async function saveEmailDecisions(input: {
   await assertCanDecideOutput(input.userId, input.workspaceId, input.taskId);
   const rows = await emailsForTask(input.workspaceId, input.taskId);
   if (!rows.length) throw new HubError("This step has no email drafts yet", 404);
+  const task = await db.from("tasks").select("expected_output, output_spec").eq("id", input.taskId).eq("workspace_id", input.workspaceId).maybeSingle();
+  if (task.error) throw new HubError(task.error.message, 500);
+  const pick = listPickFromSpec(normalizeSpec(asKind((task.data as { expected_output?: string | null } | null)?.expected_output), (task.data as { output_spec?: unknown } | null)?.output_spec));
+  if (pick === "vote") throw new HubError("This step is a vote. Rank the drafts instead of approving them one by one.", 409);
   const byId = new Map(rows.map((row) => [row.id, row]));
   const now = new Date().toISOString();
   for (const decision of input.decisions) {
@@ -262,6 +269,14 @@ export async function saveEmailDecisions(input: {
     if (saved.error || !saved.data) throw new HubError(saved.error?.message ?? "Could not save the draft", 500);
     const next = asEmail(saved.data as Record<string, unknown>);
     Object.assign(row, next);
+    if (pick === "single" && decision.decision === "accepted") {
+      for (const other of rows) {
+        if (other.id === row.id || other.send_status === "sent") continue;
+        const cleared = await db.from("loop_emails").update({ decision: "rejected", decision_note: null, decided_at: now }).eq("id", other.id).eq("workspace_id", input.workspaceId).select("*").single();
+        if (cleared.error || !cleared.data) throw new HubError(cleared.error?.message ?? "Could not save the draft", 500);
+        Object.assign(other, asEmail(cleared.data as Record<string, unknown>));
+      }
+    }
   }
   if (input.continue) {
     for (const row of rows) {
@@ -305,6 +320,10 @@ export async function assertEmailsDecided(workspaceId: string, taskId: string): 
   const rows = await emailsForTask(workspaceId, taskId);
   if (!rows.length) throw new HubError("This step needs email drafts. Send them with put_loop_emails, or call release_task with a reason.", 409);
   if (rows.some((row) => !row.decision)) throw new HubError("Decide every email draft, or continue and treat the rest as rejected.", 409);
+  const task = await db.from("tasks").select("expected_output, output_spec").eq("id", taskId).eq("workspace_id", workspaceId).maybeSingle();
+  if (task.error) throw new HubError(task.error.message, 500);
+  const pick = listPickFromSpec(normalizeSpec(asKind((task.data as { expected_output?: string | null } | null)?.expected_output), (task.data as { output_spec?: unknown } | null)?.output_spec));
+  if (pick === "single" && rows.filter((row) => row.decision === "accepted").length !== 1) throw new HubError("This step allows one email draft.", 409);
 }
 
 /** Approved drafts that have not been sent. Pending and rejected drafts are never included. */

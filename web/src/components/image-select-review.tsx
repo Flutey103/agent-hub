@@ -20,10 +20,12 @@ export function ImageSelectReview({
   reviewing,
   onRework,
   onApprove,
+  pick = "multi",
 }: {
   items: ReviewImageSelect[]
   busy?: boolean
   reviewing?: boolean
+  pick?: "multi" | "single" | "vote"
   onRework?: (comments: { id: string; comment: string }[]) => void
   onApprove?: (selectedIds: string[]) => void
 }) {
@@ -35,7 +37,7 @@ export function ImageSelectReview({
   const selectedIds = items.filter((item) => picked[item.id]).map((item) => item.id)
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">Check the images that should progress. Leave the others unchecked. A comment is sent back only for the images you write on.</p>
+      <p className="text-sm text-muted-foreground">{pick === "single" ? "Pick exactly one image to progress. A comment is sent back only for the images you write on." : "Check the images that should progress. Leave the others unchecked. A comment is sent back only for the images you write on."}</p>
       <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {items.map((item) => (
           <li key={item.id} className="rounded-md border p-2">
@@ -46,13 +48,17 @@ export function ImageSelectReview({
             {reviewing ? (
               <label className="mt-2 flex min-h-11 items-center gap-3 text-sm">
                 <input
-                  type="checkbox"
+                  type={pick === "single" ? "radio" : "checkbox"}
+                  name={pick === "single" ? "image-select-one" : undefined}
                   className="size-5 shrink-0"
                   checked={Boolean(picked[item.id])}
-                  onChange={(event) => setPicked((current) => ({ ...current, [item.id]: event.target.checked }))}
+                  onChange={(event) => setPicked((current) => {
+                    if (pick === "single") return Object.fromEntries(items.map((row) => [row.id, row.id === item.id]))
+                    return { ...current, [item.id]: event.target.checked }
+                  })}
                   aria-label={`Include ${item.text}`}
                 />
-                Include this one
+                {pick === "single" ? "Pick this one" : "Include this one"}
               </label>
             ) : item.selected ? <p className="mt-2 text-sm text-muted-foreground">Included</p> : <p className="mt-2 text-sm text-muted-foreground">Not included</p>}
             {reviewing ? (
@@ -70,7 +76,7 @@ export function ImageSelectReview({
             const comment = (comments[item.id] ?? "").trim()
             return comment ? [{ id: item.id, comment }] : []
           }))}>Submit rework ticket</Button>
-          <Button type="button" className="w-full" disabled={busy || selectedIds.length === 0} onClick={() => onApprove?.(selectedIds)}>Approve selected</Button>
+          <Button type="button" className="w-full" disabled={busy || selectedIds.length === 0 || (pick === "single" && selectedIds.length !== 1)} onClick={() => onApprove?.(selectedIds)}>{pick === "single" ? "Approve this image" : "Approve selected"}</Button>
         </div>
       ) : <p className="text-sm text-muted-foreground">Only an assigned reviewer can choose which images progress.</p>}
       <Dialog open={Boolean(open)} onOpenChange={(next) => !next && setOpenId(null)}>

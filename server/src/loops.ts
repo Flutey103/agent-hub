@@ -13,6 +13,8 @@ import { acceptedContactsForRun, assertContactsDecided, listTaskContacts } from 
 import { approvedEmailsForRun, assertEmailsDecided, listTaskEmails, presentEmailRow } from "./loop-emails.js";
 import { approvedImageSelectsForRun, assertImageSelectsApproved, imageSelectFeedbackForRun, listTaskImageSelects } from "./loop-image-selects.js";
 import { BRIEF_MIN, CHECKLIST_HARD_CAP, OUTPUT_EXPECTATION, asKind, formatPrevious, missingOutputMessage, normalizeSpec, withCurrentImageSelectBrief, type OutputKind, type OutputSpec, type PreviousOutput } from "../../shared/loop-output.js";
+import { assertSingleSelection, assertVoteDecided, pickForTask, readVoteView, voteHandoffForTask } from "./list-vote.js";
+import { isListKind } from "../../shared/list-select.js";
 import { fileLoopStepDocument } from "./document-folders.js";
 import { completionMode, type CompletionMode } from "../../shared/loop-result.js";
 import { latestArtifactByKey, logActivity } from "./hub.js";
@@ -687,8 +689,9 @@ export async function deliverFinishedRun(loop: Loop, run: LoopRun, taskId: strin
     : null;
   const agentName = agent?.name?.trim() || "Your assistant";
   const summary = finished?.result_summary?.trim() || "";
+  const selection = finished ? await selectionNote(finished) : "";
   const inboxSummary = (finished as { inbox_summary?: string | null } | null)?.inbox_summary?.trim() || null;
-  const outcome = summary || "The last step did not leave a written summary. The files are attached.";
+  const outcome = [summary || "The last step did not leave a written summary. The files are attached.", selection].filter(Boolean).join("\n\n");
   const title = status === "done" ? `${loop.name}: finished` : `${loop.name}: stopped`;
   const opening = status === "done"
     ? `I finished ${loop.name}. Here is what came out of it.`
@@ -709,7 +712,7 @@ export async function deliverFinishedRun(loop: Loop, run: LoopRun, taskId: strin
       review_mode: "read",
       loop_run_id: run.id,
       stage_index: finished?.stage_index ?? last?.position ?? run.current_stage,
-      result_summary: summary,
+      result_summary: outcome,
       inbox_summary: inboxSummary,
       completed_by_agent_id: agentId,
       input_artifact_ids: [],
@@ -860,6 +863,7 @@ async function earlierNotes(workspaceId: string, runId: string): Promise<{ title
 
 async function previousOutput(task: Task): Promise<PreviousOutput> {
   const kind = asKind(task.expected_output);
+  const vote = await voteHandoffForTask(task.workspace_id, task.id);
   if (kind === "contacts") {
     const rows = await listTaskContacts(task.workspace_id, task.id);
     return {
@@ -867,6 +871,7 @@ async function previousOutput(task: Task): Promise<PreviousOutput> {
       text: task.result_summary,
       files: [],
       items: [],
+      vote,
       contacts: rows.filter((row) => row.decision === "accepted").map((row) => ({
         id: row.id,
         name: row.name,
@@ -885,11 +890,11 @@ async function previousOutput(task: Task): Promise<PreviousOutput> {
   }
   if (kind === "emails") {
     const emails = await listTaskEmails(task.workspace_id, task.id);
-    return { kind, text: task.result_summary, files: [], items: [], contacts: [], emails: emails.filter((row) => row.status === "approved" || row.status === "sent" || row.status === "failed") };
+    return { kind, text: task.result_summary, files: [], items: [], contacts: [], emails: emails.filter((row) => row.status === "approved" || row.status === "sent" || row.status === "failed"), vote };
   }
   if (kind === "image_selects") {
     const imageSelects = await listTaskImageSelects(task.workspace_id, task.id);
-    return { kind, text: task.result_summary, files: [], items: [], contacts: [], emails: [], image_selects: imageSelects.filter((row) => row.status === "approved").map((row) => ({ ...row, selected: true })) };
+    return { kind, text: task.result_summary, files: [], items: [], contacts: [], emails: [], vote, image_selects: imageSelects.filter((row) => row.status === "approved").map((row) => ({ ...row, selected: true })) };
   }
   if (kind === "checklist") {
     const items = await db.from("loop_checklist_items").select("id, title, body, edited_title, edited_body, note, selected").eq("task_id", task.id).eq("workspace_id", task.workspace_id);
@@ -904,7 +909,7 @@ async function previousOutput(task: Task): Promise<PreviousOutput> {
       edited_body: item.edited_body ?? null,
       images: (images.get(item.id) ?? []).map((image) => ({ url: image.url, alt: image.alt })),
     }));
-    return { kind, text: task.result_summary, files: [], items: picked, contacts: [], emails: [] };
+    return { kind, text: task.result_summary, files: [], items: picked, contacts: [], emails: [], vote };
   }
   if (kind === "brief") return { kind, text: task.result_summary, files: [], items: [], contacts: [], emails: [] };
   const files = await db.from("loop_files").select("id, name, content_type").eq("task_id", task.id).eq("workspace_id", task.workspace_id);
@@ -1063,12 +1068,27 @@ export async function listTaskChecklist(workspaceId: string, taskId: string) {
 }
 
 export async function saveTaskChecklistPicks(workspaceId: string, taskId: string, picks: { id: string; selected: boolean }[]) {
+  const task = (await db.from("tasks").select("*").eq("id", taskId).eq("workspace_id", workspaceId).maybeSingle()).data as Task | null;
+  if (!task) throw new HubError("Not found", 404);
+  const mode = pickForTask(task);
+  if (mode === "vote") throw new HubError("This checklist is a vote. Rank the items instead of checking them.", 409);
   const items = await listTaskChecklist(workspaceId, taskId);
+  if (mode === "single") {
+    const chosen = picks.filter((pick) => pick.selected);
+    if (chosen.length > 1) throw new HubError("This checklist allows one pick.", 400);
+  }
   for (const pick of picks) {
     const item = items.find((row) => row.id === pick.id || row.agent_item_id === pick.id);
     if (!item) continue;
     const saved = await db.from("loop_checklist_items").update({ selected: pick.selected }).eq("id", item.id).eq("workspace_id", workspaceId);
     if (saved.error) throw new HubError(saved.error.message, 500);
+    if (mode === "single" && pick.selected) {
+      for (const other of items) {
+        if (other.id === item.id) continue;
+        const cleared = await db.from("loop_checklist_items").update({ selected: false }).eq("id", other.id).eq("workspace_id", workspaceId);
+        if (cleared.error) throw new HubError(cleared.error.message, 500);
+      }
+    }
   }
   return listTaskChecklist(workspaceId, taskId);
 }
@@ -1209,6 +1229,10 @@ async function completeReviewTask(task: Task, user: { id: string }) {
   if (found.error) throw new HubError(found.error.message, 500);
   const approval = found.data as { id: string } | null;
   if (!approval) throw new HubError("This review is already closed", 409);
+  if (task.parent_task_id) {
+    const previous = (await db.from("tasks").select("*").eq("id", task.parent_task_id).eq("workspace_id", task.workspace_id).maybeSingle()).data as Task | null;
+    if (previous && pickForTask(previous) === "vote") await assertVoteDecided(task.workspace_id, previous);
+  }
   const result = await approveLoopApproval({ userId: user.id, workspaceId: task.workspace_id, approvalId: approval.id });
   return { ok: true as const, ...result };
 }
@@ -1673,7 +1697,7 @@ export async function listOpenApprovals(workspaceId: string, userId?: string) {
   for (const taskId of taskIds) {
     imageSelectsByTask.set(taskId, await listTaskImageSelects(workspaceId, taskId));
   }
-  return approvals.map((approval) => {
+  return Promise.all(approvals.map(async (approval) => {
     const source = approval.previous_task_id ? taskById.get(approval.previous_task_id) : undefined;
     const reviewed = ((stepRows.data ?? []) as { id: string; loop_id: string; position: number; kind: string; title: string; instructions: string; agent_id: string | null }[]).find(
       (step) => step.loop_id === approval.loop_id && step.kind === "agent" && step.position === Math.max(0, approval.step_position - 1),
@@ -1719,11 +1743,30 @@ export async function listOpenApprovals(workspaceId: string, userId?: string) {
       })),
       emails: (emailsByTask.get(approval.previous_task_id ?? "") ?? []).map(presentEmailRow),
       image_selects: imageSelectsByTask.get(approval.previous_task_id ?? "") ?? [],
+      vote: approval.previous_task_id && userId ? await readVoteView(userId, workspaceId, approval.previous_task_id) : null,
       files: ((files.data ?? []) as { id: string; name: string; content_type: string; size_bytes: number; step_position: number | null; loop_run_id: string }[]).filter(
         (file) => file.loop_run_id === approval.loop_run_id && (approval.step_position == null || file.step_position == null || file.step_position < approval.step_position),
       ),
     };
-  });
+  }));
+}
+
+async function selectionNote(task: Task): Promise<string> {
+  const source = isListKind(asKind(task.expected_output)) ? task : await latestListTask(task);
+  if (!source) return "";
+  const previous = await previousOutput(source);
+  if (!isListKind(previous.kind)) return "";
+  return formatPrevious(previous);
+}
+
+async function latestListTask(task: Task): Promise<Task | null> {
+  if (!task.loop_run_id) return null;
+  const listed = await db.from("tasks").select("*").eq("workspace_id", task.workspace_id).eq("loop_run_id", task.loop_run_id);
+  if (listed.error) throw new HubError(listed.error.message, 500);
+  const rows = ((listed.data ?? []) as Task[])
+    .filter((row) => !row.is_human && isListKind(asKind(row.expected_output)) && (row.stage_index ?? -1) <= (task.stage_index ?? 0))
+    .sort((left, right) => (right.stage_index ?? 0) - (left.stage_index ?? 0));
+  return rows[0] ?? null;
 }
 
 async function loadOpenApproval(userId: string, workspaceId: string, approvalId: string): Promise<{ approval: LoopApprovalRow; loop: Loop; run: LoopRun; steps: LoopStepRow[] }> {
@@ -1748,17 +1791,24 @@ export async function approveLoopApproval(input: {
   const { approval, loop, run, steps } = await loadOpenApproval(input.userId, input.workspaceId, input.approvalId);
   if (approval.previous_task_id) {
     const previous = (await db.from("tasks").select("*").eq("id", approval.previous_task_id).eq("workspace_id", input.workspaceId).maybeSingle()).data as Task | null;
-    if (previous && asKind(previous.expected_output) === "checklist" && input.picks) {
-      await saveChecklistPicks(input.workspaceId, previous, input.picks);
-    }
-    if (previous && asKind(previous.expected_output) === "contacts") {
-      await assertContactsDecided(input.workspaceId, previous.id);
-    }
-    if (previous && asKind(previous.expected_output) === "emails") {
-      await assertEmailsDecided(input.workspaceId, previous.id);
-    }
-    if (previous && asKind(previous.expected_output) === "image_selects") {
-      await assertImageSelectsApproved(input.workspaceId, previous.id);
+    if (previous && pickForTask(previous) === "vote") {
+      await assertVoteDecided(input.workspaceId, previous);
+    } else {
+      if (previous && asKind(previous.expected_output) === "checklist" && input.picks) {
+        await saveChecklistPicks(input.workspaceId, previous, input.picks);
+      }
+      if (previous && asKind(previous.expected_output) === "checklist") {
+        await assertSingleSelection(input.workspaceId, previous);
+      }
+      if (previous && asKind(previous.expected_output) === "contacts") {
+        await assertContactsDecided(input.workspaceId, previous.id);
+      }
+      if (previous && asKind(previous.expected_output) === "emails") {
+        await assertEmailsDecided(input.workspaceId, previous.id);
+      }
+      if (previous && asKind(previous.expected_output) === "image_selects") {
+        await assertImageSelectsApproved(input.workspaceId, previous.id);
+      }
     }
   }
   const gate = steps.find((step) => step.position === approval.step_position);
@@ -2032,7 +2082,8 @@ async function saveChecklistPicks(
   const current = items.filter((item) => item.round === round);
   const chosen = picks.filter((pick) => pick.selected);
   if (!chosen.length) throw new HubError("Pick at least one item, or send it back with a note.", 409);
-  if (spec.pick === "single" && chosen.length > 1) throw new HubError("This checklist allows one pick.", 400);
+  if (spec.pick === "vote") throw new HubError("This checklist is a vote. Rank the items instead of checking them.", 409);
+  if (spec.pick === "single" && chosen.length !== 1) throw new HubError("This checklist allows one pick.", 400);
   const byAgent = new Map(picks.map((pick) => [pick.id, pick]));
   for (const item of current) {
     const pick = byAgent.get(item.agent_item_id) ?? byAgent.get(item.id);
