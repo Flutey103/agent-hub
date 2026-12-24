@@ -38,8 +38,8 @@ test("full output includes files from every step of the run", async () => {
     await assert.rejects(() => readTaskOutput("33333333-3333-4333-8333-333333333333", WS, TASK), (error: unknown) => error instanceof HubError && error.status === 404);
     const page = readFileSync(new URL("../../web/src/pages/TaskOutput.tsx", import.meta.url), "utf8");
     const message = readFileSync(new URL("../../web/src/pages/Inbox.tsx", import.meta.url), "utf8");
-    assert.match(page, /OutputFiles/);
-    assert.match(message, /OutputFiles/);
+    assert.match(page, /InboxAttachments/);
+    assert.match(message, /InboxAttachments/);
     assert.match(message, /taskIdFromMail/);
   } finally {
     setLoopStorageForTests(null);

@@ -342,6 +342,7 @@ export const demoRunAttachments = [
   { id: "file-pdf", loop_id: "loop-weekly", loop_run_id: "run-done", name: "brief-sample.pdf", content_type: "application/pdf", size_bytes: 184320, step_position: 2 },
   { id: "file-md", loop_id: "loop-weekly", loop_run_id: "run-done", name: "briefing-sample.md", content_type: "text/markdown", size_bytes: 2480, step_position: 2 },
   { id: "file-stop", loop_id: "loop-paused", loop_run_id: "run-catalog", name: "import-error.txt", content_type: "text/plain", size_bytes: 420, step_position: 0 },
+  { id: "file-reviewed-pdf", loop_id: "loop-reviewed", loop_run_id: "run-reviewed", name: "launch-brief.pdf", content_type: "application/pdf", size_bytes: 48200, step_position: 1 },
 ]
 
 export const demoTaskContacts = [
@@ -965,6 +966,35 @@ export const demoTasks: Task[] = [
     updated_at: ago(8 * minute),
     completed_at: null,
   },
+  {
+    id: "task-delivery-reviewed",
+    title: "Launch posts: finished",
+    brief: "From Claude · Launch posts\n\nI finished Launch posts. Here is what came out of it.\n\nTwo posts were included. The checklist and the brief are attached.",
+    acceptance_criteria: null,
+    status: "done",
+    priority: 2,
+    assignee_capability: null,
+    assignee_agent_id: "agent-claude",
+    is_human: true,
+    claimed_by: null,
+    lease_expires_at: null,
+    claim_count: 0,
+    scheduled_for: null,
+    due_at: null,
+    parent_task_id: null,
+    loop_run_id: "run-reviewed",
+    stage_index: 1,
+    review_by_capability: null,
+    input_artifact_ids: [],
+    output_artifact_ids: [],
+    result_summary: "## Launch posts\n\nTwo posts were included. The clinic note is ready to publish, and the pricing hold stays out of the public copy.\n\nThe Friday clinic note leads with the public hours and the booking link. The early-access price stays out of every post. Thursday office hours are unchanged, and the newsletter still goes out on Monday morning.\n\n### Still attached\n\n- The included clinic-note image and its caption.\n- The checklist picks, with the item images.\n- The launch brief as a PDF.\n\nA reader should be able to see what was approved without opening the review again.",
+    system_kind: "loop_delivery",
+    review_mode: "read",
+    completed_by_agent_id: "agent-claude",
+    created_at: ago(6 * minute),
+    updated_at: ago(6 * minute),
+    completed_at: ago(6 * minute),
+  },
 ]
 
 const sampleTokens = starterTokens()
@@ -1257,6 +1287,20 @@ export const demoLoops: Loop[] = [
     schedule_timezone: "Europe/London",
     stages: [{ name: "Image selects", brief: "Send the launch images.", capability: "long-form-writing" }],
   },
+  {
+    id: "loop-reviewed",
+    slug: "launch-posts",
+    name: "Launch posts (sample)",
+    description: "Sample loop. A finished review leaves the images, checklist, and brief in the inbox.",
+    cron: null,
+    next_run_at: null,
+    is_active: false,
+    schedule_kind: "manual",
+    stages: [
+      { name: "Image selects", brief: "Send the launch images.", capability: "long-form-writing" },
+      { name: "Checklist", brief: "Pick the notes that should progress.", capability: "editing" },
+    ],
+  },
 ]
 
 export const demoLoopSteps = [
@@ -1430,6 +1474,33 @@ export const demoApprovals = [
     ],
   },
 ]
+
+export function demoInboxOutput(taskId: string): {
+  files: { id: string; name: string; content_type: string; size_bytes: number; url: string; step_position: number | null }[]
+  image_selects: { id: string; text: string; url: string; alt: string; comment: string | null; status: "pending" | "approved" | "rework"; selected: boolean }[]
+  checklist: { id: string; title: string; body: string; note: string | null; selected: boolean | null; images: { url: string; alt: string }[] }[]
+} {
+  if (taskId !== "task-delivery-reviewed") {
+    const task = demoTasks.find((item) => item.id === taskId)
+    const files = demoRunAttachments
+      .filter((file) => file.loop_run_id === task?.loop_run_id)
+      .map((file) => ({ ...file, url: file.content_type.startsWith("image/") ? sampleSketch : "/sample-brief.pdf" }))
+    return { files, image_selects: [], checklist: [] }
+  }
+  return {
+    files: [
+      { id: "file-reviewed-pdf", name: "launch-brief.pdf", content_type: "application/pdf", size_bytes: 48200, url: "/sample-brief.pdf", step_position: 1 },
+    ],
+    image_selects: [
+      { id: "img-reviewed-hero", text: demoLaunchPostHugo, url: demoChecklistImage, alt: "Clinic note post", comment: null, status: "approved", selected: true },
+      { id: "img-reviewed-hold", text: demoLaunchPostSim, url: demoChecklistImageAlt, alt: "Pricing hold post", comment: "Hold this one until the public price is confirmed.", status: "approved", selected: false },
+    ],
+    checklist: [
+      { id: "check-reviewed-clinic", title: "Publish the clinic note", body: "Short post for the newsletter. Lead with the Friday clinic hours, name the source note, and keep the public price at $29. Do not mention the early-access offer. The newsletter goes out Monday morning, so the copy should stand alone if a reader never opens the research pack. Include the booking link and the one-line reminder that Thursday office hours are unchanged.", note: null, selected: true, images: [{ url: demoChecklistImage, alt: "Clinic note visual" }, { url: demoChecklistImageAlt, alt: "Clinic note, second frame" }] },
+      { id: "check-reviewed-vendor", title: "Skip the vendor recap", body: "Nothing new this week.", note: null, selected: false, images: [{ url: demoChecklistImage, alt: "Vendor recap visual" }] },
+    ],
+  }
+}
 
 export const sampleBrief = `# Weekly brief (sample)
 
@@ -1727,6 +1798,14 @@ export const demoRuns: LoopRun[] = [
     current_stage: 0,
     started_at: ago(25 * minute),
     completed_at: null,
+  },
+  {
+    id: "run-reviewed",
+    loop_id: "loop-reviewed",
+    status: "done",
+    current_stage: 1,
+    started_at: ago(40 * minute),
+    completed_at: ago(6 * minute),
   },
 ]
 
