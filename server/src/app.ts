@@ -376,9 +376,10 @@ api.post("/workspaces/:workspaceId/tasks/:taskId/assign", async (c) => {
 api.post("/workspaces/:workspaceId/tasks/:taskId/changes", async (c) => {
   const user = await authenticateUser(c.req.raw);
   if (user instanceof Response) return user;
-  const body = await readJson(c);
-  if (body instanceof Response) return body;
   try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    const body = await readJson(c);
+    if (body instanceof Response) return body;
     const note = typeof body.note === "string" ? body.note : "";
     const found = await db.from("tasks").select("loop_run_id, stage_index").eq("id", c.req.param("taskId")).eq("workspace_id", c.req.param("workspaceId")).maybeSingle();
     if (found.error) throw new HubError(found.error.message, 500);

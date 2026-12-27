@@ -11,6 +11,7 @@ import {
   type ParsedToken,
 } from "../../shared/design-build.js";
 import { parseDesignTokens, type DesignTokens } from "../../shared/design-tokens.js";
+import { approvalForTaskAssignment, loadOwnedAgent } from "./agent-ownership.js";
 import { db, HubError } from "./db.js";
 import { signBucketObject, storeBucketObject } from "./loop-files.js";
 import { requireWorkspaceAdmin } from "./tenant.js";
@@ -148,10 +149,7 @@ export async function createDesignBuild(input: {
   const folder = cleanRepoPath(input.folder, "Folder");
   const coverage = [...new Set(input.coverage.map((item) => item.trim()).filter((item) => ["tokens", "components", "screens", "guides"].includes(item)))];
   if (!coverage.length) throw new HubError("Choose at least one kind of coverage.", 400);
-  const agent = await db.from("agents").select("id, name, is_active").eq("id", input.agentId).eq("workspace_id", input.workspaceId).maybeSingle();
-  if (agent.error) throw new HubError(agent.error.message, 500);
-  const assistant = agent.data as { id: string; name: string; is_active: boolean } | null;
-  if (!assistant) throw new HubError("Not found", 404);
+  const assistant = await loadOwnedAgent(input.workspaceId, input.agentId);
   if (!assistant.is_active) throw new HubError("That assistant is inactive", 400);
 
   let systemId = input.systemId ?? null;
@@ -185,7 +183,26 @@ export async function createDesignBuild(input: {
     output_artifact_ids: [],
   }).select("*").single();
   if (task.error || !task.data) throw new HubError(task.error?.message ?? "Could not create the task", 500);
-  const savedTask = task.data as Task;
+  let savedTask = task.data as Task;
+  const gate = await approvalForTaskAssignment({
+    userId: input.userId,
+    workspaceId: input.workspaceId,
+    taskId: savedTask.id,
+    agent: assistant,
+    title: savedTask.title,
+    instructions: savedTask.brief,
+  });
+  if (gate.needed) {
+    const parked = await db.from("tasks").update({
+      assignee_agent_id: null,
+      pending_agent_id: assistant.id,
+      use_approval_status: "pending",
+      use_approval_id: gate.approval?.id ?? null,
+      updated_at: new Date().toISOString(),
+    }).eq("id", savedTask.id).eq("workspace_id", input.workspaceId).select("*").single();
+    if (parked.error || !parked.data) throw new HubError(parked.error?.message ?? "Could not ask the owner", 500);
+    savedTask = parked.data as Task;
+  }
   const versionNumber = await nextVersion(systemId, input.workspaceId);
   const version = await db.from("design_system_versions").insert({
     workspace_id: input.workspaceId,
