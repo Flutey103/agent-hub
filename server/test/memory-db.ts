@@ -266,6 +266,10 @@ export class MemoryDb {
     if (task.pending_agent_id && task.use_approval_status !== "approved") return { data: null, error: null };
     if (typeof task.scheduled_for === "string" && task.scheduled_for > new Date().toISOString()) return { data: null, error: null };
     if (task.assignee_agent_id && task.assignee_agent_id !== agent.id) return { data: null, error: null };
+    const owner = (typeof agent.owner_user_id === "string" && agent.owner_user_id) || (typeof agent.created_by === "string" && agent.created_by) || null;
+    if (task.owner_scope_user_id && task.assignee_agent_id !== agent.id && task.owner_scope_user_id !== owner) {
+      return { data: null, error: null };
+    }
     const capabilities = Array.isArray(agent.capabilities) ? agent.capabilities : [];
     if (typeof task.assignee_capability === "string" && !capabilities.includes(task.assignee_capability)) return { data: null, error: null };
     task.status = "claimed";

@@ -71,6 +71,7 @@ function seed(memory: MemoryDb) {
     stages: [],
     schedule_kind: "manual",
     overlap_policy: "wait",
+    created_by: MEMBER,
   });
 }
 

@@ -17,11 +17,12 @@ import { fileLoopStepDocument } from "./document-folders.js";
 import { completionMode, type CompletionMode } from "../../shared/loop-result.js";
 import { latestArtifactByKey, logActivity } from "./hub.js";
 import { agentOwnerId, loadOwnedAgent, prepareLoopStepApprovals, stepIsBlocked } from "./agent-ownership.js";
-import { assertCanSign, assigneesForStep, fallbackOwner, progressFor, recordSignoff, replaceStepReviewers, reviewersByStep, signoffsForApproval, workspaceOwnerId } from "./step-reviewers.js";
+import { assertCanDecideOutput, assertCanSign, assigneesForStep, fallbackOwner, progressFor, recordSignoff, replaceStepReviewers, reviewersByStep, signoffsForApproval, workspaceOwnerId } from "./step-reviewers.js";
 import { needsHumanReview, resolveAssignees, reviewProgress } from "../../shared/step-reviewers.js";
 import { activationBlockers, stageDoneForSave } from "../../shared/step-guide.js";
 import { REWORK_MARKER, STALE_HOLD, STALE_MARKER, SUPERSEDED_MARKER, canRequestRework, isParkedTask } from "../../shared/rework.js";
 import { requireMembership, requireWorkspaceAdmin } from "./tenant.js";
+import { assertCanMutateLoop } from "./task-audience.js";
 import type { Agent, Loop, LoopRun, LoopStage, Task } from "./types.js";
 
 export interface LoopStepRow {
@@ -478,6 +479,7 @@ export async function archiveLoop(input: { userId: string; workspaceId: string; 
 
 export async function setLoopPaused(input: { userId: string; workspaceId: string; loopId: string; paused: boolean }) {
   await requireMembership(input.userId, input.workspaceId);
+  await assertCanMutateLoop(input.userId, input.workspaceId, input.loopId);
   const loaded = await db.from("loops").select("*").eq("id", input.loopId).eq("workspace_id", input.workspaceId).maybeSingle();
   if (loaded.error) throw new HubError(loaded.error.message, 500);
   const loop = loaded.data as Loop | null;
@@ -1102,7 +1104,8 @@ export async function listTaskChecklist(workspaceId: string, taskId: string) {
   return (items.data ?? []) as { id: string; agent_item_id: string; title: string; body: string; selected: boolean | null; note: string | null }[];
 }
 
-export async function saveTaskChecklistPicks(workspaceId: string, taskId: string, picks: { id: string; selected: boolean }[]) {
+export async function saveTaskChecklistPicks(workspaceId: string, taskId: string, picks: { id: string; selected: boolean }[], userId?: string) {
+  if (userId) await assertCanDecideOutput(userId, workspaceId, taskId);
   const items = await listTaskChecklist(workspaceId, taskId);
   for (const pick of picks) {
     const item = items.find((row) => row.id === pick.id || row.agent_item_id === pick.id);
@@ -1280,6 +1283,7 @@ export async function createNamedLoop(input: { userId: string; workspaceId: stri
       stages: [],
       schedule_kind: "manual",
       schedule_timezone: timezone,
+      created_by: input.userId,
     })
     .select("id, name, slug")
     .single();
@@ -1290,6 +1294,7 @@ export async function createNamedLoop(input: { userId: string; workspaceId: stri
 /** Change the display name. The slug stays put so existing links keep working. */
 export async function renameLoop(input: { userId: string; workspaceId: string; loopId: string; name: string }): Promise<{ id: string; name: string }> {
   await requireMembership(input.userId, input.workspaceId);
+  await assertCanMutateLoop(input.userId, input.workspaceId, input.loopId);
   const name = input.name.trim();
   if (name.length < 1 || name.length > 80) throw new HubError("Name must be 1-80 characters", 400);
   const found = await db.from("loops").select("id, archived_at").eq("id", input.loopId).eq("workspace_id", input.workspaceId).maybeSingle();
@@ -1310,6 +1315,7 @@ export async function saveLoopSteps(
   },
 ) {
   await requireMembership(input.userId, input.workspaceId);
+  await assertCanMutateLoop(input.userId, input.workspaceId, input.loopId);
   const loop = await db.from("loops").select("id").eq("id", input.loopId).eq("workspace_id", input.workspaceId).maybeSingle();
   if (loop.error) throw new HubError(loop.error.message, 500);
   if (!loop.data) throw new HubError("Not found", 404);
@@ -1786,6 +1792,10 @@ export async function approveLoopApproval(input: {
   picks?: { id: string; selected?: boolean; note?: string; edited_title?: string; edited_body?: string }[];
 }) {
   const { approval, loop, run, steps } = await loadOpenApproval(input.userId, input.workspaceId, input.approvalId);
+  const gate = steps.find((step) => step.position === approval.step_position);
+  const earlier = steps.find((step) => step.position === approval.step_position - 1);
+  const assignees = await assigneesForStep({ workspaceId: input.workspaceId, step: gate, previous: earlier });
+  if (assignees.length) await assertCanSign(input.userId, assignees);
   if (approval.previous_task_id) {
     const previous = (await db.from("tasks").select("*").eq("id", approval.previous_task_id).eq("workspace_id", input.workspaceId).maybeSingle()).data as Task | null;
     if (previous && asKind(previous.expected_output) === "checklist" && input.picks) {
@@ -1801,11 +1811,7 @@ export async function approveLoopApproval(input: {
       await assertImageSelectsApproved(input.workspaceId, previous.id);
     }
   }
-  const gate = steps.find((step) => step.position === approval.step_position);
-  const earlier = steps.find((step) => step.position === approval.step_position - 1);
-  const assignees = await assigneesForStep({ workspaceId: input.workspaceId, step: gate, previous: earlier });
   if (assignees.length) {
-    await assertCanSign(input.userId, assignees);
     await recordSignoff({ workspaceId: input.workspaceId, approvalId: approval.id, userId: input.userId, decision: "approved" });
     const progress = progressFor(assignees, await signoffsForApproval(approval.id));
     if (!progress.complete) return { status: "pending" as const, approved: progress.approved, total: progress.total, label: progress.label, pending: progress.pending };
@@ -2027,6 +2033,7 @@ async function loopDesignSystemId(workspaceId: string, loopId: string): Promise<
 
 export async function setLoopDesignSystem(input: { userId: string; workspaceId: string; loopId: string; designSystemId: string | null }) {
   await requireMembership(input.userId, input.workspaceId);
+  await assertCanMutateLoop(input.userId, input.workspaceId, input.loopId);
   if (input.designSystemId) {
     const system = await db.from("design_systems").select("id").eq("id", input.designSystemId).eq("workspace_id", input.workspaceId).maybeSingle();
     if (system.error) throw new HubError(system.error.message, 500);
