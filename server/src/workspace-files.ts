@@ -5,6 +5,7 @@
 import { db, HubError } from "./db.js";
 import { SIGNED_URL_SECONDS, TEXT_PREVIEW_LIMIT, signLoopObject } from "./loop-files.js";
 import { requireMembership } from "./tenant.js";
+import { canSeeLoopFile } from "./task-audience.js";
 
 interface StoredFile {
   id: string;
@@ -77,7 +78,8 @@ export async function getWorkspaceFile(userId: string, workspaceId: string, file
   const loop = await db.from("loop_files").select("*").eq("id", fileId).eq("workspace_id", workspaceId).maybeSingle();
   if (loop.error) throw new HubError(loop.error.message, 500);
   if (loop.data) {
-    const file = loop.data as StoredFile;
+    const file = loop.data as StoredFile & { task_id?: string | null };
+    if (!(await canSeeLoopFile(userId, workspaceId, file))) throw new HubError("Not found", 404);
     const named = file.loop_id
       ? await db.from("loops").select("name").eq("id", file.loop_id).eq("workspace_id", workspaceId).maybeSingle()
       : { data: null, error: null };

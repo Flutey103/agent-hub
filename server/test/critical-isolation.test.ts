@@ -185,6 +185,8 @@ test("C-3: a member may start a loop after the assistant owner approved that ste
   setDbForTests(memory.client() as never);
   try {
     seed(memory);
+    const loop = memory.rows("loops").find((row) => row.id === LOOP);
+    if (loop) loop.created_by = SAM;
     const saved = await saveLoopSteps({
       userId: SAM,
       workspaceId: WS,

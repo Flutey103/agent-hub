@@ -4,6 +4,7 @@ import { db, HubError } from "./db.js";
 import { approvedKnowledge } from "./knowledge.js";
 import { approvalForTaskAssignment, assertAgentOwner, loadOwnedAgent } from "./agent-ownership.js";
 import { requireMembership, requireWorkspaceAdmin } from "./tenant.js";
+import { assertCanMutateTask } from "./task-audience.js";
 import type { Agent, Task } from "./types.js";
 
 const PENDING_CAP = 5;
@@ -38,6 +39,7 @@ interface TargetAgent {
   name: string;
   slug: string;
   created_by: string | null;
+  owner_user_id?: string | null;
   is_active: boolean;
   identity_id?: string | null;
   capabilities?: string[];
@@ -52,7 +54,7 @@ function clean(value: string, label: string, max: number): string {
 async function loadTarget(workspaceId: string, agentId: string): Promise<TargetAgent> {
   const found = await db
     .from("agents")
-    .select("id, name, slug, created_by, is_active, identity_id, capabilities")
+    .select("id, name, slug, created_by, owner_user_id, is_active, identity_id, capabilities")
     .eq("id", agentId)
     .eq("workspace_id", workspaceId)
     .maybeSingle();
@@ -99,8 +101,9 @@ export async function requestAssistantWork(input: {
   sourceLoopRunId?: string | null;
 }): Promise<{ id: string; status: "pending"; pending_approval: true }> {
   const target = await loadTarget(input.workspaceId, input.targetAgentId);
-  if (!target.created_by) throw new HubError("That assistant has no owner to approve the request", 409);
-  if (target.created_by === input.requesterUserId) throw new HubError("Assign your own assistant directly", 409);
+  const targetOwner = target.owner_user_id || target.created_by;
+  if (!targetOwner) throw new HubError("That assistant has no owner to approve the request", 409);
+  if (targetOwner === input.requesterUserId) throw new HubError("Assign your own assistant directly", 409);
   await assertUnderCap(input.workspaceId, input.requesterUserId, input.requesterAgentId);
   const expires = new Date(Date.now() + REQUEST_DAYS * 24 * 60 * 60 * 1000).toISOString();
   const inserted = await db
@@ -110,7 +113,7 @@ export async function requestAssistantWork(input: {
       requester_user_id: input.requesterUserId,
       requester_agent_id: input.requesterAgentId,
       target_agent_id: target.id,
-      target_owner_id: target.created_by,
+      target_owner_id: targetOwner,
       title: clean(input.title, "Title", 200),
       brief: clean(input.brief, "Brief", 8000),
       acceptance_criteria: input.acceptanceCriteria?.trim() || null,
@@ -576,6 +579,7 @@ export async function sendHumanTaskBack(input: { userId: string; workspaceId: st
 export async function setTaskArchived(input: { userId: string; workspaceId: string; taskId: string; archived: boolean }) {
   await requireMembership(input.userId, input.workspaceId);
   const task = await loadTaskForMove(input.workspaceId, input.taskId);
+  await assertCanMutateTask(input.userId, input.workspaceId, task);
   if (input.archived && task.status !== "done" && task.status !== "cancelled") {
     throw new HubError("Only a finished or cancelled task can be archived", 409);
   }
@@ -588,6 +592,7 @@ export async function setTaskArchived(input: { userId: string; workspaceId: stri
 export async function dismissHumanTask(input: { userId: string; workspaceId: string; taskId: string }) {
   await requireMembership(input.userId, input.workspaceId);
   const task = await loadTaskForMove(input.workspaceId, input.taskId);
+  await assertCanMutateTask(input.userId, input.workspaceId, task);
   if (task.status === "cancelled") return task;
   const saved = await db
     .from("tasks")
@@ -609,6 +614,8 @@ export async function dismissHumanTask(input: { userId: string; workspaceId: str
 
 export async function cancelHumanTask(userId: string, workspaceId: string, taskId: string): Promise<void> {
   await requireMembership(userId, workspaceId);
+  const task = await loadTaskForMove(workspaceId, taskId);
+  await assertCanMutateTask(userId, workspaceId, task);
   const saved = await db.from("tasks").update({ status: "cancelled" }).eq("id", taskId).eq("workspace_id", workspaceId);
   if (saved.error) throw new HubError(saved.error.message, 500);
 }

@@ -4,6 +4,7 @@ import { listTaskImageSelects, type ImageSelectView } from "./loop-image-selects
 import { signLoopObject } from "./loop-files.js";
 import { taskReworkAllowed } from "./step-reviewers.js";
 import { requireMembership } from "./tenant.js";
+import { assertCanSeeTask } from "./task-audience.js";
 
 export interface OutputFile {
   id: string;
@@ -38,6 +39,7 @@ export interface TaskOutputView {
 /** One read of a step's full output. Does not sync the inbox. */
 export async function readTaskOutput(userId: string, workspaceId: string, taskId: string): Promise<TaskOutputView> {
   await requireMembership(userId, workspaceId);
+  await assertCanSeeTask(userId, workspaceId, taskId);
   const found = await db.from("tasks").select("id, title, result_summary, brief, status, updated_at, created_at, completed_at, loop_run_id, stage_index, created_by, assignee_agent_id, completed_by_agent_id").eq("id", taskId).eq("workspace_id", workspaceId).maybeSingle();
   if (found.error) throw new HubError(found.error.message, 500);
   const task = found.data as { id: string; title?: string; result_summary?: string | null; brief?: string | null; status?: string; updated_at?: string | null; created_at?: string | null; completed_at?: string | null; loop_run_id?: string | null; stage_index?: number | null; created_by?: string | null; assignee_agent_id?: string | null; completed_by_agent_id?: string | null } | null;
