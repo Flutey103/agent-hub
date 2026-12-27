@@ -16,7 +16,7 @@ import { BRIEF_MIN, CHECKLIST_HARD_CAP, OUTPUT_EXPECTATION, asKind, formatPrevio
 import { fileLoopStepDocument } from "./document-folders.js";
 import { completionMode, type CompletionMode } from "../../shared/loop-result.js";
 import { latestArtifactByKey, logActivity } from "./hub.js";
-import { prepareLoopStepApprovals, stepIsBlocked } from "./agent-ownership.js";
+import { agentOwnerId, loadOwnedAgent, prepareLoopStepApprovals, stepIsBlocked } from "./agent-ownership.js";
 import { assertCanSign, assigneesForStep, fallbackOwner, progressFor, recordSignoff, replaceStepReviewers, reviewersByStep, signoffsForApproval, workspaceOwnerId } from "./step-reviewers.js";
 import { needsHumanReview, resolveAssignees, reviewProgress } from "../../shared/step-reviewers.js";
 import { activationBlockers, stageDoneForSave } from "../../shared/step-guide.js";
@@ -204,6 +204,45 @@ export async function advanceLoop(task: Task) {
   await createStageTask(loop, run, next, task.output_artifact_ids);
 }
 
+/**
+ * A person may start a loop only when the first assistant that would receive
+ * work is theirs, or that assistant's owner already approved this loop step.
+ * Pending or declined steps do not open work, so starting is allowed and the
+ * run waits. Cron and the scheduler call startLoop with no userId.
+ * Workspace owner/admin is not a bypass: using someone else's assistant still
+ * needs that owner's approval, same as task assignment.
+ */
+async function assertCallerMayStartLoop(userId: string, loop: Loop, steps: LoopStepRow[]) {
+  if (steps.length) {
+    for (const step of steps) {
+      if (step.kind === "approval") {
+        const pause = completionMode(step.completion_mode) === "approval";
+        if (pause) return;
+        continue;
+      }
+      if (stepIsBlocked(step)) return;
+      if (!step.agent_id) return;
+      await assertCallerMayTriggerAgent(userId, loop.workspace_id, step.agent_id, step.use_approval_status);
+      return;
+    }
+    return;
+  }
+  const first = loop.stages[0];
+  if (!first || first.human || !first.agent) return;
+  const found = await db.from("agents").select("id").eq("workspace_id", loop.workspace_id).eq("slug", first.agent).maybeSingle();
+  if (found.error) throw new HubError(found.error.message, 500);
+  const agentId = (found.data as { id?: string } | null)?.id;
+  if (!agentId) return;
+  await assertCallerMayTriggerAgent(userId, loop.workspace_id, agentId, null);
+}
+
+async function assertCallerMayTriggerAgent(userId: string, workspaceId: string, agentId: string, approvalStatus: string | null | undefined) {
+  const agent = await loadOwnedAgent(workspaceId, agentId);
+  if (agentOwnerId(agent) === userId) return;
+  if (approvalStatus === "approved") return;
+  throw new HubError("You can only start a loop that uses your own assistant, or one whose owner approved this step", 403);
+}
+
 export async function startLoop(loopId: string, opts?: { userId?: string; slotAt?: string | null }) {
   const loop = must(await db.from("loops").select("*").eq("id", loopId).maybeSingle(), "Loop") as Loop;
   if (opts?.userId) {
@@ -225,6 +264,7 @@ export async function startLoop(loopId: string, opts?: { userId?: string; slotAt
     throw new HubError("This loop already has as many queued runs as it allows", 409);
   }
   const steps = await stepsFor(loop.id, loop.workspace_id);
+  if (opts?.userId) await assertCallerMayStartLoop(opts.userId, loop, steps);
   const slot = opts?.slotAt === undefined ? loop.next_run_at : opts.slotAt;
   const exclusive = isManualLoop(loop) || policy !== "stack";
   if (steps.length) {

@@ -9,6 +9,7 @@ import { defaultIconPath, isAgentIconKey, resolveAgentIcon } from "../../shared/
 import { userIdFromRequest } from "./auth.js";
 import { currentEnv, waitUntil } from "./context.js";
 import { db, HubError } from "./db.js";
+import { assertAgentOwner } from "./agent-ownership.js";
 import { requireAvatarEditor, requireMembership, requireWorkspaceAdmin } from "./tenant.js";
 import { AGENT_COLUMNS, type Agent } from "./types.js";
 
@@ -387,7 +388,7 @@ export async function createAvatarTask(input: { userId: string; workspaceId: str
   status: string;
   already_open: boolean;
 }> {
-  await requireMembership(input.userId, input.workspaceId);
+  await assertAgentOwner(input.userId, input.workspaceId, input.agentId);
   const agent = await loadAgent(input.agentId, input.workspaceId);
   const open = await db
     .from("tasks")

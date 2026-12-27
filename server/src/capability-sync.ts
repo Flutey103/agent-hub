@@ -10,9 +10,9 @@ import {
   type CapabilityReport,
   type SelfTaskId,
 } from "../../shared/capability-report.js";
+import { assertAgentOwner } from "./agent-ownership.js";
 import { recordAgentCompletion } from "./completion.js";
 import { db, HubError } from "./db.js";
-import { requireMembership } from "./tenant.js";
 import type { Agent, Task } from "./types.js";
 
 const short = z.string().trim().min(1).max(200);
@@ -76,10 +76,10 @@ async function openSystemTask(workspaceId: string, agentId: string, kind: SelfTa
 }
 
 export async function issueSelfTask(input: { userId: string; workspaceId: string; agentId: string; template: SelfTaskId }) {
-  await requireMembership(input.userId, input.workspaceId);
+  const owned = await assertAgentOwner(input.userId, input.workspaceId, input.agentId);
   const template = SELF_TASKS.find((item) => item.id === input.template);
   if (!template) throw new HubError("Unknown self-task", 400);
-  const agent = await db.from("agents").select("id, name, is_active").eq("id", input.agentId).eq("workspace_id", input.workspaceId).maybeSingle();
+  const agent = await db.from("agents").select("id, name, is_active").eq("id", owned.id).eq("workspace_id", input.workspaceId).maybeSingle();
   if (agent.error) throw new HubError(agent.error.message, 500);
   const row = agent.data as { id: string; name: string; is_active: boolean } | null;
   if (!row) throw new HubError("Not found", 404);
