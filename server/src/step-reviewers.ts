@@ -1,6 +1,7 @@
 import { canRequestRework } from "../../shared/rework.js";
 import { resolveAssignees, reviewProgress, type ReviewDecision, type ReviewProgress, type ReviewSignoff } from "../../shared/step-reviewers.js";
 import { db, HubError } from "./db.js";
+import { cached } from "./request-cache.js";
 
 interface StepRef {
   id?: string
@@ -47,6 +48,10 @@ export async function replaceStepReviewers(workspaceId: string, loopId: string, 
 }
 
 export async function reviewersByStep(workspaceId: string, loopId?: string): Promise<Map<string, string[]>> {
+  return cached(`reviewers:${workspaceId}:${loopId ?? ""}`, () => reviewersByStepUncached(workspaceId, loopId));
+}
+
+async function reviewersByStepUncached(workspaceId: string, loopId?: string): Promise<Map<string, string[]>> {
   let query = db.from("loop_step_reviewers").select("loop_step_id, user_id").eq("workspace_id", workspaceId);
   if (loopId) query = query.eq("loop_id", loopId);
   const listed = await query;

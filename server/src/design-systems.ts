@@ -619,14 +619,22 @@ export async function getDesignLogo(agent: Agent, logoId: string) {
 }
 
 export async function logosForClaim(workspaceId: string, hint: { title?: string | null; brief?: string | null; systemKind?: string | null }, designSystemId?: string | null) {
-  const systems = await listDesignSystems(workspaceId);
-  const attached = designSystemId ? systems.find((item) => item.id === designSystemId) ?? null : null;
-  const system = attached ?? systems.find((item) => item.is_default) ?? systems[0] ?? null;
+  const systems = await db.from("design_systems").select("id, name, slug, is_default").eq("workspace_id", workspaceId).order("name");
+  if (systems.error) throw new HubError(systems.error.message, 500);
+  const rows = (systems.data ?? []) as { id: string; name: string; slug: string; is_default: boolean }[];
+  const attached = designSystemId ? rows.find((item) => item.id === designSystemId) ?? null : null;
+  const system = attached ?? rows.find((item) => item.is_default) ?? rows[0] ?? null;
   if (!system) {
     return { system: null, logos: [] as ReturnType<typeof logoForAgent>[], primary_url: null as string | null, note: "This workspace has no design system yet." };
   }
-  const logos = system.logos.slice(0, 12).map(logoForAgent);
-  const primary = system.logos.find((logo) => logo.is_primary) ?? null;
+  const listed = await db.from("design_assets").select(ASSET_COLUMNS).eq("workspace_id", workspaceId).eq("design_system_id", system.id).eq("kind", "logo").order("sort_order", { ascending: true });
+  if (listed.error) throw new HubError(listed.error.message, 500);
+  const signed = [];
+  for (const row of ((listed.data ?? []) as AssetRow[]).slice(0, 12)) {
+    signed.push({ ...row, url: await signLoopObject(row.storage_path) });
+  }
+  const logos = presentLogos(signed.map(toLogo)).map(logoForAgent);
+  const primary = logos.find((logo) => logo.is_primary) ?? logos[0] ?? null;
   const related = taskNeedsLogos(hint);
   return {
     system: { id: system.id, name: system.name, slug: system.slug },

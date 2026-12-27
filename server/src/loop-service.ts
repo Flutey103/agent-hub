@@ -1,6 +1,7 @@
 import { cadenceHours, isLatePickup, serviceSuggestion, serviceWindow, type ServiceKind } from "../../shared/service-flag.js";
 import { db } from "./db.js";
-import type { Agent } from "./types.js";
+import { cached } from "./request-cache.js";
+import type { Agent, Loop, LoopRun } from "./types.js";
 
 export async function recordServiceEvent(input: {
   workspaceId: string;
@@ -60,14 +61,12 @@ async function maybeFlagAgent(workspaceId: string, agentId: string): Promise<voi
 export async function noteLoopPickup(agent: Agent, task: { id: string; loop_run_id: string | null; created_at?: string | null; workspace_id?: string }): Promise<void> {
   if (!task.loop_run_id || !agent.workspace_id) return;
   const now = new Date();
-  const runResult = await db.from("loop_runs").select("id, loop_id, slot_at, available_at, picked_up_at, started_at").eq("id", task.loop_run_id).eq("workspace_id", agent.workspace_id).maybeSingle();
-  if (runResult.error || !runResult.data) return;
-  const run = runResult.data as { id: string; loop_id: string; slot_at: string | null; available_at: string | null; picked_up_at: string | null; started_at: string | null };
+  const run = await cached(`run:${agent.workspace_id}:${task.loop_run_id}`, async () => ((await db.from("loop_runs").select("*").eq("id", task.loop_run_id).eq("workspace_id", agent.workspace_id).maybeSingle()).data as LoopRun | null));
+  if (!run) return;
   if (!run.picked_up_at) {
     await db.from("loop_runs").update({ picked_up_at: now.toISOString() }).eq("id", run.id).eq("workspace_id", agent.workspace_id);
   }
-  const loopResult = await db.from("loops").select("schedule_kind, schedule_interval").eq("id", run.loop_id).eq("workspace_id", agent.workspace_id).maybeSingle();
-  const loop = loopResult.data as { schedule_kind: string | null; schedule_interval: number | null } | null;
+  const loop = await cached(`loop:${agent.workspace_id}:${run.loop_id}`, async () => ((await db.from("loops").select("*").eq("id", run.loop_id).eq("workspace_id", agent.workspace_id).maybeSingle()).data as Loop | null));
   const availableAt = run.available_at ?? task.created_at ?? run.started_at ?? now.toISOString();
   const late = isLatePickup({
     availableAt,

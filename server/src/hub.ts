@@ -15,7 +15,7 @@ import { logosForClaim } from "./design-systems.js";
 import { appendRecordedFact, approvedKnowledge, knowledgeForClaim } from "./knowledge.js";
 import { upsertDesignSystem } from "./design-systems.js";
 import { noteLoopPickup } from "./loop-service.js";
-import { advanceLoop, assertLoopOutput, assertLoopTaskClaimable, failLastLoopStep, loopClaimExtras, startDueLoops } from "./loops.js";
+import { advanceLoop, assertLoopOutput, assertLoopTaskClaimable, failLastLoopStep, loadLoop, loadLoopRun, loopClaimExtras, startDueLoops } from "./loops.js";
 import { cleanInboxSummary } from "../../shared/inbox-summary.js";
 import { OUTPUT_EXPECTATION, asKind, withCurrentImageSelectBrief } from "../../shared/loop-output.js";
 import { IMAGE_SELECT_UPLOAD_GUIDANCE } from "../../shared/response-types.js";
@@ -72,16 +72,19 @@ async function taskInWorkspace(taskId: string, workspaceId: string): Promise<voi
 
 // ---------------------------------------------------------------------------
 
-async function sweepExpiredLeases(): Promise<void> {
+async function sweepExpiredLeases(opts: { images?: boolean } = {}): Promise<void> {
   const expired = await db.rpc("expire_leases");
   if (expired.error && !String(expired.error.message).includes("unknown rpc")) {
     console.error(JSON.stringify({ message: "lease expiry failed", error: expired.error.message }));
   }
-  try {
-    await expireBoardLeases();
-  } catch (error) {
-    console.error(JSON.stringify({ message: "board lease expiry failed", error: error instanceof Error ? error.message : String(error) }));
+  if (opts.images !== false) {
+    try {
+      await expireBoardLeases();
+    } catch (error) {
+      console.error(JSON.stringify({ message: "board lease expiry failed", error: error instanceof Error ? error.message : String(error) }));
+    }
   }
+  if (opts.images === false) return;
   try {
     await sweepUnreadyImageUploads();
   } catch (error) {
@@ -118,12 +121,10 @@ async function withoutArchivedLoops(tasks: Task[]): Promise<Task[]> {
 
 async function assertLoopNotArchived(workspaceId: string, loopRunId: string | null): Promise<void> {
   if (!loopRunId) return;
-  const run = await db.from("loop_runs").select("loop_id").eq("id", loopRunId).eq("workspace_id", workspaceId).maybeSingle();
-  if (run.error || !run.data) return;
-  const loopId = (run.data as { loop_id?: string }).loop_id;
-  if (!loopId) return;
-  const loop = await db.from("loops").select("archived_at").eq("id", loopId).eq("workspace_id", workspaceId).maybeSingle();
-  if ((loop.data as { archived_at?: string | null } | null)?.archived_at) throw new HubError("This loop was deleted", 404);
+  const run = await loadLoopRun(workspaceId, loopRunId);
+  if (!run) return;
+  const loop = await loadLoop(workspaceId, run.loop_id);
+  if (loop?.archived_at) throw new HubError("This loop was deleted", 404);
 }
 
 export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolean } = {}) {
@@ -196,15 +197,17 @@ export async function listMyTasks(agent: Agent, opts: { include_claimed?: boolea
   return queue;
 }
 
-async function assertOldestLoopStep(agent: Agent, taskId: string) {
+async function assertOldestLoopStep(agent: Agent, taskId: string, knownRunId?: string | null) {
   const workspaceId = workspaceOf(agent);
-  const loaded = await db.from("tasks").select("loop_run_id").eq("id", taskId).eq("workspace_id", workspaceId).maybeSingle();
-  if (loaded.error) throw new HubError(loaded.error.message, 500);
-  const loopRunId = (loaded.data as { loop_run_id?: string | null } | null)?.loop_run_id;
+  let loopRunId = knownRunId;
+  if (loopRunId === undefined) {
+    const loaded = await db.from("tasks").select("loop_run_id").eq("id", taskId).eq("workspace_id", workspaceId).maybeSingle();
+    if (loaded.error) throw new HubError(loaded.error.message, 500);
+    loopRunId = (loaded.data as { loop_run_id?: string | null } | null)?.loop_run_id;
+  }
   if (!loopRunId) return;
-  const run = await db.from("loop_runs").select("id, loop_id, started_at").eq("id", loopRunId).eq("workspace_id", workspaceId).maybeSingle();
-  if (run.error || !run.data) return;
-  const current = run.data as { id: string; loop_id: string; started_at?: string };
+  const current = await loadLoopRun(workspaceId, loopRunId);
+  if (!current) return;
   const siblings = await db.from("loop_runs").select("id, started_at").eq("loop_id", current.loop_id).eq("workspace_id", workspaceId).eq("status", "running");
   if (siblings.error) throw new HubError(siblings.error.message, 500);
   const older = ((siblings.data ?? []) as { id: string; started_at?: string }[]).filter((item) => item.id !== current.id && (item.started_at ?? "") < (current.started_at ?? ""));
@@ -216,13 +219,17 @@ async function assertOldestLoopStep(agent: Agent, taskId: string) {
 }
 
 export async function claimTask(agent: Agent, input: { task_id: string; lease_minutes?: number }) {
-  await sweepExpiredLeases();
+  await sweepExpiredLeases({ images: false });
   const workspaceId = workspaceOf(agent);
-  await assertLoopTaskClaimable(workspaceId, input.task_id);
-  await assertOldestLoopStep(agent, input.task_id);
-  const gate = await db.from("tasks").select("use_approval_status, pending_agent_id, is_human, review_mode, status, owner_scope_user_id, assignee_agent_id").eq("id", input.task_id).eq("workspace_id", workspaceId).maybeSingle();
-  if (gate.error) throw new HubError(gate.error.message, 500);
-  const approval = gate.data as { use_approval_status?: string | null; pending_agent_id?: string | null; is_human?: boolean; review_mode?: string | null; status?: string; owner_scope_user_id?: string | null; assignee_agent_id?: string | null } | null;
+  const loaded = await db.from("tasks").select("*").eq("id", input.task_id).eq("workspace_id", workspaceId).maybeSingle();
+  if (loaded.error) throw new HubError(loaded.error.message, 500);
+  const current = loaded.data as Task | null;
+  if (!current) {
+    throw new HubError("Task is not available to claim (already claimed, not yet scheduled, or outside your capabilities)", 409);
+  }
+  await assertLoopTaskClaimable(workspaceId, input.task_id, current.loop_run_id);
+  await assertOldestLoopStep(agent, input.task_id, current.loop_run_id);
+  const approval = current;
   if (approval?.is_human || (approval?.review_mode === "approval" && (approval.status === "awaiting_human" || approval.status === "in_review"))) {
     throw new HubError("Task is not available to claim (already claimed, not yet scheduled, or outside your capabilities)", 409);
   }
@@ -322,7 +329,9 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
   }
   const loop = await loopClaimExtras(task);
   if (!loop) return attachDesign(built, design);
-  const loopDesign = loop.design_system_id ? await logosForClaim(workspaceId, { title: task.title, brief, systemKind: task.system_kind }, loop.design_system_id) : design;
+  const loopDesign = loop.design_system_id && loop.design_system_id !== design.system?.id
+    ? await logosForClaim(workspaceId, { title: task.title, brief, systemKind: task.system_kind }, loop.design_system_id)
+    : design;
   return attachDesign({
     task: {
       ...built.task,

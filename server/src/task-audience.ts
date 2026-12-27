@@ -6,6 +6,7 @@
  */
 import { agentOwnerId, ownsLoop, seesTask, type InboxAudience } from "../../shared/inbox-audience.js";
 import { db, HubError } from "./db.js";
+import { cached } from "./request-cache.js";
 import { requireMembership } from "./tenant.js";
 import type { Agent } from "./types.js";
 
@@ -26,6 +27,10 @@ interface AudienceContext {
 }
 
 async function loadAudience(userId: string, workspaceId: string): Promise<AudienceContext> {
+  return cached(`audience:${workspaceId}:${userId}`, () => loadAudienceUncached(userId, workspaceId));
+}
+
+async function loadAudienceUncached(userId: string, workspaceId: string): Promise<AudienceContext> {
   await requireMembership(userId, workspaceId);
   const member = await db.from("workspace_members").select("role").eq("workspace_id", workspaceId).eq("user_id", userId).maybeSingle();
   if (member.error) throw new HubError(member.error.message, 500);
@@ -97,14 +102,16 @@ export async function canSeeTask(userId: string, workspaceId: string, task: Task
 }
 
 export async function assertCanSeeTask(userId: string, workspaceId: string, taskId: string): Promise<TaskAudienceRow> {
-  const found = await db
-    .from("tasks")
-    .select("id, assignee_agent_id, completed_by_agent_id, created_by, owner_scope_user_id, loop_run_id")
-    .eq("id", taskId)
-    .eq("workspace_id", workspaceId)
-    .maybeSingle();
-  if (found.error) throw new HubError(found.error.message, 500);
-  const task = found.data as TaskAudienceRow | null;
+  const task = await cached(`task:${workspaceId}:${taskId}`, async () => {
+    const found = await db
+      .from("tasks")
+      .select("*")
+      .eq("id", taskId)
+      .eq("workspace_id", workspaceId)
+      .maybeSingle();
+    if (found.error) throw new HubError(found.error.message, 500);
+    return found.data as (TaskAudienceRow & Record<string, unknown>) | null;
+  });
   if (!task) throw new HubError("Not found", 404);
   if (!(await canSeeTask(userId, workspaceId, task))) throw new HubError("Not found", 404);
   return task;

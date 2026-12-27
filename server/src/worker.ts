@@ -2,6 +2,7 @@ import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { app } from "./app.js";
 import { isMcpPath, isStaticAgentKey, loadAgentForGrant, type GrantProps } from "./auth.js";
 import { runWithContext } from "./context.js";
+import { withRequestCache } from "./request-cache.js";
 import { handleMcp } from "./mcp.js";
 import { tick } from "./scheduler.js";
 
@@ -12,11 +13,11 @@ const mcpApiHandler = {
     if (!props?.agentId || !props.workspaceId || (authUser && authUser !== props.userId)) {
       return Response.json({ error: "Unauthorized" }, { status: 401 });
     }
-    return runWithContext(env, ctx, async () => {
+    return runWithContext(env, ctx, () => withRequestCache(async () => {
       const agent = await loadAgentForGrant(props);
       if (!agent) return Response.json({ error: "Unauthorized" }, { status: 401 });
       return handleMcp(request, agent);
-    });
+    }));
   },
 };
 
@@ -63,7 +64,7 @@ function providerFor(request: Request): OAuthProvider {
 
 export default {
   async fetch(request, env, ctx) {
-    return runWithContext(env, ctx, async () => {
+    return runWithContext(env, ctx, () => withRequestCache(async () => {
       const url = new URL(request.url);
       if (isMcpPath(url.pathname) && isStaticAgentKey(request)) return app.fetch(request, env, ctx);
       try {
@@ -75,7 +76,7 @@ export default {
         }
         throw error;
       }
-    });
+    }));
   },
   async scheduled(controller, env, ctx) {
     console.log(
