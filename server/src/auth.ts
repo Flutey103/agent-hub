@@ -124,14 +124,19 @@ export async function userIdFromRequest(request: Request): Promise<string | Resp
   }
 }
 
-/** Authenticates a human by their Supabase session token and ensures they have a personal workspace. */
+/**
+ * Authenticates a human by their Supabase session token.
+ * Read-only GET requests skip workspace healing; writes and bootstrap still heal.
+ */
 export async function authenticateUser(request: Request): Promise<User | Response> {
   const token = bearerFrom(request);
   if (!token) return Response.json({ error: "Missing session token" }, { status: 401 });
   try {
     const { data, error } = await db.auth.getUser(token);
     if (error || !data.user) return Response.json({ error: "Invalid session" }, { status: 401 });
-    await healOwnWorkspace({ id: data.user.id, email: data.user.email });
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      await healOwnWorkspace({ id: data.user.id, email: data.user.email });
+    }
     return data.user;
   } catch (error) {
     return dbFailure(error);

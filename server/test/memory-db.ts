@@ -35,6 +35,7 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
   private conflict: string[] = [];
   private orders: { column: string; ascending: boolean }[] = [];
   private max: number | null = null;
+  private skip = 0;
   private mode: "many" | "single" | "maybe" = "many";
   private returning = false;
 
@@ -105,6 +106,11 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
     this.max = count;
     return this;
   }
+  range(from: number, to: number): this {
+    this.skip = Math.max(0, from);
+    this.max = Math.max(0, to - from + 1);
+    return this;
+  }
   maybeSingle(): this {
     this.mode = "maybe";
     return this;
@@ -134,6 +140,7 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
         return 0;
       });
     }
+    if (this.skip) rows = rows.slice(this.skip);
     if (this.max != null) rows = rows.slice(0, this.max);
     return rows;
   }

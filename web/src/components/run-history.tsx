@@ -78,6 +78,9 @@ export function RunHistory({
   filePath,
   onRework,
   initialOpenId,
+  hasMoreRemote,
+  loadingMore,
+  onLoadMoreRemote,
 }: {
   runs: HistoryRun[]
   steps: HistoryStep[]
@@ -92,6 +95,9 @@ export function RunHistory({
   filePath: (loopId: string, fileId: string) => string
   onRework: (runId: string, stepPosition: number) => void
   initialOpenId?: string | null
+  hasMoreRemote?: boolean
+  loadingMore?: boolean
+  onLoadMoreRemote?: () => void
 }) {
   const desktop = useIsDesktop()
   const [openId, setOpenId] = useState<string | null>(initialOpenId ?? null)
@@ -99,6 +105,7 @@ export function RunHistory({
   const ordered = useMemo(() => [...runs].sort((left, right) => right.started_at.localeCompare(left.started_at)), [runs])
   const visible = ordered.slice(0, shown)
   const trigger = runTrigger(scheduleKind)
+  const canLoadMore = shown < ordered.length || Boolean(hasMoreRemote)
 
   if (ordered.length === 0) return <p className="mt-3 text-sm text-muted-foreground">No runs yet.</p>
 
@@ -154,8 +161,22 @@ export function RunHistory({
           </article>
         )
       })}
-      {shown < ordered.length ? (
-        <Button variant="outline" className="w-full" onClick={() => setShown((count) => count + PAGE)}>Load more</Button>
+      {canLoadMore ? (
+        <Button
+          variant="outline"
+          className="w-full"
+          disabled={loadingMore}
+          onClick={() => {
+            if (shown < ordered.length) {
+              setShown((count) => count + PAGE)
+              return
+            }
+            onLoadMoreRemote?.()
+            setShown((count) => count + PAGE)
+          }}
+        >
+          {loadingMore ? "Loading more runs…" : "Load more runs"}
+        </Button>
       ) : null}
     </div>
   )

@@ -2,12 +2,12 @@ import { db, HubError } from "./db.js";
 import { cached } from "./request-cache.js";
 
 /** 404, not 403, so a caller cannot tell a foreign id from a missing one. */
-export async function requireMembership(userId: string, workspaceId: string): Promise<void> {
-  await cached(`membership:${workspaceId}:${userId}`, async () => {
+export async function requireMembership(userId: string, workspaceId: string): Promise<{ role: string | null }> {
+  return cached(`membership:${workspaceId}:${userId}`, async () => {
     const { data, error } = await db.from("workspace_members").select("role").eq("workspace_id", workspaceId).eq("user_id", userId).maybeSingle();
     if (error) throw new HubError(error.message, 500);
     if (!data) throw new HubError("Not found", 404);
-    return data;
+    return { role: ((data as { role?: string }).role ?? null) };
   });
 }
 

@@ -4,7 +4,7 @@
  */
 import { createHash } from "node:crypto";
 import { db, HubError } from "./db.js";
-import { readLoopObject, removeLoopObject, signLoopObject, storeLoopObject } from "./loop-files.js";
+import { readLoopObject, removeLoopObject, signLoopObjects, storeLoopObject } from "./loop-files.js";
 import { asKind } from "../../shared/loop-output.js";
 import type { Agent, Task } from "./types.js";
 
@@ -341,11 +341,14 @@ export async function signedImagesByItem(workspaceId: string, itemIds: string[])
   const loaded = await db.from("loop_checklist_item_images").select("*").eq("workspace_id", workspaceId).in("item_id", itemIds);
   if (loaded.error) throw new HubError(loaded.error.message, 500);
   const rows = ((loaded.data ?? []) as ImageRow[]).sort((left, right) => left.sort - right.sort);
+  const urls = await signLoopObjects(rows.map((row) => row.storage_path));
   for (const row of rows) {
+    const url = urls.get(row.storage_path);
+    if (!url) continue;
     const list = grouped.get(row.item_id) ?? [];
     list.push({
       id: row.id,
-      url: await signLoopObject(row.storage_path),
+      url,
       alt: row.alt_text,
       content_type: row.content_type,
       width: row.width,

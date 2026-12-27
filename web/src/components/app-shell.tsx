@@ -2,7 +2,7 @@ import { BarChart3, Bot, ClipboardList, Home, Inbox, Library, LogOut, Menu, Moon
 import { useEffect, useState, type ReactNode } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { productName } from "../../../shared/brand"
-import { LIVE_REFRESH_MS } from "../../../shared/live-refresh"
+import { LIVE_REFRESH_MS, LIVE_STALE_MS } from "../../../shared/live-refresh"
 import { isReadOnlyLoopNote } from "../../../shared/loop-result"
 import { nameFromEmail } from "../../../shared/display-name"
 import { CommandPalette } from "@/components/command-palette"
@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/dialog"
 import { supabase } from "@/lib/supabase"
 import { serverSend } from "@/lib/api"
-import { useTasks } from "@/lib/queries"
+import { demoTasks } from "@/lib/demo-data"
 import { useQuery } from "@tanstack/react-query"
 import { useTheme } from "@/lib/theme"
 import { cn } from "@/lib/utils"
@@ -38,20 +38,20 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation()
   const paths = usePaths()
   const { demo, email, displayName, basePath, workspace, workspaceId } = useWorkspace()
-  const { data: tasks } = useTasks()
   const { resolved, setTheme } = useTheme()
   const [menu, setMenu] = useState(false)
   const [palette, setPalette] = useState(false)
   const summary = useQuery({
     queryKey: ["inbox-summary", workspaceId, demo],
     enabled: !demo,
-    staleTime: 0,
+    staleTime: LIVE_STALE_MS,
     refetchInterval: LIVE_REFRESH_MS,
-    refetchOnWindowFocus: "always",
+    refetchOnWindowFocus: true,
     queryFn: () => serverSend<{ unread: number }>("GET", `/workspaces/${workspaceId}/inbox/summary`),
   })
-  const waitingCount =
-    (tasks?.filter((task) => !task.archived_at && !isReadOnlyLoopNote(task) && (task.status === "awaiting_human" || (task.status === "in_review" && task.requires_review) || ((task.abandoned_count ?? 0) >= 3 && !["done", "cancelled", "failed"].includes(task.status)))).length ?? 0)
+  const waitingCount = demo
+    ? demoTasks.filter((task) => !task.archived_at && !isReadOnlyLoopNote(task) && (task.status === "awaiting_human" || (task.status === "in_review" && task.requires_review) || ((task.abandoned_count ?? 0) >= 3 && !["done", "cancelled", "failed"].includes(task.status)))).length
+    : 0
   const needsYou = demo ? waitingCount : summary.data?.unread ?? 0
   useEffect(() => {
     const base = document.title.replace(/^\(\d+\)\s*/, "")

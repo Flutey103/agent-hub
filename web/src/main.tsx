@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import { Toaster } from "sonner";
 import "sonner/dist/styles.css";
-import { LIVE_REFRESH_MS } from "../../shared/live-refresh";
+import { LIVE_REFRESH_MS, LIVE_STALE_MS } from "../../shared/live-refresh";
 import App from "./App";
 import { TooltipProvider } from "./components/ui/menu";
 import { ThemeProvider, useTheme } from "./lib/theme";
@@ -14,10 +14,11 @@ import "./index.css";
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 10_000,
+      staleTime: LIVE_STALE_MS,
       refetchInterval: LIVE_REFRESH_MS,
       refetchIntervalInBackground: false,
-      refetchOnWindowFocus: "always",
+      refetchOnWindowFocus: true,
+      refetchOnMount: true,
     },
   },
 });
