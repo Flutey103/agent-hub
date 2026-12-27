@@ -217,7 +217,7 @@ export default function TaskDetailPage() {
             <CollapsibleText text={task.result_summary} className="text-sm" />
           </div>
         ) : null}
-        {voting ? <section className="rounded-lg border p-4"><h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Vote</h2><div className="mt-3"><ListVoteReview taskId={task.id} demoView={demo ? demoVoteViews[task.id] : undefined} /></div></section> : null}
+        {voting ? <section className="rounded-lg border p-4"><h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Vote</h2><div className="mt-3"><ListVoteReview taskId={sourceId} demoView={demo ? demoVoteViews[sourceId] ?? demoVoteViews[task.id] : undefined} /></div></section> : null}
         {!voting && task.expected_output === "image_selects" ? <ImageSelectTask taskId={sourceId} reviewing={reviewing} pick={pick} onApproved={() => void approve()} /> : null}
         {!voting && task.expected_output === "contacts" ? <TaskContacts taskId={sourceId} pick={pick} /> : null}
         {!voting && task.expected_output === "emails" ? <TaskEmails taskId={sourceId} pick={pick} /> : null}

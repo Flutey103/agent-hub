@@ -551,13 +551,17 @@ export async function knowledgeForClaim(input: {
   let loopId: string | null = null;
   let stepId: string | null = null;
   if (input.loopRunId) {
-    const run = await db.from("loop_runs").select("loop_id").eq("id", input.loopRunId).eq("workspace_id", input.workspaceId).maybeSingle();
-    if (run.error) throw new HubError(run.error.message, 500);
-    loopId = (run.data as { loop_id?: string } | null)?.loop_id ?? null;
+    const { loadLoopRun } = await import("./loops.js");
+    const run = await loadLoopRun(input.workspaceId, input.loopRunId);
+    loopId = run?.loop_id ?? null;
     if (loopId && input.stageIndex != null) {
-      const step = await db.from("loop_steps").select("id").eq("loop_id", loopId).eq("workspace_id", input.workspaceId).eq("position", input.stageIndex).maybeSingle();
-      if (step.error) throw new HubError(step.error.message, 500);
-      stepId = (step.data as { id?: string } | null)?.id ?? null;
+      const { cached } = await import("./request-cache.js");
+      const steps = await cached(`steps:${input.workspaceId}:${loopId}`, async () => {
+        const listed = await db.from("loop_steps").select("*").eq("loop_id", loopId).eq("workspace_id", input.workspaceId).order("position");
+        if (listed.error) throw new HubError(listed.error.message, 500);
+        return (listed.data ?? []) as { id: string; position: number }[];
+      });
+      stepId = steps.find((step) => step.position === input.stageIndex)?.id ?? null;
     }
   }
   const [documents, versions, associations, folders] = await Promise.all([documentsIn(input.workspaceId), versionsIn(input.workspaceId), associationsIn(input.workspaceId), folderOwners(input.workspaceId)]);

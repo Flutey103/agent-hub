@@ -18,7 +18,8 @@ import { checklistImagesView } from "./checklist-images.js";
 import { listTaskContacts, saveContactDecisions } from "./loop-contacts.js";
 import { listTaskEmails, saveEmailDecisions } from "./loop-emails.js";
 import { approveImageSelects, listTaskImageSelects, saveImageSelectComments } from "./loop-image-selects.js";
-import { readVoteView, submitVote } from "./list-vote.js";
+import { listSourceTask, readVoteView, submitVote } from "./list-vote.js";
+import { withRequestCache } from "./request-cache.js";
 import { decisionAssignees, userCanDecide } from "./step-reviewers.js";
 import { listInboxReads, markInboxRead } from "./inbox-reads.js";
 import { deleteInboxItems, emptyInboxTrash, inboxUnreadCount, listInbox, restoreInboxItems, setInboxRead, setInboxStar } from "./inbox-mail.js";
@@ -102,7 +103,7 @@ api.use("*", async (c, next) => {
   const length = Number(c.req.header("content-length") ?? "0");
   const cap = c.req.path.endsWith("/issues") ? ISSUE_BODY : MAX_BODY;
   if (Number.isFinite(length) && length > cap) return c.json({ error: "Payload too large" }, 413);
-  await next();
+  await withRequestCache(() => next());
   if (!c.req.path.endsWith("/avatar")) c.header("cache-control", "private, no-store");
 });
 
@@ -989,20 +990,17 @@ api.post("/workspaces/:workspaceId/tasks/:taskId/vote", async (c) => {
     const taskId = c.req.param("taskId");
     await requireMembership(user.id, workspaceId);
     await assertCanSeeTask(user.id, workspaceId, taskId);
-    const source = await readVoteView(user.id, workspaceId, taskId);
-    const task = await db.from("tasks").select("id, parent_task_id, loop_run_id, stage_index, is_human").eq("id", taskId).eq("workspace_id", workspaceId).maybeSingle();
-    if (task.error) throw new HubError(task.error.message, 500);
-    const row = task.data as { id: string; parent_task_id: string | null; loop_run_id: string | null; stage_index: number | null; is_human: boolean } | null;
-    if (!row?.loop_run_id) throw new HubError("This vote is not attached to a loop", 409);
-    const previousId = row.is_human && row.parent_task_id ? row.parent_task_id : row.id;
-    const approval = await db.from("loop_approvals").select("id").eq("workspace_id", workspaceId).eq("previous_task_id", previousId).eq("status", "open").maybeSingle();
+    const source = await listSourceTask(workspaceId, taskId);
+    if (source.id !== taskId) await assertCanSeeTask(user.id, workspaceId, source.id);
+    if (!source.loop_run_id) throw new HubError("This vote is not attached to a loop", 409);
+    const approval = await db.from("loop_approvals").select("id").eq("workspace_id", workspaceId).eq("previous_task_id", source.id).eq("status", "open").maybeSingle();
     if (approval.error) throw new HubError(approval.error.message, 500);
     const approvalId = (approval.data as { id?: string } | null)?.id;
     if (!approvalId) throw new HubError("This review is already closed", 409);
     const saved = await submitVote({ userId: user.id, workspaceId, approvalId, ranking, tieChoice });
-    if (saved.status === "ready") {
-      const closed = await approveLoopApproval({ userId: user.id, workspaceId, approvalId });
-      return c.json({ ...saved, ...closed, pick: source.pick });
+    if (saved.status === "ready" || saved.phase === "decided") {
+      const closed = await closeDecidedVote(user.id, workspaceId, approvalId);
+      return c.json({ ...saved, ...closed });
     }
     return c.json(saved);
   } catch (error) {
@@ -1020,8 +1018,8 @@ api.post("/workspaces/:workspaceId/loop-approvals/:approvalId/vote", async (c) =
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
     const saved = await submitVote({ userId: user.id, workspaceId: c.req.param("workspaceId"), approvalId: c.req.param("approvalId"), ranking, tieChoice });
-    if (saved.status === "ready") {
-      const closed = await approveLoopApproval({ userId: user.id, workspaceId: c.req.param("workspaceId"), approvalId: c.req.param("approvalId") });
+    if (saved.status === "ready" || saved.phase === "decided") {
+      const closed = await closeDecidedVote(user.id, c.req.param("workspaceId"), c.req.param("approvalId"));
       return c.json({ ...saved, ...closed });
     }
     return c.json(saved);
@@ -2380,9 +2378,11 @@ app.on(["GET", "POST"], "/authorize", (c) => handleAuthorize(c));
 app.all("/mcp", async (c) => {
   const length = Number(c.req.header("content-length") ?? "0");
   if (Number.isFinite(length) && length > MAX_BODY) return c.json({ error: "Payload too large" }, 413);
-  const agent = await authenticateAgent(c.req.raw);
-  if (agent instanceof Response) return agent;
-  return handleMcp(c.req.raw, agent);
+  return withRequestCache(async () => {
+    const agent = await authenticateAgent(c.req.raw);
+    if (agent instanceof Response) return agent;
+    return handleMcp(c.req.raw, agent);
+  });
 });
 
 app.notFound((c) => c.env.ASSETS.fetch(c.req.raw));
@@ -2404,6 +2404,15 @@ async function readJson(c: Context<AppEnv>): Promise<Record<string, unknown> | R
 function dueInput(value: unknown): string | null {
   if (value === null) return null;
   return typeof value === "string" ? value : null;
+}
+
+async function closeDecidedVote(userId: string, workspaceId: string, approvalId: string) {
+  try {
+    return await approveLoopApproval({ userId, workspaceId, approvalId });
+  } catch (error) {
+    if (error instanceof HubError && error.status === 404) return { status: "approved" as const };
+    throw error;
+  }
 }
 
 function toolError(c: Context<AppEnv>, error: unknown): Response {

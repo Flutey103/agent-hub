@@ -140,6 +140,36 @@ export async function listTaskImageSelects(workspaceId: string, taskId: string):
   return shown;
 }
 
+export async function listImageSelectsForTasks(workspaceId: string, taskIds: string[]): Promise<Map<string, ImageSelectView[]>> {
+  const grouped = new Map<string, ImageSelectView[]>();
+  if (!taskIds.length) return grouped;
+  const listed = await db.from("loop_image_selects").select("*").eq("workspace_id", workspaceId).in("task_id", taskIds).order("position");
+  if (listed.error) throw new HubError(listed.error.message, 500);
+  const byTask = new Map<string, StoredItem[]>();
+  for (const row of ((listed.data ?? []) as Record<string, unknown>[]).map(asItem)) {
+    byTask.set(row.task_id, [...(byTask.get(row.task_id) ?? []), row]);
+  }
+  for (const taskId of taskIds) {
+    const shown = [];
+    for (const row of readyRows(byTask.get(taskId) ?? [])) shown.push(await present(row));
+    grouped.set(taskId, shown);
+  }
+  return grouped;
+}
+
+export async function imageSelectsForRun(workspaceId: string, runId: string): Promise<{ approved: ImageSelectView[]; feedback: ImageSelectView[] }> {
+  const listed = await db.from("loop_image_selects").select("*").eq("workspace_id", workspaceId).eq("loop_run_id", runId).order("position");
+  if (listed.error) throw new HubError(listed.error.message, 500);
+  const approved: ImageSelectView[] = [];
+  const feedback: ImageSelectView[] = [];
+  for (const row of ((listed.data ?? []) as Record<string, unknown>[]).map(asItem)) {
+    if (!row.image_ready) continue;
+    if (row.status === "approved") approved.push(await present(row));
+    if (row.status === "rework" && row.reviewer_comment) feedback.push(await present(row));
+  }
+  return { approved, feedback };
+}
+
 export async function approvedImageSelectsForRun(workspaceId: string, runId: string): Promise<ImageSelectView[]> {
   const listed = await db.from("loop_image_selects").select("*").eq("workspace_id", workspaceId).eq("loop_run_id", runId).eq("status", "approved").order("position");
   if (listed.error) throw new HubError(listed.error.message, 500);
@@ -530,14 +560,14 @@ export async function sweepUnreadyImageUploads(): Promise<number> {
   const listed = await db.from("loop_image_selects").select("id, workspace_id, task_id, image_ready").eq("image_ready", false);
   if (listed.error) throw new HubError(listed.error.message, 500);
   const rows = (listed.data ?? []) as { id: string; workspace_id: string; task_id: string }[];
+  if (!rows.length) return 0;
+  const taskIds = [...new Set(rows.map((row) => row.task_id))];
+  const tasks = await db.from("tasks").select("id, status").in("id", taskIds);
+  if (tasks.error) throw new HubError(tasks.error.message, 500);
+  const claimed = new Set(((tasks.data ?? []) as { id: string; status?: string }[]).filter((task) => task.status === "claimed").map((task) => task.id));
+  const staleTasks = [...new Map(rows.filter((row) => !claimed.has(row.task_id)).map((row) => [`${row.workspace_id}:${row.task_id}`, row])).values()];
   let removed = 0;
-  for (const row of rows) {
-    const task = await db.from("tasks").select("status").eq("id", row.task_id).eq("workspace_id", row.workspace_id).maybeSingle();
-    if (task.error) throw new HubError(task.error.message, 500);
-    const status = (task.data as { status?: string } | null)?.status;
-    if (status === "claimed") continue;
-    removed += await discardUnreadyImageSelects(row.workspace_id, row.task_id);
-  }
+  for (const row of staleTasks) removed += await discardUnreadyImageSelects(row.workspace_id, row.task_id);
   return removed;
 }
 

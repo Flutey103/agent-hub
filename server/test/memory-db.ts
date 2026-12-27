@@ -152,6 +152,7 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
   }
 
   private execute() {
+    this.memory.countQuery(`${this.op}:${this.table}`);
     if (this.op === "insert" || this.op === "upsert") {
       const incoming = Array.isArray(this.payload) ? this.payload : [this.payload ?? {}];
       const table = this.memory.rows(this.table);
@@ -189,6 +190,18 @@ export class MemoryDb {
   private readonly tables = new Map<string, Row[]>();
   private sessionUser: { id: string; email: string | null; email_confirmed_at?: string | null } | null = null;
   private directory: { id: string; email?: string | null; user_metadata?: Record<string, unknown> }[] = [];
+  queryCount = 0;
+  queryLog: string[] = [];
+
+  resetQueries(): void {
+    this.queryCount = 0;
+    this.queryLog = [];
+  }
+
+  countQuery(label = "query"): void {
+    this.queryCount += 1;
+    this.queryLog.push(label);
+  }
 
   setUser(user: { id: string; email?: string | null; email_confirmed_at?: string | null } | null): void {
     this.sessionUser = user ? { id: user.id, email: user.email ?? null, email_confirmed_at: user.email_confirmed_at ?? null } : null;
@@ -216,6 +229,7 @@ export class MemoryDb {
   }
 
   rpc(name: string, args: Record<string, unknown>) {
+    this.countQuery(`rpc:${name}`);
     if (name === "tasks_for_agent") return this.tasksForAgent(String(args.p_agent_id));
     if (name === "claim_task") return this.claimTask(String(args.p_task_id), String(args.p_agent_id));
     if (name === "provision_personal_workspace") return this.provisionPersonalWorkspace(String(args.p_user_id ?? ""));

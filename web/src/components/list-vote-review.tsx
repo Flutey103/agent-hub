@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { CollapsibleText } from "@/components/collapsible-text"
 import { Button } from "@/components/ui/button"
@@ -72,6 +72,7 @@ export function ListVoteReview({
   const [order, setOrder] = useState<string[]>(demoView?.my_ranking ?? demoView?.items.map((item) => item.id) ?? [])
   const [choice, setChoice] = useState<string | null>(demoView?.my_tie_choice ?? null)
   const [busy, setBusy] = useState(false)
+  const finishing = useRef(false)
 
   useEffect(() => {
     if (demo) {
@@ -90,6 +91,26 @@ export function ListVoteReview({
       })
       .catch((error: Error) => toast.error(error.message))
   }, [demo, demoView, taskId, workspaceId])
+
+  useEffect(() => {
+    if (demo || view?.phase !== "decided" || finishing.current) return
+    finishing.current = true
+    const path = approvalId
+      ? `/workspaces/${workspaceId}/loop-approvals/${approvalId}/vote`
+      : `/workspaces/${workspaceId}/tasks/${taskId}/vote`
+    void serverPost<VoteView & { status?: string }>(path, {})
+      .then((saved) => {
+        setView(saved)
+        onDone?.("Approved")
+      })
+      .catch((error: Error) => {
+        if (/already closed|not found/i.test(error.message)) {
+          onDone?.("Approved")
+          return
+        }
+        finishing.current = false
+      })
+  }, [approvalId, demo, onDone, taskId, view?.phase, workspaceId])
 
   const items = view?.items ?? []
   const byId = new Map(items.map((item) => [item.id, item]))
@@ -170,7 +191,14 @@ export function ListVoteReview({
         </ol>
       )}
       {decided || lockedRanking ? (
-        lockedRanking ? <p className="text-sm text-muted-foreground">Your ranking is saved. The step stays open until every assigned reviewer has voted.</p> : null
+        <>
+          {lockedRanking ? <p className="text-sm text-muted-foreground">Your ranking is saved. The step stays open until every assigned reviewer has voted.</p> : null}
+          {decided ? (
+            <Button type="button" className="w-full sm:w-auto" disabled={busy} onClick={() => void submit()}>
+              Continue
+            </Button>
+          ) : null}
+        </>
       ) : (
         <Button type="button" className="w-full sm:w-auto" disabled={busy || (tying ? !choice : order.length !== items.length)} onClick={() => void submit()}>
           {tying ? "Submit choice" : "Submit ranking"}
