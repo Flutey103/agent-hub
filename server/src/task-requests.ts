@@ -4,6 +4,7 @@ import { db, HubError } from "./db.js";
 import { approvedKnowledge } from "./knowledge.js";
 import { approvalForTaskAssignment, assertAgentOwner, loadOwnedAgent } from "./agent-ownership.js";
 import { requireMembership, requireWorkspaceAdmin } from "./tenant.js";
+import { assertCanMutateTask } from "./task-audience.js";
 import type { Agent, Task } from "./types.js";
 
 const PENDING_CAP = 5;
@@ -38,6 +39,7 @@ interface TargetAgent {
   name: string;
   slug: string;
   created_by: string | null;
+  owner_user_id?: string | null;
   is_active: boolean;
   identity_id?: string | null;
   capabilities?: string[];
@@ -52,7 +54,7 @@ function clean(value: string, label: string, max: number): string {
 async function loadTarget(workspaceId: string, agentId: string): Promise<TargetAgent> {
   const found = await db
     .from("agents")
-    .select("id, name, slug, created_by, is_active, identity_id, capabilities")
+    .select("id, name, slug, created_by, owner_user_id, is_active, identity_id, capabilities")
     .eq("id", agentId)
     .eq("workspace_id", workspaceId)
     .maybeSingle();
@@ -99,8 +101,9 @@ export async function requestAssistantWork(input: {
   sourceLoopRunId?: string | null;
 }): Promise<{ id: string; status: "pending"; pending_approval: true }> {
   const target = await loadTarget(input.workspaceId, input.targetAgentId);
-  if (!target.created_by) throw new HubError("That assistant has no owner to approve the request", 409);
-  if (target.created_by === input.requesterUserId) throw new HubError("Assign your own assistant directly", 409);
+  const targetOwner = target.owner_user_id || target.created_by;
+  if (!targetOwner) throw new HubError("That assistant has no owner to approve the request", 409);
+  if (targetOwner === input.requesterUserId) throw new HubError("Assign your own assistant directly", 409);
   await assertUnderCap(input.workspaceId, input.requesterUserId, input.requesterAgentId);
   const expires = new Date(Date.now() + REQUEST_DAYS * 24 * 60 * 60 * 1000).toISOString();
   const inserted = await db
@@ -110,7 +113,7 @@ export async function requestAssistantWork(input: {
       requester_user_id: input.requesterUserId,
       requester_agent_id: input.requesterAgentId,
       target_agent_id: target.id,
-      target_owner_id: target.created_by,
+      target_owner_id: targetOwner,
       title: clean(input.title, "Title", 200),
       brief: clean(input.brief, "Brief", 8000),
       acceptance_criteria: input.acceptanceCriteria?.trim() || null,
@@ -319,6 +322,50 @@ function parseDue(value: string | null | undefined): string | null {
   return new Date(time).toISOString();
 }
 
+async function memberRole(userId: string, workspaceId: string): Promise<string> {
+  const member = await db.from("workspace_members").select("role").eq("workspace_id", workspaceId).eq("user_id", userId).maybeSingle();
+  if (member.error) throw new HubError(member.error.message, 500);
+  return String((member.data as { role?: string } | null)?.role ?? "");
+}
+
+async function agentOwnerFor(workspaceId: string, agentId: string | null | undefined): Promise<string | null> {
+  if (!agentId) return null;
+  const agent = await db.from("agents").select("owner_user_id, created_by").eq("id", agentId).eq("workspace_id", workspaceId).maybeSingle();
+  if (agent.error) throw new HubError(agent.error.message, 500);
+  const row = agent.data as { owner_user_id?: string | null; created_by?: string | null } | null;
+  return row?.owner_user_id || row?.created_by || null;
+}
+
+/**
+ * Editing a brief or sending work back changes what an assistant will do.
+ * If the task sits on someone else's assistant, only that assistant's owner
+ * may rewrite it. Otherwise the creator, the scoped owner, or a workspace
+ * owner/admin may edit. Anyone else gets 403.
+ */
+async function assertCanInstructTask(
+  userId: string,
+  workspaceId: string,
+  task: {
+    created_by?: string | null;
+    owner_scope_user_id?: string | null;
+    requested_by_user_id?: string | null;
+    assignee_agent_id?: string | null;
+    pending_agent_id?: string | null;
+    completed_by_agent_id?: string | null;
+  },
+) {
+  const agentId = task.assignee_agent_id || task.pending_agent_id || task.completed_by_agent_id || null;
+  const owner = await agentOwnerFor(workspaceId, agentId);
+  if (owner && owner !== userId) {
+    throw new HubError("Only the assistant's owner can change this task", 403);
+  }
+  if (owner === userId) return;
+  if (task.created_by === userId || task.owner_scope_user_id === userId || task.requested_by_user_id === userId) return;
+  const role = await memberRole(userId, workspaceId);
+  if (role === "owner" || role === "admin") return;
+  throw new HubError("Only the person who owns this task can change it", 403);
+}
+
 async function loadTaskForMove(workspaceId: string, taskId: string): Promise<Task> {
   const byId = await db.from("tasks").select("*").eq("id", taskId).eq("workspace_id", workspaceId).maybeSingle();
   if (byId.error) throw new HubError(byId.error.message, 500);
@@ -376,7 +423,7 @@ export async function createHumanTask(input: {
       });
     }
   }
-  const attached = await approvedKnowledge(input.workspaceId, input.documentIds ?? []);
+  const attached = await approvedKnowledge(input.workspaceId, input.documentIds ?? [], input.userId);
   const briefWithDocs = attached.length ? `${brief}\n\nAttached knowledge:\n${attached.map((document) => `- ${document.title}`).join("\n")}` : brief;
   const row = {
     workspace_id: input.workspaceId,
@@ -505,6 +552,7 @@ export async function editHumanTask(input: {
 }) {
   await requireMembership(input.userId, input.workspaceId);
   const task = await loadTaskForMove(input.workspaceId, input.taskId);
+  await assertCanInstructTask(input.userId, input.workspaceId, task);
   const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (typeof input.title === "string") patch.title = clean(input.title, "Title", 200);
   if (typeof input.brief === "string") patch.brief = clean(input.brief, "Brief", 8000);
@@ -531,6 +579,7 @@ export async function sendHumanTaskBack(input: { userId: string; workspaceId: st
 export async function setTaskArchived(input: { userId: string; workspaceId: string; taskId: string; archived: boolean }) {
   await requireMembership(input.userId, input.workspaceId);
   const task = await loadTaskForMove(input.workspaceId, input.taskId);
+  await assertCanMutateTask(input.userId, input.workspaceId, task);
   if (input.archived && task.status !== "done" && task.status !== "cancelled") {
     throw new HubError("Only a finished or cancelled task can be archived", 409);
   }
@@ -543,6 +592,7 @@ export async function setTaskArchived(input: { userId: string; workspaceId: stri
 export async function dismissHumanTask(input: { userId: string; workspaceId: string; taskId: string }) {
   await requireMembership(input.userId, input.workspaceId);
   const task = await loadTaskForMove(input.workspaceId, input.taskId);
+  await assertCanMutateTask(input.userId, input.workspaceId, task);
   if (task.status === "cancelled") return task;
   const saved = await db
     .from("tasks")
@@ -564,35 +614,21 @@ export async function dismissHumanTask(input: { userId: string; workspaceId: str
 
 export async function cancelHumanTask(userId: string, workspaceId: string, taskId: string): Promise<void> {
   await requireMembership(userId, workspaceId);
+  const task = await loadTaskForMove(workspaceId, taskId);
+  await assertCanMutateTask(userId, workspaceId, task);
   const saved = await db.from("tasks").update({ status: "cancelled" }).eq("id", taskId).eq("workspace_id", workspaceId);
   if (saved.error) throw new HubError(saved.error.message, 500);
-}
-
-async function assertCanReopenCompleted(userId: string, workspaceId: string, row: { created_by?: string | null; assignee_agent_id?: string | null; completed_by_agent_id?: string | null }) {
-  if (row.created_by === userId) return;
-  const member = await db.from("workspace_members").select("role").eq("workspace_id", workspaceId).eq("user_id", userId).maybeSingle();
-  if (member.error) throw new HubError(member.error.message, 500);
-  const role = (member.data as { role?: string } | null)?.role;
-  if (role === "owner" || role === "admin") return;
-  const agentId = row.assignee_agent_id || row.completed_by_agent_id;
-  if (agentId) {
-    const agent = await db.from("agents").select("owner_user_id, created_by").eq("id", agentId).eq("workspace_id", workspaceId).maybeSingle();
-    if (agent.error) throw new HubError(agent.error.message, 500);
-    const owner = (agent.data as { owner_user_id?: string | null; created_by?: string | null } | null);
-    if (owner && (owner.owner_user_id || owner.created_by) === userId) return;
-  }
-  throw new HubError("Only someone who can review this task can request rework", 403);
 }
 
 export async function requestHumanChanges(userId: string, workspaceId: string, taskId: string, note: string): Promise<void> {
   await requireMembership(userId, workspaceId);
   const summary = note.trim();
   if (!summary) throw new HubError("Add a note so the assistant knows what to change");
-  const found = await db.from("tasks").select("brief, status, created_by, assignee_agent_id, completed_by_agent_id").eq("id", taskId).eq("workspace_id", workspaceId).maybeSingle();
+  const found = await db.from("tasks").select("brief, status, created_by, owner_scope_user_id, requested_by_user_id, assignee_agent_id, pending_agent_id, completed_by_agent_id").eq("id", taskId).eq("workspace_id", workspaceId).maybeSingle();
   if (found.error) throw new HubError(found.error.message, 500);
-  const row = found.data as { brief?: string; status?: string; created_by?: string | null; assignee_agent_id?: string | null; completed_by_agent_id?: string | null } | null;
+  const row = found.data as { brief?: string; status?: string; created_by?: string | null; owner_scope_user_id?: string | null; requested_by_user_id?: string | null; assignee_agent_id?: string | null; pending_agent_id?: string | null; completed_by_agent_id?: string | null } | null;
   if (!row) throw new HubError("Not found", 404);
-  if (row.status === "done" || row.status === "cancelled") await assertCanReopenCompleted(userId, workspaceId, row);
+  await assertCanInstructTask(userId, workspaceId, row);
   const brief = `${row.brief ?? ""}\n\n--- Changes requested ---\n${summary}`;
   const saved = await db
     .from("tasks")

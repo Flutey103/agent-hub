@@ -3,6 +3,9 @@
 -- reviewer has voted and the top score is unique, or after a tie-break.
 -- Additive. Does not rewrite existing picks. Not applied from here.
 -- Existing steps keep pick multiple because a missing output_spec.pick stays multi.
+-- Member access is SELECT only. Writes stay on the Worker through service_role.
+-- The scoped read policies are in 20261227180000_list_vote_isolation.sql,
+-- which runs after private.can_see_task exists.
 
 create table if not exists public.loop_vote_ballots (
   id            uuid primary key default gen_random_uuid(),
@@ -52,18 +55,10 @@ alter table public.loop_vote_ballots force row level security;
 alter table public.loop_vote_results enable row level security;
 alter table public.loop_vote_results force row level security;
 
-drop policy if exists loop_vote_ballots_select on public.loop_vote_ballots;
-create policy loop_vote_ballots_select on public.loop_vote_ballots
-  for select to authenticated
-  using ((select private.is_member(workspace_id)));
-
-drop policy if exists loop_vote_results_select on public.loop_vote_results;
-create policy loop_vote_results_select on public.loop_vote_results
-  for select to authenticated
-  using ((select private.is_member(workspace_id)));
-
 revoke all on public.loop_vote_ballots from public, anon, authenticated;
 revoke all on public.loop_vote_results from public, anon, authenticated;
+revoke truncate, trigger, references on public.loop_vote_ballots from public, anon, authenticated;
+revoke truncate, trigger, references on public.loop_vote_results from public, anon, authenticated;
 grant select on public.loop_vote_ballots to authenticated;
 grant select on public.loop_vote_results to authenticated;
 grant select, insert, update, delete on public.loop_vote_ballots to service_role;

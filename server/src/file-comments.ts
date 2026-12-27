@@ -3,7 +3,10 @@
  * Anchors are fractions of an image, a line range, or a PDF page.
  */
 import { db, HubError } from "./db.js";
+import { canSeeLoopFile, ownerIdForAgent } from "./task-audience.js";
 import type { Agent } from "./types.js";
+
+export type FileCommentViewer = { userId: string } | { agent: Agent };
 
 export type FileAnchor =
   | { type: "file" }
@@ -75,13 +78,30 @@ export function parseAnchor(raw: unknown, contentType: string): FileAnchor {
   throw new HubError("Unknown comment anchor", 400);
 }
 
-async function fileInWorkspace(workspaceId: string, fileId: string): Promise<{ kind: "loop" | "board"; contentType: string }> {
-  const loop = await db.from("loop_files").select("id, content_type").eq("id", fileId).eq("workspace_id", workspaceId).maybeSingle();
+async function viewerUserId(viewer: FileCommentViewer): Promise<string> {
+  if ("userId" in viewer) return viewer.userId;
+  return ownerIdForAgent(viewer.agent);
+}
+
+async function fileInWorkspace(workspaceId: string, fileId: string, viewer: FileCommentViewer): Promise<{ kind: "loop" | "board"; contentType: string }> {
+  const userId = await viewerUserId(viewer);
+  const loop = await db.from("loop_files").select("id, content_type, task_id, loop_id, created_by_agent").eq("id", fileId).eq("workspace_id", workspaceId).maybeSingle();
   if (loop.error) throw new HubError(loop.error.message, 500);
-  if (loop.data) return { kind: "loop", contentType: (loop.data as { content_type: string }).content_type };
-  const board = await db.from("board_files").select("id, content_type").eq("id", fileId).eq("workspace_id", workspaceId).maybeSingle();
+  if (loop.data) {
+    const file = loop.data as { content_type: string; task_id?: string | null; loop_id?: string | null; created_by_agent?: string | null };
+    if (!(await canSeeLoopFile(userId, workspaceId, file))) throw new HubError("Not found", 404);
+    return { kind: "loop", contentType: file.content_type };
+  }
+  const board = await db.from("board_files").select("id, content_type, board_task_id").eq("id", fileId).eq("workspace_id", workspaceId).maybeSingle();
   if (board.error) throw new HubError(board.error.message, 500);
-  if (board.data) return { kind: "board", contentType: (board.data as { content_type: string }).content_type };
+  if (board.data) {
+    const file = board.data as { content_type: string; board_task_id?: string | null };
+    const task = await db.from("board_tasks").select("owner_user_id").eq("id", file.board_task_id).eq("workspace_id", workspaceId).maybeSingle();
+    if (task.error) throw new HubError(task.error.message, 500);
+    const owner = task.data as { owner_user_id?: string } | null;
+    if (!owner || owner.owner_user_id !== userId) throw new HubError("Not found", 404);
+    return { kind: "board", contentType: file.content_type };
+  }
   throw new HubError("Not found", 404);
 }
 
@@ -100,8 +120,8 @@ function present(row: FileCommentRow) {
   };
 }
 
-export async function listFileComments(workspaceId: string, fileId: string) {
-  await fileInWorkspace(workspaceId, fileId);
+export async function listFileComments(workspaceId: string, fileId: string, viewer: FileCommentViewer) {
+  await fileInWorkspace(workspaceId, fileId, viewer);
   const result = await db
     .from("file_comments")
     .select("*")
@@ -127,8 +147,9 @@ export async function addFileComment(input: {
   userId?: string | null;
   agentId?: string | null;
   parentId?: string | null;
+  viewer: FileCommentViewer;
 }) {
-  const file = await fileInWorkspace(input.workspaceId, input.fileId);
+  const file = await fileInWorkspace(input.workspaceId, input.fileId, input.viewer);
   const body = input.body.trim();
   if (body.length < 1 || body.length > 4000) throw new HubError("Comment must be 1-4000 characters", 400);
   let parent: FileCommentRow | null = null;
@@ -172,14 +193,16 @@ export async function replyToComment(agent: Agent, commentId: string, body: stri
     userId: null,
     agentId: agent.id,
     parentId: rootId,
+    viewer: { agent },
   });
 }
 
-export async function setCommentResolved(workspaceId: string, commentId: string, resolved: boolean, agentId?: string | null) {
+export async function setCommentResolved(workspaceId: string, commentId: string, resolved: boolean, viewer: FileCommentViewer, agentId?: string | null) {
   const found = await db.from("file_comments").select("*").eq("id", commentId).eq("workspace_id", workspaceId).maybeSingle();
   if (found.error) throw new HubError(found.error.message, 500);
   const comment = found.data as FileCommentRow | null;
   if (!comment) throw new HubError("Not found", 404);
+  await fileInWorkspace(workspaceId, (comment.loop_file_id ?? comment.board_file_id) as string, viewer);
   const rootId = comment.parent_id ?? comment.id;
   const updated = await db
     .from("file_comments")
@@ -194,5 +217,5 @@ export async function setCommentResolved(workspaceId: string, commentId: string,
 
 export async function agentAddFileComment(agent: Agent, fileId: string, body: string, anchor?: unknown) {
   if (!agent.workspace_id) throw new HubError("Agent is not bound to a workspace", 403);
-  return addFileComment({ workspaceId: agent.workspace_id, fileId, body, anchor, agentId: agent.id });
+  return addFileComment({ workspaceId: agent.workspace_id, fileId, body, anchor, agentId: agent.id, viewer: { agent } });
 }

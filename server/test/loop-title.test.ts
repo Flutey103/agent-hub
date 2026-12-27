@@ -11,7 +11,7 @@ const USER = "11111111-1111-4111-8111-111111111111";
 const MEMBER = "22222222-2222-4222-8222-222222222222";
 const STRANGER = "33333333-3333-4333-8333-333333333333";
 
-test("a member can rename a loop after it is created", async () => {
+test("the loop owner can rename a loop after it is created", async () => {
   const memory = new MemoryDb();
   setDbForTests(memory.client() as never);
   memory.rows("workspace_members").push(
@@ -21,11 +21,15 @@ test("a member can rename a loop after it is created", async () => {
   );
   const created = await createNamedLoop({ userId: USER, workspaceId: WS, name: "Weekly briefing" });
   const slug = memory.rows("loops").find((row) => row.id === created.id)?.slug;
-  const renamed = await renameLoop({ userId: MEMBER, workspaceId: WS, loopId: created.id, name: "  Morning note  " });
+  await assert.rejects(
+    () => renameLoop({ userId: MEMBER, workspaceId: WS, loopId: created.id, name: "Stolen name" }),
+    (error: unknown) => error instanceof HubError && error.status === 403,
+  );
+  const renamed = await renameLoop({ userId: USER, workspaceId: WS, loopId: created.id, name: "  Morning note  " });
   assert.equal(renamed.name, "Morning note");
   assert.equal(memory.rows("loops").find((row) => row.id === created.id)?.slug, slug);
   await assert.rejects(
-    () => renameLoop({ userId: MEMBER, workspaceId: WS, loopId: created.id, name: "   " }),
+    () => renameLoop({ userId: USER, workspaceId: WS, loopId: created.id, name: "   " }),
     (error: unknown) => error instanceof HubError && error.status === 400,
   );
   await assert.rejects(

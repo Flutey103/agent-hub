@@ -5,6 +5,7 @@ import { listTaskContacts } from "./loop-contacts.js";
 import { listTaskEmails } from "./loop-emails.js";
 import { listTaskImageSelects } from "./loop-image-selects.js";
 import { assertCanSign, assigneesForStep, recordSignoff } from "./step-reviewers.js";
+import { assertCanSeeTask } from "./task-audience.js";
 import { requireMembership } from "./tenant.js";
 import type { Task } from "./types.js";
 
@@ -228,7 +229,9 @@ export async function voteHandoffForTask(workspaceId: string, taskId: string): P
 
 export async function readVoteView(userId: string, workspaceId: string, taskId: string): Promise<VoteView> {
   await requireMembership(userId, workspaceId);
+  await assertCanSeeTask(userId, workspaceId, taskId);
   const task = await listSourceTask(workspaceId, taskId);
+  if (task.id !== taskId) await assertCanSeeTask(userId, workspaceId, task.id);
   const pick = pickForTask(task);
   const items = await voteItemsForTask(workspaceId, task);
   if (pick !== "vote") {
@@ -312,6 +315,7 @@ export async function submitVote(input: {
   if (found.error) throw new HubError(found.error.message, 500);
   const approval = found.data as { id: string; status: string; loop_id: string; step_position: number; previous_task_id: string | null } | null;
   if (!approval || approval.status !== "open" || !approval.previous_task_id) throw new HubError("Not found", 404);
+  await assertCanSeeTask(input.userId, input.workspaceId, approval.previous_task_id);
   const task = await loadTask(input.workspaceId, approval.previous_task_id);
   if (pickForTask(task) !== "vote") throw new HubError("This step is not a vote.", 409);
   const items = await voteItemsForTask(input.workspaceId, task);

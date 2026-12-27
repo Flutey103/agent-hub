@@ -9,6 +9,7 @@ import { listTaskContacts } from "./loop-contacts.js";
 import { listTaskEmails } from "./loop-emails.js";
 import { taskReworkAllowed } from "./step-reviewers.js";
 import { requireMembership } from "./tenant.js";
+import { assertCanSeeTask } from "./task-audience.js";
 import type { Task } from "./types.js";
 
 export interface OutputFile {
@@ -44,6 +45,7 @@ export interface TaskOutputView {
 /** One read of a step's full output. Does not sync the inbox. */
 export async function readTaskOutput(userId: string, workspaceId: string, taskId: string): Promise<TaskOutputView> {
   await requireMembership(userId, workspaceId);
+  await assertCanSeeTask(userId, workspaceId, taskId);
   const found = await db.from("tasks").select("*").eq("id", taskId).eq("workspace_id", workspaceId).maybeSingle();
   if (found.error) throw new HubError(found.error.message, 500);
   const task = found.data as (Task & { title?: string; result_summary?: string | null; brief?: string | null; status?: string; updated_at?: string | null; created_at?: string | null; completed_at?: string | null; loop_run_id?: string | null; stage_index?: number | null; created_by?: string | null; assignee_agent_id?: string | null; completed_by_agent_id?: string | null }) | null;

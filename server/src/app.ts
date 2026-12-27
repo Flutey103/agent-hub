@@ -62,6 +62,7 @@ import { billingView, receiveStripeWebhook, startCheckout, startPortal } from ".
 import { readTaskOutput } from "./task-output.js";
 import { healOwnWorkspace, requireMembership } from "./tenant.js";
 import { getWorkspaceFile, listBoardTaskFiles } from "./workspace-files.js";
+import { assertCanSeeTask } from "./task-audience.js";
 import { jsonSchemaFor, runTool, toolByName, tools } from "./tools.js";
 import type { Agent } from "./types.js";
 
@@ -376,9 +377,10 @@ api.post("/workspaces/:workspaceId/tasks/:taskId/assign", async (c) => {
 api.post("/workspaces/:workspaceId/tasks/:taskId/changes", async (c) => {
   const user = await authenticateUser(c.req.raw);
   if (user instanceof Response) return user;
-  const body = await readJson(c);
-  if (body instanceof Response) return body;
   try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    const body = await readJson(c);
+    if (body instanceof Response) return body;
     const note = typeof body.note === "string" ? body.note : "";
     const found = await db.from("tasks").select("loop_run_id, stage_index").eq("id", c.req.param("taskId")).eq("workspace_id", c.req.param("workspaceId")).maybeSingle();
     if (found.error) throw new HubError(found.error.message, 500);
@@ -595,6 +597,7 @@ api.get("/workspaces/:workspaceId/tasks/:taskId/checklist-images", async (c) => 
   if (user instanceof Response) return user;
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
+    await assertCanSeeTask(user.id, c.req.param("workspaceId"), c.req.param("taskId"));
     return c.json(await checklistImagesView(c.req.param("workspaceId"), c.req.param("taskId")));
   } catch (error) {
     return toolError(c, error);
@@ -783,6 +786,7 @@ api.get("/workspaces/:workspaceId/tasks/:taskId/contacts", async (c) => {
     await requireMembership(user.id, c.req.param("workspaceId"));
     const taskId = c.req.param("taskId");
     const workspaceId = c.req.param("workspaceId");
+    await assertCanSeeTask(user.id, workspaceId, taskId);
     return c.json({ contacts: await listTaskContacts(workspaceId, taskId), can_decide: userCanDecide(user.id, await decisionAssignees(workspaceId, taskId)) });
   } catch (error) {
     return toolError(c, error);
@@ -794,6 +798,7 @@ api.get("/workspaces/:workspaceId/tasks/:taskId/checklist", async (c) => {
   if (user instanceof Response) return user;
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
+    await assertCanSeeTask(user.id, c.req.param("workspaceId"), c.req.param("taskId"));
     return c.json({ items: await listTaskChecklist(c.req.param("workspaceId"), c.req.param("taskId")) });
   } catch (error) {
     return toolError(c, error);
@@ -815,7 +820,7 @@ api.post("/workspaces/:workspaceId/tasks/:taskId/checklist", async (c) => {
     : [];
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
-    return c.json({ items: await saveTaskChecklistPicks(c.req.param("workspaceId"), c.req.param("taskId"), picks) });
+    return c.json({ items: await saveTaskChecklistPicks(c.req.param("workspaceId"), c.req.param("taskId"), picks, user.id) });
   } catch (error) {
     return toolError(c, error);
   }
@@ -826,6 +831,7 @@ api.get("/workspaces/:workspaceId/tasks/:taskId/files", async (c) => {
   if (user instanceof Response) return user;
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
+    await assertCanSeeTask(user.id, c.req.param("workspaceId"), c.req.param("taskId"));
     return c.json({ files: await listTaskFiles(c.req.param("workspaceId"), c.req.param("taskId")) });
   } catch (error) {
     return toolError(c, error);
@@ -867,6 +873,7 @@ api.get("/workspaces/:workspaceId/tasks/:taskId/image-selects", async (c) => {
     await requireMembership(user.id, c.req.param("workspaceId"));
     const taskId = c.req.param("taskId");
     const workspaceId = c.req.param("workspaceId");
+    await assertCanSeeTask(user.id, workspaceId, taskId);
     return c.json({ items: await listTaskImageSelects(workspaceId, taskId), can_decide: userCanDecide(user.id, await decisionAssignees(workspaceId, taskId)) });
   } catch (error) {
     return toolError(c, error);
@@ -880,6 +887,7 @@ api.get("/workspaces/:workspaceId/tasks/:taskId/emails", async (c) => {
     await requireMembership(user.id, c.req.param("workspaceId"));
     const taskId = c.req.param("taskId");
     const workspaceId = c.req.param("workspaceId");
+    await assertCanSeeTask(user.id, workspaceId, taskId);
     return c.json({ emails: await listTaskEmails(workspaceId, taskId), can_decide: userCanDecide(user.id, await decisionAssignees(workspaceId, taskId)) });
   } catch (error) {
     return toolError(c, error);
@@ -961,6 +969,8 @@ api.get("/workspaces/:workspaceId/tasks/:taskId/vote", async (c) => {
   const user = await authenticateUser(c.req.raw);
   if (user instanceof Response) return user;
   try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
+    await assertCanSeeTask(user.id, c.req.param("workspaceId"), c.req.param("taskId"));
     return c.json(await readVoteView(user.id, c.req.param("workspaceId"), c.req.param("taskId")));
   } catch (error) {
     return toolError(c, error);
@@ -977,6 +987,8 @@ api.post("/workspaces/:workspaceId/tasks/:taskId/vote", async (c) => {
   try {
     const workspaceId = c.req.param("workspaceId");
     const taskId = c.req.param("taskId");
+    await requireMembership(user.id, workspaceId);
+    await assertCanSeeTask(user.id, workspaceId, taskId);
     const source = await readVoteView(user.id, workspaceId, taskId);
     const task = await db.from("tasks").select("id, parent_task_id, loop_run_id, stage_index, is_human").eq("id", taskId).eq("workspace_id", workspaceId).maybeSingle();
     if (task.error) throw new HubError(task.error.message, 500);
@@ -1006,6 +1018,7 @@ api.post("/workspaces/:workspaceId/loop-approvals/:approvalId/vote", async (c) =
   const ranking = Array.isArray(body.ranking) ? body.ranking.filter((id): id is string => typeof id === "string") : undefined;
   const tieChoice = typeof body.tie_choice === "string" ? body.tie_choice : undefined;
   try {
+    await requireMembership(user.id, c.req.param("workspaceId"));
     const saved = await submitVote({ userId: user.id, workspaceId: c.req.param("workspaceId"), approvalId: c.req.param("approvalId"), ranking, tieChoice });
     if (saved.status === "ready") {
       const closed = await approveLoopApproval({ userId: user.id, workspaceId: c.req.param("workspaceId"), approvalId: c.req.param("approvalId") });
@@ -1130,6 +1143,7 @@ api.post("/workspaces/:workspaceId/files/:fileId/comments", async (c) => {
       anchor: body.anchor,
       userId: user.id,
       parentId: typeof body.parent_id === "string" ? body.parent_id : null,
+      viewer: { userId: user.id },
     });
     return c.json({ comment });
   } catch (error) {
@@ -1144,7 +1158,7 @@ api.post("/workspaces/:workspaceId/comments/:commentId/resolve", async (c) => {
   if (body instanceof Response) return body;
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
-    const comment = await setCommentResolved(c.req.param("workspaceId"), c.req.param("commentId"), body.resolved !== false);
+    const comment = await setCommentResolved(c.req.param("workspaceId"), c.req.param("commentId"), body.resolved !== false, { userId: user.id });
     return c.json({ comment });
   } catch (error) {
     return toolError(c, error);
@@ -1156,7 +1170,7 @@ api.get("/workspaces/:workspaceId/files/:fileId/comments", async (c) => {
   if (user instanceof Response) return user;
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
-    return c.json({ comments: await listFileComments(c.req.param("workspaceId"), c.req.param("fileId")) });
+    return c.json({ comments: await listFileComments(c.req.param("workspaceId"), c.req.param("fileId"), { userId: user.id }) });
   } catch (error) {
     return toolError(c, error);
   }
@@ -1356,7 +1370,7 @@ api.get("/workspaces/:workspaceId/knowledge/pending", async (c) => {
   if (user instanceof Response) return user;
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
-    return c.json({ versions: await listPendingKnowledge(c.req.param("workspaceId")) });
+    return c.json({ versions: await listPendingKnowledge(c.req.param("workspaceId"), user.id) });
   } catch (error) {
     return toolError(c, error);
   }
@@ -1492,6 +1506,7 @@ api.post("/workspaces/:workspaceId/knowledge/associations", async (c) => {
       entityId: typeof body.entity_id === "string" ? body.entity_id : "",
       retrievalMode: typeof body.retrieval_mode === "string" ? body.retrieval_mode : "",
       pinnedVersionId: typeof body.pinned_version_id === "string" ? body.pinned_version_id : null,
+      viewerId: user.id,
     }));
   } catch (error) {
     return toolError(c, error);
@@ -1503,7 +1518,7 @@ api.delete("/workspaces/:workspaceId/knowledge/associations/:associationId", asy
   if (user instanceof Response) return user;
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
-    return c.json(await removeAssociation(c.req.param("workspaceId"), c.req.param("associationId")));
+    return c.json(await removeAssociation(c.req.param("workspaceId"), c.req.param("associationId"), user.id));
   } catch (error) {
     return toolError(c, error);
   }

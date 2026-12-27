@@ -874,7 +874,7 @@ export const tools: ToolDef[] = [
     name: "list_file_comments",
     description: "List comments on a file from a loop or a board task, including pins and whether each thread is still open. Use the file id from claim_task.",
     shape: { file_id: uuid },
-    run: (agent, input) => listFileComments(agent.workspace_id, String(input.file_id)),
+    run: (agent, input) => listFileComments(agent.workspace_id, String(input.file_id), { agent }),
   },
   {
     name: "add_file_comment",
@@ -897,7 +897,7 @@ export const tools: ToolDef[] = [
     name: "resolve_comment",
     description: "Mark a file comment thread resolved, or pass resolved false to reopen it. Open comments are flagged when you claim a loop step.",
     shape: { comment_id: uuid, resolved: z.boolean().optional() },
-    run: (agent, input) => setCommentResolved(agent.workspace_id, String(input.comment_id), input.resolved !== false, agent.id),
+    run: (agent, input) => setCommentResolved(agent.workspace_id, String(input.comment_id), input.resolved !== false, { agent }, agent.id),
   },
   {
     name: "record_fact",

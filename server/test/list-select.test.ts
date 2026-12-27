@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bordaPoints, listPick, rankingIsComplete, tallyRankings, tallyTieChoices } from "../../shared/list-select.js";
 import { normalizeSpec } from "../../shared/loop-output.js";
+import { readFileSync } from "node:fs";
 import { HubError, setDbForTests } from "../src/db.js";
 import { approveImageSelects } from "../src/loop-image-selects.js";
 import { approveLoopApproval, saveTaskChecklistPicks } from "../src/loops.js";
@@ -11,6 +12,23 @@ import { MemoryDb } from "./memory-db.js";
 const WS = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
+
+test("vote tables stay select-only for members and hide other ballots until the vote is decided", () => {
+  const created = readFileSync(new URL("../../supabase/migrations/20261224193000_list_vote_ballots.sql", import.meta.url), "utf8");
+  const scoped = readFileSync(new URL("../../supabase/migrations/20261227180000_list_vote_isolation.sql", import.meta.url), "utf8");
+  assert.match(created, /enable row level security/);
+  assert.match(created, /revoke all on public\.loop_vote_ballots from public, anon, authenticated/);
+  assert.match(created, /revoke all on public\.loop_vote_results from public, anon, authenticated/);
+  assert.match(created, /grant select on public\.loop_vote_ballots to authenticated/);
+  assert.match(created, /grant select on public\.loop_vote_results to authenticated/);
+  assert.doesNotMatch(created, /grant (insert|update|delete|truncate).*to authenticated/);
+  assert.doesNotMatch(scoped, /member_all/);
+  assert.match(scoped, /private\.can_see_vote/);
+  assert.match(scoped, /user_id = \(select auth\.uid\(\)\)/);
+  assert.match(scoped, /phase = 'decided'/);
+  assert.match(scoped, /phase in \('tie', 'decided'\)/);
+  assert.doesNotMatch(scoped, /grant (insert|update|delete|truncate).*to authenticated/);
+});
 
 test("missing pick stays multiple, and list formats keep single or vote", () => {
   assert.equal(listPick(undefined), "multi");

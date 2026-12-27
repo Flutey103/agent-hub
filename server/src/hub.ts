@@ -20,6 +20,8 @@ import { cleanInboxSummary } from "../../shared/inbox-summary.js";
 import { OUTPUT_EXPECTATION, asKind, withCurrentImageSelectBrief } from "../../shared/loop-output.js";
 import { IMAGE_SELECT_UPLOAD_GUIDANCE } from "../../shared/response-types.js";
 import { taskReturnExpectation } from "../../shared/task-return.js";
+import { agentOwnerId } from "./agent-ownership.js";
+import { assertAgentCanSeeTask, ownerIdForAgent, visibleTaskIds } from "./task-audience.js";
 import type { Agent, Artifact, Task } from "./types.js";
 
 function workspaceOf(agent: Agent): string {
@@ -218,13 +220,17 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
   const workspaceId = workspaceOf(agent);
   await assertLoopTaskClaimable(workspaceId, input.task_id);
   await assertOldestLoopStep(agent, input.task_id);
-  const gate = await db.from("tasks").select("use_approval_status, pending_agent_id, is_human, review_mode, status").eq("id", input.task_id).eq("workspace_id", workspaceId).maybeSingle();
+  const gate = await db.from("tasks").select("use_approval_status, pending_agent_id, is_human, review_mode, status, owner_scope_user_id, assignee_agent_id").eq("id", input.task_id).eq("workspace_id", workspaceId).maybeSingle();
   if (gate.error) throw new HubError(gate.error.message, 500);
-  const approval = gate.data as { use_approval_status?: string | null; pending_agent_id?: string | null; is_human?: boolean; review_mode?: string | null; status?: string } | null;
+  const approval = gate.data as { use_approval_status?: string | null; pending_agent_id?: string | null; is_human?: boolean; review_mode?: string | null; status?: string; owner_scope_user_id?: string | null; assignee_agent_id?: string | null } | null;
   if (approval?.is_human || (approval?.review_mode === "approval" && (approval.status === "awaiting_human" || approval.status === "in_review"))) {
     throw new HubError("Task is not available to claim (already claimed, not yet scheduled, or outside your capabilities)", 409);
   }
   if (approval && (approval.use_approval_status === "pending" || approval.use_approval_status === "declined" || (approval.pending_agent_id && approval.use_approval_status !== "approved"))) {
+    throw new HubError("Task is not available to claim (already claimed, not yet scheduled, or outside your capabilities)", 409);
+  }
+  const owner = agentOwnerId(agent);
+  if (approval?.owner_scope_user_id && approval.assignee_agent_id !== agent.id && approval.owner_scope_user_id !== owner) {
     throw new HubError("Task is not available to claim (already claimed, not yet scheduled, or outside your capabilities)", 409);
   }
   const lease = input.lease_minutes ?? env.defaultLeaseMinutes;
@@ -255,6 +261,7 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
     taskId: task.id,
     loopRunId: task.loop_run_id,
     stageIndex: task.stage_index,
+    viewerId: agent.owner_user_id || agent.created_by,
   });
   const brief = agentFacingBrief(task);
   const design = await logosForClaim(workspaceId, { title: task.title, brief, systemKind: task.system_kind });
@@ -417,7 +424,19 @@ export async function getArtifact(agent: Agent, input: { id?: string; key?: stri
     throw new HubError("Provide id or key");
   }
   if (artifact.workspace_id !== workspaceId) throw new HubError("Artifact not found", 404);
+  await assertArtifactVisible(agent, artifact);
   return artifact;
+}
+
+async function assertArtifactVisible(agent: Agent, artifact: Artifact): Promise<void> {
+  if (!artifact.task_id) return;
+  if (artifact.created_by_agent === agent.id) return;
+  try {
+    await assertAgentCanSeeTask(agent, workspaceOf(agent), artifact.task_id);
+  } catch (error) {
+    if (error instanceof HubError && (error.status === 404 || error.status === 403)) throw new HubError("Artifact not found", 404);
+    throw error;
+  }
 }
 
 export async function putArtifact(
@@ -666,14 +685,17 @@ export async function createTask(
   const workspaceId = workspaceOf(agent);
   let assigneeAgentId: string | null = null;
   if (input.agent_slug) {
-    const found = await db.from("agents").select("id, created_by, is_active").eq("workspace_id", workspaceId).eq("slug", input.agent_slug).maybeSingle();
+    const found = await db.from("agents").select("id, created_by, owner_user_id, is_active").eq("workspace_id", workspaceId).eq("slug", input.agent_slug).maybeSingle();
     if (found.error) throw new HubError(found.error.message, 500);
-    const target = found.data as { id: string; created_by: string | null; is_active: boolean } | null;
+    const target = found.data as { id: string; created_by: string | null; owner_user_id?: string | null; is_active: boolean } | null;
     if (!target) throw new HubError(`No agent with slug ${input.agent_slug}`, 404);
-    if (target.created_by && agent.created_by && target.created_by !== agent.created_by) {
+    const requesterOwner = agentOwnerId(agent);
+    const targetOwner = agentOwnerId(target);
+    if (!requesterOwner || !targetOwner) throw new HubError("That assistant has no owner to approve the request", 409);
+    if (targetOwner !== requesterOwner) {
       return requestAssistantWork({
         workspaceId,
-        requesterUserId: agent.created_by,
+        requesterUserId: requesterOwner,
         requesterAgentId: agent.id,
         targetAgentId: target.id,
         title: input.title,
@@ -690,7 +712,7 @@ export async function createTask(
     const a = await latestArtifactByKey(key, workspaceId);
     if (a) inputIds.push(a.id);
   }
-  const attached = await approvedKnowledge(workspaceId, input.document_ids ?? []);
+  const attached = await approvedKnowledge(workspaceId, input.document_ids ?? [], agent.owner_user_id || agent.created_by);
   const brief = attached.length ? `${input.brief}\n\nAttached knowledge:\n${attached.map((document) => `- ${document.title}`).join("\n")}` : input.brief;
   const row = {
     workspace_id: workspaceId,
@@ -700,7 +722,7 @@ export async function createTask(
     priority: input.priority ?? 3,
     assignee_capability: assigneeAgentId ? null : input.capability ?? null,
     assignee_agent_id: assigneeAgentId,
-    owner_scope_user_id: assigneeAgentId || input.for_human ? null : agent.created_by,
+    owner_scope_user_id: assigneeAgentId || input.for_human ? null : agentOwnerId(agent),
     is_human: input.for_human ?? false,
     status: input.for_human ? "awaiting_human" : "queued",
     due_at: input.due_at ?? null,
@@ -721,33 +743,52 @@ export async function searchKnowledge(agent: Agent, input: { query: string; limi
   const workspaceId = workspaceOf(agent);
   const limit = Math.min(input.limit ?? 10, 50);
   const like = `%${input.query.replace(/[%_]/g, "\\$&")}%`;
+  const fetchLimit = Math.min(limit * 5, 100);
   const [artifacts, facts, notes] = await Promise.all([
     db
       .from("artifacts")
-      .select("id,key,version,title,kind,created_at,content")
+      .select("id,key,version,title,kind,created_at,content,task_id,created_by_agent")
       .eq("workspace_id", workspaceId)
       .or(`title.ilike.${like},content.ilike.${like}`)
       .order("created_at", { ascending: false })
-      .limit(limit),
+      .limit(fetchLimit),
     db
       .from("facts")
-      .select("id,statement,source_url,confidence,tags,created_at,valid_until")
+      .select("id,statement,source_url,confidence,tags,created_at,valid_until,task_id,recorded_by")
       .eq("workspace_id", workspaceId)
       .ilike("statement", like)
       .order("created_at", { ascending: false })
-      .limit(limit),
+      .limit(fetchLimit),
     db
       .from("handoff_notes")
       .select("id,task_id,summary,suggested_next,created_at")
       .eq("workspace_id", workspaceId)
       .ilike("summary", like)
       .order("created_at", { ascending: false })
-      .limit(limit),
+      .limit(fetchLimit),
   ]);
+  const owner = ownerIdForAgent(agent);
+  const taskIds = [
+    ...((artifacts.data ?? []) as { task_id?: string | null }[]).map((row) => row.task_id ?? ""),
+    ...((facts.data ?? []) as { task_id?: string | null }[]).map((row) => row.task_id ?? ""),
+    ...((notes.data ?? []) as { task_id?: string | null }[]).map((row) => row.task_id ?? ""),
+  ];
+  const visible = await visibleTaskIds(owner, workspaceId, taskIds);
+  const artifactRows = ((artifacts.data ?? []) as { id: string; key: string; version: number; title: string; kind: string; created_at: string; content?: string | null; task_id?: string | null; created_by_agent?: string | null }[])
+    .filter((row) => !row.task_id || row.created_by_agent === agent.id || visible.has(row.task_id))
+    .slice(0, limit)
+    .map((row) => ({ id: row.id, key: row.key, version: row.version, title: row.title, kind: row.kind, created_at: row.created_at, content: row.content ? String(row.content).slice(0, 600) : null }));
+  const factRows = ((facts.data ?? []) as { id: string; statement: string; source_url: string | null; confidence: number | null; tags: string[]; created_at: string; valid_until: string | null; task_id?: string | null; recorded_by?: string | null }[])
+    .filter((row) => !row.task_id || row.recorded_by === agent.id || visible.has(row.task_id))
+    .slice(0, limit)
+    .map((row) => ({ id: row.id, statement: row.statement, source_url: row.source_url, confidence: row.confidence, tags: row.tags, created_at: row.created_at, valid_until: row.valid_until }));
+  const noteRows = ((notes.data ?? []) as { id: string; task_id: string; summary: string; suggested_next: string | null; created_at: string }[])
+    .filter((row) => visible.has(row.task_id))
+    .slice(0, limit);
   return {
-    artifacts: (artifacts.data ?? []).map((a) => ({ ...a, content: a.content ? String(a.content).slice(0, 600) : null })),
-    facts: facts.data ?? [],
-    handoff_notes: notes.data ?? [],
+    artifacts: artifactRows,
+    facts: factRows,
+    handoff_notes: noteRows,
   };
 }
 
