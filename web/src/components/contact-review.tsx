@@ -29,12 +29,14 @@ export function ContactReview({
   onContinue,
   busy = false,
   mode = "review",
+  pick = "multi",
 }: {
   contacts: ReviewContact[]
   onDecide?: (id: string, decision: "accepted" | "rejected", note?: string) => void
   onContinue?: () => void
   busy?: boolean
   mode?: "review" | "handoff" | "submitted"
+  pick?: "multi" | "single" | "vote"
 }) {
   const [filter, setFilter] = useState<Filter>("all")
   const [query, setQuery] = useState("")
@@ -80,12 +82,13 @@ export function ContactReview({
           ))}
         </div>
       </div>
-      {reviewing ? (
+      {reviewing && pick !== "single" ? (
         <div className="flex flex-col gap-2 sm:flex-row">
           <Button type="button" variant="outline" className="w-full sm:w-auto" disabled={busy} onClick={() => contacts.filter((contact) => contact.decision !== "accepted").forEach((contact) => onDecide?.(contact.id, "accepted"))}>Accept all</Button>
           <Button type="button" variant="outline" className="w-full sm:w-auto" disabled={busy} onClick={() => contacts.filter((contact) => contact.decision !== "rejected").forEach((contact) => onDecide?.(contact.id, "rejected"))}>Reject all</Button>
         </div>
       ) : null}
+      {reviewing && pick === "single" ? <p className="text-sm text-muted-foreground">Accept exactly one contact. The others are rejected.</p> : null}
       <ul className="space-y-3">
         {visible.map((contact) => (
           <li key={contact.id} className="space-y-2 rounded-lg border p-3">
@@ -102,7 +105,7 @@ export function ContactReview({
             </div>
             {reviewing ? (
               <div className="flex flex-col gap-2 sm:flex-row">
-                <Button type="button" className="w-full sm:w-auto" variant={contact.decision === "accepted" ? "default" : "outline"} disabled={busy} onClick={() => onDecide?.(contact.id, "accepted")}>Accept</Button>
+                <Button type="button" className="w-full sm:w-auto" variant={contact.decision === "accepted" ? "default" : "outline"} disabled={busy} onClick={() => onDecide?.(contact.id, "accepted")}>{pick === "single" ? "Pick this contact" : "Accept"}</Button>
                 <Button type="button" className="w-full sm:w-auto" variant={contact.decision === "rejected" ? "default" : "outline"} disabled={busy} onClick={() => reject(contact.id)}>Reject</Button>
               </div>
             ) : null}

@@ -1,4 +1,5 @@
-import { normalizeContact, type ContactDraft, type ContactHandoff, type ContactItemError, type NormalizedContact } from "../../shared/loop-output.js";
+import { listPickFromSpec } from "../../shared/list-select.js";
+import { asKind, normalizeContact, normalizeSpec, type ContactDraft, type ContactHandoff, type ContactItemError, type NormalizedContact } from "../../shared/loop-output.js";
 import { db, HubError } from "./db.js";
 import { assertCanDecideOutput } from "./step-reviewers.js";
 import { requireMembership } from "./tenant.js";
@@ -220,6 +221,10 @@ export async function saveContactDecisions(input: {
   await assertCanDecideOutput(input.userId, input.workspaceId, input.taskId);
   const rows = await listTaskContacts(input.workspaceId, input.taskId);
   if (!rows.length) throw new HubError("This step has no contacts yet", 404);
+  const task = await db.from("tasks").select("expected_output, output_spec").eq("id", input.taskId).eq("workspace_id", input.workspaceId).maybeSingle();
+  if (task.error) throw new HubError(task.error.message, 500);
+  const pick = listPickFromSpec(normalizeSpec(asKind((task.data as { expected_output?: string | null } | null)?.expected_output), (task.data as { output_spec?: unknown } | null)?.output_spec));
+  if (pick === "vote") throw new HubError("This step is a vote. Rank the contacts instead of accepting them one by one.", 409);
   const byId = new Map(rows.map((row) => [row.id, row]));
   const now = new Date().toISOString();
   for (const decision of input.decisions) {
@@ -235,6 +240,15 @@ export async function saveContactDecisions(input: {
     if (saved.error) throw new HubError(saved.error.message, 500);
     row.decision = decision.decision;
     row.decision_note = decision.decision === "rejected" ? note : null;
+    if (pick === "single" && decision.decision === "accepted") {
+      for (const other of rows) {
+        if (other.id === row.id) continue;
+        const cleared = await db.from("loop_contacts").update({ decision: "rejected", decision_note: null, decided_at: now }).eq("id", other.id).eq("workspace_id", input.workspaceId);
+        if (cleared.error) throw new HubError(cleared.error.message, 500);
+        other.decision = "rejected";
+        other.decision_note = null;
+      }
+    }
   }
   if (input.continue) {
     for (const row of rows) {
@@ -258,6 +272,10 @@ export async function assertContactsDecided(workspaceId: string, taskId: string)
   const rows = await listTaskContacts(workspaceId, taskId);
   if (!rows.length) throw new HubError("This step needs contacts. Send them with put_loop_contacts, or call release_task with a reason.", 409);
   if (rows.some((row) => !row.decision)) throw new HubError("Decide every contact, or continue and treat the rest as rejected.", 409);
+  const task = await db.from("tasks").select("expected_output, output_spec").eq("id", taskId).eq("workspace_id", workspaceId).maybeSingle();
+  if (task.error) throw new HubError(task.error.message, 500);
+  const pick = listPickFromSpec(normalizeSpec(asKind((task.data as { expected_output?: string | null } | null)?.expected_output), (task.data as { output_spec?: unknown } | null)?.output_spec));
+  if (pick === "single" && rows.filter((row) => row.decision === "accepted").length !== 1) throw new HubError("This step allows one contact.", 409);
 }
 
 export async function recordContactOutcome(

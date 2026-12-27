@@ -51,12 +51,14 @@ export function EmailDraftReview({
   onContinue,
   busy = false,
   reviewing = true,
+  pick = "multi",
 }: {
   emails: ReviewEmail[]
   onDecide?: (id: string, decision: "accepted" | "rejected", edit?: EmailEdit) => void
   onContinue?: () => void
   busy?: boolean
   reviewing?: boolean
+  pick?: "multi" | "single" | "vote"
 }) {
   const [editing, setEditing] = useState<string | null>(null)
   const [draftEdit, setDraftEdit] = useState({ toName: "", toEmail: "", cc: "", subject: "", body: "", thread: "" })
@@ -92,18 +94,18 @@ export function EmailDraftReview({
 
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">Approve, reject, or edit each draft. Nothing is sent until you approve it. Sending happens later from the assistant's own Gmail or Outlook account.</p>
+      <p className="text-sm text-muted-foreground">{pick === "single" ? "Approve exactly one draft. The others are rejected. Nothing is sent until you approve it." : "Approve, reject, or edit each draft. Nothing is sent until you approve it. Sending happens later from the assistant's own Gmail or Outlook account."}</p>
       <div className="flex flex-wrap gap-2 text-xs">
         <span className="rounded-full border px-2 py-1">Approved {counts.approved}</span>
         <span className="rounded-full border px-2 py-1">Rejected {counts.rejected}</span>
         <span className="rounded-full border px-2 py-1">Pending {counts.pending}</span>
       </div>
-      {reviewing ? (
+      {reviewing && pick !== "single" ? (
         <div className="flex flex-col gap-2 sm:flex-row">
           <Button type="button" variant="outline" className="w-full sm:w-auto" disabled={busy} onClick={() => emails.filter((item) => statusOf(item) === "pending").forEach((item) => onDecide?.(item.id, "accepted"))}>Approve all</Button>
           <Button type="button" variant="outline" className="w-full sm:w-auto" disabled={busy} onClick={() => emails.filter((item) => statusOf(item) === "pending").forEach((item) => onDecide?.(item.id, "rejected"))}>Reject all</Button>
         </div>
-      ) : <p className="text-sm text-muted-foreground">Only an assigned reviewer can approve, reject, or edit these.</p>}
+      ) : reviewing ? null : <p className="text-sm text-muted-foreground">Only an assigned reviewer can approve, reject, or edit these.</p>}
       <ul className="space-y-3">
         {emails.map((item) => {
           const status = statusOf(item)
@@ -141,7 +143,7 @@ export function EmailDraftReview({
               )}
               {reviewing && !open && status !== "sent" ? (
                 <div className="flex flex-col gap-2 sm:flex-row">
-                  <Button type="button" className="w-full sm:w-auto" variant={status === "approved" ? "default" : "outline"} disabled={busy} onClick={() => onDecide?.(item.id, "accepted")}>Approve</Button>
+                  <Button type="button" className="w-full sm:w-auto" variant={status === "approved" ? "default" : "outline"} disabled={busy} onClick={() => onDecide?.(item.id, "accepted")}>{pick === "single" ? "Pick this draft" : "Approve"}</Button>
                   <Button type="button" className="w-full sm:w-auto" variant={status === "rejected" ? "default" : "outline"} disabled={busy} onClick={() => onDecide?.(item.id, "rejected")}>Reject</Button>
                   <Button type="button" className="w-full sm:w-auto" variant="outline" disabled={busy} onClick={() => startEdit(item)}>Edit</Button>
                 </div>

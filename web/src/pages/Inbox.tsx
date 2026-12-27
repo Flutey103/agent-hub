@@ -18,6 +18,8 @@ import { CollapsibleBlock, CollapsibleText } from "@/components/collapsible-text
 import { ContactReview, type ReviewContact } from "@/components/contact-review"
 import { EmailDraftReview, type ReviewEmail } from "@/components/email-draft-review"
 import { ImageSelectReview, type ReviewImageSelect } from "@/components/image-select-review"
+import { ListVoteReview, type VoteView } from "@/components/list-vote-review"
+import { listPick } from "../../../shared/list-select"
 import { InboxAttachments, type InboxChecklistItem } from "@/components/inbox-attachments"
 import { InboxMarkdown } from "@/components/inbox-markdown"
 import { type OutputFileLink } from "@/components/output-files"
@@ -897,7 +899,8 @@ function ApprovalCard({
     files?: { id: string; name: string; content_type?: string }[]
     agent_id: string | null
     expected_output?: string | null
-    output_spec?: { allow_edits?: boolean; pick?: "single" | "multi" } | null
+    output_spec?: { allow_edits?: boolean; pick?: "single" | "multi" | "vote" } | null
+    vote?: VoteView | null
     checklist?: ChecklistPick[]
     contacts?: ReviewContact[]
     emails?: ReviewEmail[]
@@ -943,6 +946,8 @@ function ApprovalCard({
     runId: approval.loop_run_id,
   })
   const chosen = picks.filter((item) => item.selected).length
+  const pick = listPick(approval.output_spec?.pick)
+  const voting = pick === "vote" && (checklist || contactsReview || emailsReview || imageReview)
 
   async function act(kind: "approve" | "respond") {
     const status = kind === "approve" ? "Approved" : "Sent back"
@@ -1009,12 +1014,18 @@ function ApprovalCard({
       <div className="text-sm font-medium">{approval.loop_name ?? "Loop review"}</div>
       {approval.review && approval.review.total > 1 ? <p className="mt-1 text-sm font-medium">{approval.review.label}. {approval.review.pending.length} still to sign off.</p> : null}
       <CollapsibleText text={approval.summary} className="mt-2 text-sm" />
-      {imageReview ? (
+      {voting ? (
+        <div className="mt-3">
+          <ListVoteReview taskId={approval.previous_task_id ?? approval.id} approvalId={approval.id} demoView={approval.vote ?? undefined} onDone={(status) => onDone?.(status)} />
+        </div>
+      ) : null}
+      {!voting && imageReview ? (
         <div className="mt-3">
           <ImageSelectReview
             items={images}
             busy={busy}
             reviewing={canDecide}
+            pick={pick}
             onRework={canDecide ? (comments) => {
               if (locked("Sending image selects back") || !approval.previous_task_id) return
               setBusy(true)
@@ -1046,12 +1057,13 @@ function ApprovalCard({
           />
         </div>
       ) : null}
-      {emailsReview ? (
+      {!voting && emailsReview ? (
         <div className="mt-3">
           <EmailDraftReview
             emails={drafts}
             busy={busy}
             reviewing={canDecide}
+            pick={pick}
             onDecide={canDecide ? (id, decision, edit) => {
               setDrafts((current) => current.map((item) => item.id === id ? { ...item, ...edit, decision, status: decision === "accepted" ? "approved" as const : "rejected" as const, subject: edit?.subject ?? item.subject, body: edit?.body ?? item.body, to_name: edit?.to_name ?? item.to_name, to_email: edit?.to_email ?? item.to_email } : item))
               if (locked("Saving an email draft") || !approval.previous_task_id) return
@@ -1082,11 +1094,12 @@ function ApprovalCard({
           />
         </div>
       ) : null}
-      {contactsReview ? (
+      {!voting && contactsReview ? (
         <div className="mt-3">
           <ContactReview
             contacts={people}
             busy={busy}
+            pick={pick}
             mode={canDecide ? "review" : "handoff"}
             onDecide={canDecide ? (id, decision, note) => {
               setPeople((current) => current.map((contact) => contact.id === id ? { ...contact, decision, decision_note: decision === "rejected" ? note ?? null : null } : contact))
@@ -1116,17 +1129,19 @@ function ApprovalCard({
           />
         </div>
       ) : null}
-      {checklist ? (
+      {!voting && checklist ? (
         <ul className="mt-3 space-y-2">
           {picks.map((item, index) => (
             <li key={item.id} className="rounded-md border p-2">
               <label className="flex min-h-11 items-start gap-2 text-sm">
                 <input
-                  type="checkbox"
+                  type={pick === "single" ? "radio" : "checkbox"}
+                  name={pick === "single" ? `checklist-${approval.id}` : undefined}
                   className="mt-1 size-4"
                   checked={Boolean(item.selected)}
                   onChange={(event) => setPicks((current) => current.map((row, rowIndex) => {
-                    if (rowIndex !== index) return approval.output_spec?.pick === "single" && event.target.checked ? { ...row, selected: false } : row
+                    if (pick === "single") return { ...row, selected: rowIndex === index }
+                    if (rowIndex !== index) return row
                     return { ...row, selected: event.target.checked }
                   }))}
                 />
@@ -1176,11 +1191,13 @@ function ApprovalCard({
       ) : (
         <>
       <Textarea className="mt-3" value={response} onChange={(event) => setResponse(event.target.value)} placeholder="Response, if you want the assistant to try again" />
-      {imageReview ? null : contactsReview ? (
+      {voting ? (
+        approval.can_request_rework === false ? null : <Button variant="outline" className="mt-3 w-full" disabled={busy} onClick={() => void act("respond")}>Request rework</Button>
+      ) : imageReview ? null : contactsReview ? (
         <Button variant="outline" className="mt-3 w-full" disabled={busy} onClick={() => void act("respond")}>Request rework</Button>
       ) : (
         <div className="mt-3 grid grid-cols-2 gap-2">
-          <Button disabled={busy || (checklist && chosen === 0)} onClick={() => void act("approve")}>
+          <Button disabled={busy || (checklist && (pick === "single" ? chosen !== 1 : chosen === 0))} onClick={() => void act("approve")}>
             Approve
           </Button>
           {approval.can_request_rework === false ? null : <Button variant="outline" disabled={busy} onClick={() => void act("respond")}>

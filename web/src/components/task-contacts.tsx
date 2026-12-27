@@ -8,7 +8,7 @@ import { useTaskContacts } from "@/lib/queries"
 import { usePreviewLock } from "@/lib/task-actions"
 import { useWorkspace } from "@/lib/workspace"
 
-export function TaskContacts({ taskId }: { taskId: string }) {
+export function TaskContacts({ taskId, pick = "multi" }: { taskId: string; pick?: "multi" | "single" | "vote" }) {
   const { workspaceId } = useWorkspace()
   const locked = usePreviewLock()
   const query = useTaskContacts(taskId)
@@ -83,7 +83,7 @@ export function TaskContacts({ taskId }: { taskId: string }) {
       </div>
       <p className="mt-2 text-sm text-muted-foreground">{canDecide ? "Accept or reject each person. Copy or export keeps only the accepted contacts." : "Only an assigned reviewer can approve or reject these."}</p>
       <div className="mt-3">
-        <ContactReview contacts={contacts} busy={busy} mode={canDecide ? "review" : "handoff"} onDecide={canDecide ? (id, decision, note) => void decide(id, decision, note) : undefined} onContinue={canDecide ? () => void finish() : undefined} />
+        <ContactReview contacts={contacts} busy={busy} pick={pick} mode={canDecide ? "review" : "handoff"} onDecide={canDecide ? (id, decision, note) => void decide(id, decision, note) : undefined} onContinue={canDecide ? () => void finish() : undefined} />
       </div>
     </section>
   )

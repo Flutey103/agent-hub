@@ -6,7 +6,7 @@ import { useTaskEmails } from "@/lib/queries"
 import { usePreviewLock } from "@/lib/task-actions"
 import { useWorkspace } from "@/lib/workspace"
 
-export function TaskEmails({ taskId }: { taskId: string }) {
+export function TaskEmails({ taskId, pick = "multi" }: { taskId: string; pick?: "multi" | "single" | "vote" }) {
   const { workspaceId } = useWorkspace()
   const locked = usePreviewLock()
   const query = useTaskEmails(taskId)
@@ -54,7 +54,7 @@ export function TaskEmails({ taskId }: { taskId: string }) {
     <section className="rounded-lg border p-4">
       <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Email drafts</h2>
       <div className="mt-3">
-        <EmailDraftReview emails={emails} busy={busy} reviewing={canDecide} onDecide={canDecide ? (id, decision, edit) => void decide(id, decision, edit) : undefined} onContinue={canDecide ? () => void finish() : undefined} />
+        <EmailDraftReview emails={emails} busy={busy} pick={pick} reviewing={canDecide} onDecide={canDecide ? (id, decision, edit) => void decide(id, decision, edit) : undefined} onContinue={canDecide ? () => void finish() : undefined} />
       </div>
     </section>
   )

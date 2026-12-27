@@ -11,6 +11,8 @@ import { DeleteIconButton } from "@/components/delete-icon-button"
 import { KnowledgeLinks } from "@/components/knowledge-links"
 import { CollapsibleText } from "@/components/collapsible-text"
 import { ImageSelectReview, type ReviewImageSelect } from "@/components/image-select-review"
+import { ListVoteReview } from "@/components/list-vote-review"
+import { listPick } from "../../../shared/list-select"
 import { ChecklistResult, PickedItems } from "@/components/picked-items"
 import { TaskChecklist } from "@/components/task-checklist"
 import { TaskContacts } from "@/components/task-contacts"
@@ -22,7 +24,7 @@ import { ResponsiveDialog } from "@/components/responsive-dialog"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/input"
 import { ErrorText, LoadingBlock, StatusLabel } from "@/components/ui-bits"
-import { demoImageSelectsFor, demoLoops, demoRuns } from "@/lib/demo-data"
+import { demoImageSelectsFor, demoLoops, demoRuns, demoVoteViews } from "@/lib/demo-data"
 import { useAgents, useArtifactsByIds, useHandoffNotes, useTask, useToolCalls } from "@/lib/queries"
 import { supabase } from "@/lib/supabase"
 import { serverSend } from "@/lib/api"
@@ -64,7 +66,9 @@ export default function TaskDetailPage() {
   const outputs = (artifacts.data ?? []).filter((artifact) => task.output_artifact_ids.includes(artifact.id))
   const reviewing = task.is_human === true && task.review_mode === "approval" && (task.status === "awaiting_human" || task.status === "in_review")
   const sourceId = reviewing ? task.parent_task_id || task.id : task.id
-  const canAct = ["awaiting_human", "in_review", "queued", "claimed"].includes(task.status) && task.expected_output !== "image_selects"
+  const pick = listPick(task.output_spec?.pick)
+  const voting = pick === "vote" && (task.expected_output === "checklist" || task.expected_output === "contacts" || task.expected_output === "emails" || task.expected_output === "image_selects")
+  const canAct = ["awaiting_human", "in_review", "queued", "claimed"].includes(task.status) && task.expected_output !== "image_selects" && !voting
   const canRework = (task.status === "done" || task.status === "failed") && task.can_request_rework === true
   const canDelete = workspace.role === "owner" || workspace.role === "admin" || Boolean(userId && task.created_by && task.created_by === userId)
 
@@ -213,10 +217,11 @@ export default function TaskDetailPage() {
             <CollapsibleText text={task.result_summary} className="text-sm" />
           </div>
         ) : null}
-        {task.expected_output === "image_selects" ? <ImageSelectTask taskId={sourceId} reviewing={reviewing} onApproved={() => void approve()} /> : null}
-        {task.expected_output === "contacts" ? <TaskContacts taskId={sourceId} /> : null}
-        {task.expected_output === "emails" ? <TaskEmails taskId={sourceId} /> : null}
-        {task.expected_output === "checklist" ? <TaskChecklist taskId={sourceId} /> : null}
+        {voting ? <section className="rounded-lg border p-4"><h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Vote</h2><div className="mt-3"><ListVoteReview taskId={task.id} demoView={demo ? demoVoteViews[task.id] : undefined} /></div></section> : null}
+        {!voting && task.expected_output === "image_selects" ? <ImageSelectTask taskId={sourceId} reviewing={reviewing} pick={pick} onApproved={() => void approve()} /> : null}
+        {!voting && task.expected_output === "contacts" ? <TaskContacts taskId={sourceId} pick={pick} /> : null}
+        {!voting && task.expected_output === "emails" ? <TaskEmails taskId={sourceId} pick={pick} /> : null}
+        {!voting && task.expected_output === "checklist" ? <TaskChecklist taskId={sourceId} pick={pick} /> : null}
         {task.expected_output === "pdf" || task.expected_output === "docx" || task.expected_output === "csv" ? <TaskFiles taskId={sourceId} kind={task.expected_output} /> : null}
         <PickedItems task={task} />
         <ChecklistResult task={task} />
@@ -272,6 +277,13 @@ export default function TaskDetailPage() {
           <Button className="mt-3 w-full" variant="outline" disabled={busy} onClick={() => setChangesOpen(true)}>Request rework</Button>
         </aside>
       ) : null}
+      {voting && reviewing ? (
+        <aside className="h-fit rounded-lg border p-4 lg:sticky lg:top-6">
+          <h2 className="text-sm font-medium">Your decision</h2>
+          <p className="mt-1 text-xs text-muted-foreground">Submit your ranking above. The loop moves only after every assigned reviewer has voted and any tie is settled.</p>
+          <Button className="mt-3 w-full" variant="outline" disabled={busy} onClick={() => setChangesOpen(true)}>Request rework</Button>
+        </aside>
+      ) : null}
       {canAct ? (
         <aside className="h-fit rounded-lg border p-4 lg:sticky lg:top-6">
           <h2 className="text-sm font-medium">{reviewing ? "Your decision" : task.is_human ? "Your decision" : "Override"}</h2>
@@ -311,7 +323,7 @@ export default function TaskDetailPage() {
   )
 }
 
-function ImageSelectTask({ taskId, reviewing, onApproved }: { taskId: string; reviewing: boolean; onApproved: () => void }) {
+function ImageSelectTask({ taskId, reviewing, pick, onApproved }: { taskId: string; reviewing: boolean; pick: "multi" | "single" | "vote"; onApproved: () => void }) {
   const { workspaceId, demo } = useWorkspace()
   const query = useQuery({
     queryKey: ["task-image-selects", workspaceId, taskId, demo],
@@ -330,6 +342,7 @@ function ImageSelectTask({ taskId, reviewing, onApproved }: { taskId: string; re
           items={query.data ?? []}
           busy={busy}
           reviewing={reviewing}
+          pick={pick}
           onRework={reviewing ? (comments) => {
             setBusy(true)
             void serverSend("POST", `/workspaces/${workspaceId}/tasks/${taskId}/image-selects`, { comments })

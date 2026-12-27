@@ -21,7 +21,7 @@ const demoItems: ChecklistRow[] = [
   { id: "item-vendor", title: "Skip the vendor recap", body: "Nothing new this week.", selected: null },
 ]
 
-export function TaskChecklist({ taskId }: { taskId: string }) {
+export function TaskChecklist({ taskId, pick = "multi" }: { taskId: string; pick?: "multi" | "single" | "vote" }) {
   const { workspaceId, demo } = useWorkspace()
   const locked = usePreviewLock()
   const qc = useQueryClient()
@@ -38,7 +38,10 @@ export function TaskChecklist({ taskId }: { taskId: string }) {
   const picked = items.filter((item) => item.selected)
 
   async function toggle(id: string, selected: boolean) {
-    const next = items.map((item) => (item.id === id ? { ...item, selected } : item))
+    const next = items.map((item) => {
+      if (pick === "single") return { ...item, selected: item.id === id ? selected : false }
+      return item.id === id ? { ...item, selected } : item
+    })
     setLocal(next)
     if (locked("Saving a pick") || demo) return
     try {
@@ -72,7 +75,7 @@ export function TaskChecklist({ taskId }: { taskId: string }) {
           {items.map((item) => (
             <li key={item.id} className="rounded-md border p-2">
               <label className="flex min-h-11 items-start gap-2 text-sm">
-                <input type="checkbox" className="mt-1 size-4" checked={Boolean(item.selected)} onChange={(event) => void toggle(item.id, event.target.checked)} />
+                <input type={pick === "single" ? "radio" : "checkbox"} name={pick === "single" ? `checklist-${taskId}` : undefined} className="mt-1 size-4" checked={Boolean(item.selected)} onChange={(event) => void toggle(item.id, event.target.checked)} />
                 <span className="font-medium">{item.title}</span>
               </label>
               {item.body ? <CollapsibleText text={item.body} className="mt-1 pl-6 text-sm text-muted-foreground" /> : null}
