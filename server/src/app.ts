@@ -1295,7 +1295,7 @@ api.get("/workspaces/:workspaceId/knowledge/pending", async (c) => {
   if (user instanceof Response) return user;
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
-    return c.json({ versions: await listPendingKnowledge(c.req.param("workspaceId")) });
+    return c.json({ versions: await listPendingKnowledge(c.req.param("workspaceId"), user.id) });
   } catch (error) {
     return toolError(c, error);
   }
@@ -1431,6 +1431,7 @@ api.post("/workspaces/:workspaceId/knowledge/associations", async (c) => {
       entityId: typeof body.entity_id === "string" ? body.entity_id : "",
       retrievalMode: typeof body.retrieval_mode === "string" ? body.retrieval_mode : "",
       pinnedVersionId: typeof body.pinned_version_id === "string" ? body.pinned_version_id : null,
+      viewerId: user.id,
     }));
   } catch (error) {
     return toolError(c, error);
@@ -1442,7 +1443,7 @@ api.delete("/workspaces/:workspaceId/knowledge/associations/:associationId", asy
   if (user instanceof Response) return user;
   try {
     await requireMembership(user.id, c.req.param("workspaceId"));
-    return c.json(await removeAssociation(c.req.param("workspaceId"), c.req.param("associationId")));
+    return c.json(await removeAssociation(c.req.param("workspaceId"), c.req.param("associationId"), user.id));
   } catch (error) {
     return toolError(c, error);
   }

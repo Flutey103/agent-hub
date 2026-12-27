@@ -112,14 +112,40 @@ function present(document: DocumentRow, version: VersionRow | null) {
   };
 }
 
+function viewerOf(agent: { owner_user_id?: string | null; created_by?: string | null } | null | undefined): string | null {
+  return agent?.owner_user_id || agent?.created_by || null;
+}
+
+async function viewerForWriter(input: { userId?: string | null; agentId?: string | null; workspaceId: string }): Promise<string | null> {
+  if (input.userId) return input.userId;
+  if (!input.agentId) return null;
+  const agent = await db.from("agents").select("owner_user_id, created_by").eq("id", input.agentId).eq("workspace_id", input.workspaceId).maybeSingle();
+  if (agent.error) throw new HubError(agent.error.message, 500);
+  return viewerOf(agent.data as { owner_user_id?: string | null; created_by?: string | null } | null);
+}
+
+async function visibleDocument(workspaceId: string, documentId: string, viewerId?: string | null): Promise<DocumentRow> {
+  const documents = await documentsIn(workspaceId);
+  const folders = await folderOwners(workspaceId);
+  const document = documents.find((item) => item.id === documentId);
+  if (!document || !documentVisible(document, folders, viewerId)) throw new HubError("Not found", 404);
+  return document;
+}
+
+function folderIsPersonal(document: DocumentRow, folders: Map<string, { kind: string; owner_user_id: string | null }>): boolean {
+  if (!document.folder_id) return false;
+  return folders.get(document.folder_id)?.kind === "personal";
+}
+
 /** Current Knowledge documents only. General sections and pending drafts are not attachable. */
-export async function approvedKnowledge(workspaceId: string, ids: string[]): Promise<{ id: string; title: string }[]> {
+export async function approvedKnowledge(workspaceId: string, ids: string[], viewerId?: string | null): Promise<{ id: string; title: string }[]> {
   const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
   if (!unique.length) return [];
   const documents = await documentsIn(workspaceId);
+  const folders = await folderOwners(workspaceId);
   const allowed = new Map(
     documents
-      .filter((document) => (document.kind ?? "document") === "document" && document.current_version_id)
+      .filter((document) => (document.kind ?? "document") === "document" && document.current_version_id && documentVisible(document, folders, viewerId))
       .map((document) => [document.id, document.title]),
   );
   if (unique.some((id) => !allowed.has(id))) throw new HubError("Attach documents from Knowledge only", 400);
@@ -339,10 +365,13 @@ export async function addKnowledgeVersion(input: {
   userId?: string | null;
   agentId?: string | null;
 }) {
-  if (input.userId && !input.agentId) await requireWorkspaceAdmin(input.userId, input.workspaceId);
-  const documents = await documentsIn(input.workspaceId);
-  const document = documents.find((item) => item.id === input.documentId);
-  if (!document) throw new HubError("Not found", 404);
+  const viewerId = await viewerForWriter(input);
+  const document = await visibleDocument(input.workspaceId, input.documentId, viewerId);
+  const folders = await folderOwners(input.workspaceId);
+  if (input.userId && !input.agentId) {
+    if (folderIsPersonal(document, folders)) await requireMembership(input.userId, input.workspaceId);
+    else await requireWorkspaceAdmin(input.userId, input.workspaceId);
+  }
   const pending = input.agentId && !document.auto_accept;
   const version = await insertVersion({
     workspaceId: input.workspaceId,
@@ -369,6 +398,7 @@ export async function approveKnowledgeVersion(userId: string, workspaceId: strin
   const versions = await versionsIn(workspaceId);
   const version = versions.find((item) => item.id === versionId);
   if (!version || version.status !== "pending") throw new HubError("Not found", 404);
+  await visibleDocument(workspaceId, version.document_id, userId);
   await makeCurrent(workspaceId, version.document_id, version);
   await logKnowledge(workspaceId, null, "knowledge_version_approved", { document_id: version.document_id, version_id: version.id, by: userId });
   return { id: version.id, status: "current" as const };
@@ -376,6 +406,10 @@ export async function approveKnowledgeVersion(userId: string, workspaceId: strin
 
 export async function rejectKnowledgeVersion(userId: string, workspaceId: string, versionId: string) {
   await requireWorkspaceAdmin(userId, workspaceId);
+  const versions = await versionsIn(workspaceId);
+  const version = versions.find((item) => item.id === versionId);
+  if (!version || version.status !== "pending") throw new HubError("Not found", 404);
+  await visibleDocument(workspaceId, version.document_id, userId);
   const updated = await db.from("knowledge_versions").update({ status: "rejected" }).eq("id", versionId).eq("workspace_id", workspaceId).eq("status", "pending").select("id").maybeSingle();
   if (updated.error) throw new HubError(updated.error.message, 500);
   if (!updated.data) throw new HubError("Not found", 404);
@@ -383,11 +417,11 @@ export async function rejectKnowledgeVersion(userId: string, workspaceId: string
   return { id: versionId, status: "rejected" as const };
 }
 
-export async function listPendingKnowledge(workspaceId: string) {
-  const [documents, versions] = await Promise.all([documentsIn(workspaceId), versionsIn(workspaceId)]);
-  const titles = new Map(documents.map((document) => [document.id, document]));
+export async function listPendingKnowledge(workspaceId: string, viewerId?: string | null) {
+  const [documents, versions, folders] = await Promise.all([documentsIn(workspaceId), versionsIn(workspaceId), folderOwners(workspaceId)]);
+  const titles = new Map(documents.filter((document) => documentVisible(document, folders, viewerId)).map((document) => [document.id, document]));
   return versions
-    .filter((version) => version.status === "pending")
+    .filter((version) => version.status === "pending" && titles.has(version.document_id))
     .map((version) => {
       const document = titles.get(version.document_id);
       const current = versions.find((item) => item.id === document?.current_version_id);
@@ -412,11 +446,11 @@ export async function saveAssociation(input: {
   entityId: string;
   retrievalMode: string;
   pinnedVersionId?: string | null;
+  viewerId?: string | null;
 }) {
   if (!ENTITIES.has(input.entityType)) throw new HubError("That place cannot hold knowledge.", 400);
   if (input.retrievalMode !== "always" && input.retrievalMode !== "on_demand") throw new HubError("Choose always or on demand.", 400);
-  const documents = await documentsIn(input.workspaceId);
-  if (!documents.some((document) => document.id === input.documentId)) throw new HubError("Not found", 404);
+  await visibleDocument(input.workspaceId, input.documentId, input.viewerId);
   if (input.pinnedVersionId) {
     const versions = await versionsIn(input.workspaceId);
     const pinned = versions.find((version) => version.id === input.pinnedVersionId);
@@ -450,7 +484,12 @@ export async function saveAssociation(input: {
   return inserted.data;
 }
 
-export async function removeAssociation(workspaceId: string, associationId: string) {
+export async function removeAssociation(workspaceId: string, associationId: string, viewerId?: string | null) {
+  const found = await db.from("knowledge_associations").select("id, document_id").eq("id", associationId).eq("workspace_id", workspaceId).maybeSingle();
+  if (found.error) throw new HubError(found.error.message, 500);
+  const row = found.data as { id: string; document_id: string } | null;
+  if (!row) throw new HubError("Not found", 404);
+  await visibleDocument(workspaceId, row.document_id, viewerId);
   const removed = await db.from("knowledge_associations").delete().eq("id", associationId).eq("workspace_id", workspaceId);
   if (removed.error) throw new HubError(removed.error.message, 500);
   return { id: associationId };
@@ -487,6 +526,7 @@ export async function promoteFileToKnowledge(input: { userId: string; workspaceI
     markdown = await extractMarkdown(bytes, file.content_type);
   }
   if (input.documentId) {
+    await visibleDocument(input.workspaceId, input.documentId, input.userId);
     return addKnowledgeVersion({ workspaceId: input.workspaceId, documentId: input.documentId, markdown, source: "promoted", userId: input.userId });
   }
   return createKnowledge({
@@ -506,6 +546,7 @@ export async function knowledgeForClaim(input: {
   boardOwnerId?: string | null;
   loopRunId?: string | null;
   stageIndex?: number | null;
+  viewerId?: string | null;
 }): Promise<ResolvedKnowledge> {
   let loopId: string | null = null;
   let stepId: string | null = null;
@@ -519,10 +560,12 @@ export async function knowledgeForClaim(input: {
       stepId = (step.data as { id?: string } | null)?.id ?? null;
     }
   }
-  const [documents, versions, associations] = await Promise.all([documentsIn(input.workspaceId), versionsIn(input.workspaceId), associationsIn(input.workspaceId)]);
+  const [documents, versions, associations, folders] = await Promise.all([documentsIn(input.workspaceId), versionsIn(input.workspaceId), associationsIn(input.workspaceId), folderOwners(input.workspaceId)]);
+  const visible = documents.filter((document) => documentVisible(document, folders, input.viewerId ?? input.boardOwnerId));
+  const visibleIds = new Set(visible.map((document) => document.id));
   return resolveKnowledge({
-    documents: documents.map((document) => ({ id: document.id, title: document.title, currentVersionId: document.current_version_id })),
-    versions: versions.map((version) => ({
+    documents: visible.map((document) => ({ id: document.id, title: document.title, currentVersionId: document.current_version_id })),
+    versions: versions.filter((version) => visibleIds.has(version.document_id)).map((version) => ({
       id: version.id,
       documentId: version.document_id,
       version: version.version,
@@ -531,7 +574,7 @@ export async function knowledgeForClaim(input: {
       tokenCount: version.token_count,
       status: version.status,
     })),
-    associations: associations.map((item) => ({
+    associations: associations.filter((item) => visibleIds.has(item.document_id)).map((item) => ({
       documentId: item.document_id,
       entityType: item.entity_type,
       entityId: item.entity_id,
@@ -566,11 +609,12 @@ export async function updateKnowledgeForAgent(agent: Agent, input: { documentId:
     summary: input.summary,
     source: "agent",
     agentId: agent.id,
+    userId: viewerOf(agent),
   });
 }
 
-async function attachToWorkspace(workspaceId: string, documentId: string) {
-  await saveAssociation({ workspaceId, documentId, entityType: "workspace", entityId: workspaceId, retrievalMode: "always" });
+async function attachToWorkspace(workspaceId: string, documentId: string, viewerId?: string | null) {
+  await saveAssociation({ workspaceId, documentId, entityType: "workspace", entityId: workspaceId, retrievalMode: "always", viewerId });
 }
 
 export async function createGeneralSection(input: { userId?: string | null; agentId?: string | null; workspaceId: string; title: string; markdown: string; sectionKey?: string | null; autoAccept?: boolean }) {
@@ -589,7 +633,7 @@ export async function createGeneralSection(input: { userId?: string | null; agen
     sortOrder,
     autoAccept: input.autoAccept === true,
   });
-  await attachToWorkspace(input.workspaceId, created.id);
+  await attachToWorkspace(input.workspaceId, created.id, input.userId ?? null);
   return created;
 }
 
@@ -602,6 +646,7 @@ export async function updateGeneralSection(input: { userId: string; workspaceId:
   if (title.length < 1 || title.length > 200) throw new HubError("Title must be 1-200 characters.", 400);
   const renamed = await db.from("knowledge_documents").update({ title, updated_at: new Date().toISOString() }).eq("id", document.id).eq("workspace_id", input.workspaceId);
   if (renamed.error) throw new HubError(renamed.error.message, 500);
+  await visibleDocument(input.workspaceId, document.id, input.userId);
   return addKnowledgeVersion({ workspaceId: input.workspaceId, documentId: document.id, markdown: input.markdown, source: "manual", userId: input.userId });
 }
 
@@ -610,6 +655,7 @@ export async function deleteGeneralSection(userId: string, workspaceId: string, 
   const documents = await documentsIn(workspaceId);
   const document = documents.find((item) => item.id === documentId && (item.kind ?? "document") === "general");
   if (!document) throw new HubError("Not found", 404);
+  await visibleDocument(workspaceId, document.id, userId);
   await db.from("knowledge_documents").update({ current_version_id: null }).eq("id", document.id).eq("workspace_id", workspaceId);
   await db.from("knowledge_associations").delete().eq("document_id", document.id).eq("workspace_id", workspaceId);
   await db.from("knowledge_versions").delete().eq("document_id", document.id).eq("workspace_id", workspaceId);

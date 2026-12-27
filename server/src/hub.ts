@@ -255,6 +255,7 @@ export async function claimTask(agent: Agent, input: { task_id: string; lease_mi
     taskId: task.id,
     loopRunId: task.loop_run_id,
     stageIndex: task.stage_index,
+    viewerId: agent.owner_user_id || agent.created_by,
   });
   const brief = agentFacingBrief(task);
   const design = await logosForClaim(workspaceId, { title: task.title, brief, systemKind: task.system_kind });
@@ -690,7 +691,7 @@ export async function createTask(
     const a = await latestArtifactByKey(key, workspaceId);
     if (a) inputIds.push(a.id);
   }
-  const attached = await approvedKnowledge(workspaceId, input.document_ids ?? []);
+  const attached = await approvedKnowledge(workspaceId, input.document_ids ?? [], agent.owner_user_id || agent.created_by);
   const brief = attached.length ? `${input.brief}\n\nAttached knowledge:\n${attached.map((document) => `- ${document.title}`).join("\n")}` : input.brief;
   const row = {
     workspace_id: workspaceId,
