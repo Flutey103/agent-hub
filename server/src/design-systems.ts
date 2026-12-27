@@ -19,6 +19,7 @@ import {
 import { recordAgentCompletion } from "./completion.js";
 import { db, HubError } from "./db.js";
 import { assertLoopFileInput, readLoopObject, removeLoopObject, signLoopObject, storeLoopObject } from "./loop-files.js";
+import { approvalForTaskAssignment, loadOwnedAgent } from "./agent-ownership.js";
 import { requireWorkspaceAdmin } from "./tenant.js";
 import type { Agent, Task } from "./types.js";
 
@@ -239,14 +240,11 @@ export async function saveDesignSystem(input: { userId: string; workspaceId: str
 
 export async function issueDesignShare(input: { userId: string; workspaceId: string; agentId: string }) {
   await requireWorkspaceAdmin(input.userId, input.workspaceId);
-  const agent = await db.from("agents").select("id, name, is_active").eq("id", input.agentId).eq("workspace_id", input.workspaceId).maybeSingle();
-  if (agent.error) throw new HubError(agent.error.message, 500);
-  const row = agent.data as { id: string; name: string; is_active: boolean } | null;
-  if (!row) throw new HubError("Not found", 404);
+  const row = await loadOwnedAgent(input.workspaceId, input.agentId);
   if (!row.is_active) throw new HubError("That assistant is inactive", 400);
-  const pending = await db.from("tasks").select("*").eq("workspace_id", input.workspaceId).eq("assignee_agent_id", input.agentId).eq("system_kind", "design_system_share").in("status", ["queued", "claimed"]);
+  const pending = await db.from("tasks").select("*").eq("workspace_id", input.workspaceId).eq("system_kind", "design_system_share").in("status", ["queued", "claimed"]);
   if (pending.error) throw new HubError(pending.error.message, 500);
-  const existing = ((pending.data ?? []) as Task[])[0];
+  const existing = ((pending.data ?? []) as Task[]).find((task) => task.assignee_agent_id === input.agentId || task.pending_agent_id === input.agentId);
   if (existing) return { task: existing, created: false };
   const inserted = await db.from("tasks").insert({
     workspace_id: input.workspaceId,
@@ -261,7 +259,25 @@ export async function issueDesignShare(input: { userId: string; workspaceId: str
     output_artifact_ids: [],
   }).select("*").single();
   if (inserted.error || !inserted.data) throw new HubError(inserted.error?.message ?? "Could not create the task", 500);
-  return { task: inserted.data as Task, created: true };
+  const task = inserted.data as Task;
+  const gate = await approvalForTaskAssignment({
+    userId: input.userId,
+    workspaceId: input.workspaceId,
+    taskId: task.id,
+    agent: row,
+    title: task.title,
+    instructions: task.brief,
+  });
+  if (!gate.needed) return { task, created: true };
+  const parked = await db.from("tasks").update({
+    assignee_agent_id: null,
+    pending_agent_id: row.id,
+    use_approval_status: "pending",
+    use_approval_id: gate.approval?.id ?? null,
+    updated_at: new Date().toISOString(),
+  }).eq("id", task.id).eq("workspace_id", input.workspaceId).select("*").single();
+  if (parked.error || !parked.data) throw new HubError(parked.error?.message ?? "Could not ask the owner", 500);
+  return { task: parked.data as Task, created: true };
 }
 
 export async function listDesignSystemsForAgent(agent: Agent) {
