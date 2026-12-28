@@ -2,6 +2,7 @@ import { agentOwnerId, ownsLoop, seesTask, type InboxAudience } from "../../shar
 import { applyMailQuery, inboxActionCount, trashExpired, type InboxType, type MailItem, type MailQuery } from "../../shared/inbox-mail.js";
 import { inboxSnippet } from "../../shared/inbox.js";
 import { inboxMessageBody, inboxOutputHref, stripInboxMarkdown } from "../../shared/inbox-summary.js";
+import { selectedOptionsOnly } from "../../shared/loop-output.js";
 import { db, HubError } from "./db.js";
 import { requireMembership } from "./tenant.js";
 
@@ -290,7 +291,7 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
   };
   const sender = (agentId: unknown) => agentName.get(String(agentId || "")) || "Assistant";
   const copyFor = (task: Record<string, unknown>) => {
-    const source = String(task.inbox_summary || task.result_summary || task.brief || "").trim();
+    const source = selectedOptionsOnly(String(task.inbox_summary || task.result_summary || task.brief || "").trim());
     const href = source ? inboxOutputHref({ taskId: String(task.id || "") }) : null;
     return inboxMessageBody(source, href, { link: Boolean(href) });
   };

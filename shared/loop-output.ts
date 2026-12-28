@@ -382,15 +382,29 @@ function withVote(text: string, vote: VoteHandoff | null | undefined): string {
   return `${text}\n\n${head}\n${lines.join("\n")}`
 }
 
-export function formatPrevious(output: PreviousOutput): string {
+/** Completion notes name the winner and leave losing scores off the page. */
+function withCompletionVote(text: string, vote: VoteHandoff | null | undefined): string {
+  if (!vote?.winner_label) return text
+  return `${text}\n\nVote result: ${vote.winner_label} was selected.`
+}
+
+function selectedCompletionOutput(output: PreviousOutput): PreviousOutput {
+  return {
+    ...output,
+    image_selects: (output.image_selects ?? []).filter((item) => item.selected === true),
+  }
+}
+
+export function formatPrevious(output: PreviousOutput, options?: { completion?: boolean }): string {
+  const vote = options?.completion ? withCompletionVote : withVote
   if (output.kind === "image_selects") {
-    const rows = output.image_selects ?? []
-    if (!rows.length) return withVote("Previous output: no image selects were approved.", output.vote)
-    return withVote(`Previous output: the approved image selects. Use only these full-size images.\n${rows.map((item) => `- ${item.text}\n  Image: ${item.url}${item.comment ? `\n  Comment: ${item.comment}` : ""}`).join("\n")}`, output.vote)
+    const rows = options?.completion ? (output.image_selects ?? []).filter((item) => item.selected === true) : (output.image_selects ?? [])
+    if (!rows.length) return vote("Previous output: no image selects were approved.", output.vote)
+    return vote(`Previous output: the approved image selects. Use only these full-size images.\n${rows.map((item) => `- ${item.text}\n  Image: ${item.url}${item.comment ? `\n  Comment: ${item.comment}` : ""}`).join("\n")}`, output.vote)
   }
   if (output.kind === "emails") {
     if (!output.emails.length) return "Previous output: no email drafts were approved."
-    return withVote(`Previous output: the approved email drafts. Send each one from your own Gmail or Outlook account. Use this text exactly. Agent Hub does not send email.\n${output.emails.map((draft) => {
+    return vote(`Previous output: the approved email drafts. Send each one from your own Gmail or Outlook account. Use this text exactly. Agent Hub does not send email.\n${output.emails.map((draft) => {
       const lines = [`- To: ${draft.to_name} <${draft.to_email}>`, `  Subject: ${draft.subject}`]
       if (draft.cc.length) lines.push(`  Cc: ${draft.cc.map((item) => item.name ? `${item.name} <${item.email}>` : item.email).join(", ")}`)
       if (draft.in_reply_to) lines.push(`  Thread: ${draft.in_reply_to}`)
@@ -400,8 +414,8 @@ export function formatPrevious(output: PreviousOutput): string {
     }).join("\n\n")}`, output.vote)
   }
   if (output.kind === "contacts") {
-    if (!output.contacts.length) return withVote("Previous output: no contacts were accepted.", output.vote)
-    return withVote(`Previous output: the accepted contacts.\n${output.contacts.map((contact) => {
+    if (!output.contacts.length) return vote("Previous output: no contacts were accepted.", output.vote)
+    return vote(`Previous output: the accepted contacts.\n${output.contacts.map((contact) => {
       const who = [contact.company, contact.role].filter(Boolean).join(" · ")
       const lines = [`- ${contact.name} <${contact.email}>${who ? ` · ${who}` : ""}`]
       if (contact.fit_reason) lines.push(`  Fit: ${contact.fit_reason}`)
@@ -412,8 +426,8 @@ export function formatPrevious(output: PreviousOutput): string {
     }).join("\n")}`, output.vote)
   }
   if (output.kind === "checklist") {
-    if (!output.items.length) return withVote("Previous output: no items were picked.", output.vote)
-    return withVote(`Previous output: the picked checklist items.\n${output.items.map((item) => {
+    if (!output.items.length) return vote("Previous output: no items were picked.", output.vote)
+    return vote(`Previous output: the picked checklist items.\n${output.items.map((item) => {
       const line = `- ${item.title}${item.body ? `: ${item.body}` : ""}${item.note ? ` (${item.note})` : ""}`
       const images = (item.images ?? []).map((image) => `  Image: ${image.url}${image.alt ? ` | ${image.alt}` : ""}`).join("\n")
       return images ? `${line}\n${images}` : line
@@ -423,6 +437,27 @@ export function formatPrevious(output: PreviousOutput): string {
   const names = output.files.map((file) => file.name).join(", ")
   const summary = output.text ? `\n${output.text}` : ""
   return `Previous output: ${names || "no file"}.${summary}`
+}
+
+/** Loop completion follow-up copy. Selected or winning options only. */
+export function formatCompletionSelection(output: PreviousOutput): string {
+  return formatPrevious(selectedCompletionOutput(output), { completion: true })
+}
+
+/**
+ * Drop losing vote-score lines from a stored completion note.
+ * Keeps the winner line so older deliveries match the selected-only rule.
+ */
+export function selectedOptionsOnly(text: string): string {
+  const winner = /Vote result: (.+) was selected\./.exec(text)?.[1]
+  if (!winner) return text
+  return text
+    .split("\n")
+    .filter((line) => {
+      const score = /^- (.+): \d+\s*$/.exec(line.trim())
+      return !score || score[1] === winner
+    })
+    .join("\n")
 }
 
 export function parseCsv(text: string): string[][] {

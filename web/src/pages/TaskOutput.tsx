@@ -7,6 +7,7 @@ import { productName } from "../../../shared/brand"
 import { CollapsibleBlock } from "@/components/collapsible-text"
 import { InboxAttachments, type InboxChecklistItem } from "@/components/inbox-attachments"
 import { InboxMarkdown } from "@/components/inbox-markdown"
+import { selectedOptionsOnly } from "../../../shared/loop-output"
 import { type OutputFileLink } from "@/components/output-files"
 import { type ReviewImageSelect } from "@/components/image-select-review"
 import { Button } from "@/components/ui/button"
@@ -99,8 +100,8 @@ export default function TaskOutputPage() {
           <h1 className="text-lg font-semibold">{output.title}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{timeAgo(output.at)}</p>
           <div className="mt-4">
-            <CollapsibleBlock source={output.output}>
-              <InboxMarkdown source={output.output} />
+            <CollapsibleBlock source={selectedOptionsOnly(output.output)}>
+              <InboxMarkdown source={selectedOptionsOnly(output.output)} />
             </CollapsibleBlock>
           </div>
           <InboxAttachments files={output.files} imageSelects={output.image_selects} checklist={output.checklist} />
