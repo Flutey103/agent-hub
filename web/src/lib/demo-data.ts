@@ -1131,7 +1131,7 @@ export const demoTasks: Task[] = [
     review_by_capability: null,
     input_artifact_ids: [],
     output_artifact_ids: [],
-    result_summary: "Previous output: the approved image selects. Use only these full-size images.\n- Robotic surgery is no longer a one platform room.\n\nVote result: Hugo clearance post was selected.\n- Hugo clearance post: 4\n- Laparoscopic simulation post: 2\n- Short reminder post: 0",
+    result_summary: "Previous output: the approved image selects. Use only these full-size images.\n- Robotic surgery is no longer a one platform room.\n\nVote result: Hugo clearance post was selected.",
     system_kind: "loop_delivery",
     completed_by_agent_id: "agent-claude",
     expected_output: "image_selects",
@@ -1692,11 +1692,9 @@ export function demoInboxOutput(taskId: string): {
     ],
     image_selects: [
       { id: "img-reviewed-hero", text: demoLaunchPostHugo, url: demoChecklistImage, alt: "Clinic note post", comment: null, status: "approved", selected: true },
-      { id: "img-reviewed-hold", text: demoLaunchPostSim, url: demoChecklistImageAlt, alt: "Pricing hold post", comment: "Hold this one until the public price is confirmed.", status: "approved", selected: false },
     ],
     checklist: [
       { id: "check-reviewed-clinic", title: "Publish the clinic note", body: "Short post for the newsletter. Lead with the Friday clinic hours, name the source note, and keep the public price at $29. Do not mention the early-access offer. The newsletter goes out Monday morning, so the copy should stand alone if a reader never opens the research pack. Include the booking link and the one-line reminder that Thursday office hours are unchanged.", note: null, selected: true, images: [{ url: demoChecklistImage, alt: "Clinic note visual" }, { url: demoChecklistImageAlt, alt: "Clinic note, second frame" }] },
-      { id: "check-reviewed-vendor", title: "Skip the vendor recap", body: "Nothing new this week.", note: null, selected: false, images: [{ url: demoChecklistImage, alt: "Vendor recap visual" }] },
     ],
   }
 }

@@ -1,5 +1,5 @@
 import { isListKind } from "../../shared/list-select.js";
-import { asKind, formatPrevious } from "../../shared/loop-output.js";
+import { asKind, formatCompletionSelection, formatPrevious, selectedOptionsOnly } from "../../shared/loop-output.js";
 import { db, HubError } from "./db.js";
 import { voteHandoffForTask } from "./list-vote.js";
 import { signedImagesByItem } from "./checklist-images.js";
@@ -49,8 +49,10 @@ export async function readTaskOutput(userId: string, workspaceId: string, taskId
   const found = await db.from("tasks").select("*").eq("id", taskId).eq("workspace_id", workspaceId).maybeSingle();
   if (found.error) throw new HubError(found.error.message, 500);
   const task = found.data as (Task & { title?: string; result_summary?: string | null; brief?: string | null; status?: string; updated_at?: string | null; created_at?: string | null; completed_at?: string | null; loop_run_id?: string | null; stage_index?: number | null; created_by?: string | null; assignee_agent_id?: string | null; completed_by_agent_id?: string | null }) | null;
-  const selection = task ? await selectionText(task) : "";
-  const output = [String(task?.result_summary || task?.brief || "").trim(), selection].filter(Boolean).join("\n\n");
+  const completion = task?.system_kind === "loop_delivery";
+  const selection = task ? await selectionText(task, completion) : "";
+  const written = String(task?.result_summary || task?.brief || "").trim();
+  const output = [completion ? selectedOptionsOnly(written) : written, selection].filter(Boolean).join("\n\n");
   if (!task || !output) throw new HubError("Not found", 404);
   let loopName: string | null = null;
   if (task.loop_run_id) {
@@ -72,12 +74,20 @@ export async function readTaskOutput(userId: string, workspaceId: string, taskId
     at: task.completed_at || task.updated_at || task.created_at || new Date(0).toISOString(),
     can_request_rework: await taskReworkAllowed(userId, workspaceId, task),
     files: await filesForOutput(workspaceId, task.id, runId),
-    image_selects: await imageSelectsForOutput(workspaceId, task.id, runId),
-    checklist: await checklistForOutput(workspaceId, task.id, runId),
+    image_selects: selectedOnly(await imageSelectsForOutput(workspaceId, task.id, runId), completion),
+    checklist: selectedChecklist(await checklistForOutput(workspaceId, task.id, runId), completion),
   };
 }
 
-async function selectionText(task: Task): Promise<string> {
+function selectedOnly<T extends { selected?: boolean | null }>(rows: T[], completion: boolean): T[] {
+  return completion ? rows.filter((row) => row.selected === true) : rows;
+}
+
+function selectedChecklist(rows: OutputChecklistItem[], completion: boolean): OutputChecklistItem[] {
+  return completion ? rows.filter((row) => row.selected === true) : rows;
+}
+
+async function selectionText(task: Task, completion = false): Promise<string> {
   const source = isListKind(asKind(task.expected_output))
     ? task
     : task.parent_task_id
@@ -92,11 +102,12 @@ async function selectionText(task: Task): Promise<string> {
     const rows = ((items.data ?? []) as { title: string; body: string; edited_title?: string | null; edited_body?: string | null; note?: string | null; selected?: boolean | null; round: number }[]);
     const round = rows.reduce((max, row) => Math.max(max, row.round), 0);
     const picked = rows.filter((row) => row.round === round && row.selected === true).map((row) => ({ title: row.edited_title?.trim() || row.title, body: row.edited_body?.trim() || row.body, note: row.note ?? null }));
-    return formatPrevious({ kind, text: listTask.result_summary, files: [], items: picked, contacts: [], emails: [], vote });
+    const previous = { kind, text: listTask.result_summary, files: [], items: picked, contacts: [], emails: [], vote };
+    return completion ? formatCompletionSelection(previous) : formatPrevious(previous);
   }
   if (kind === "contacts") {
     const rows = await listTaskContacts(listTask.workspace_id, listTask.id);
-    return formatPrevious({
+    const previous = {
       kind,
       text: listTask.result_summary,
       files: [],
@@ -104,15 +115,21 @@ async function selectionText(task: Task): Promise<string> {
       contacts: rows.filter((row) => row.decision === "accepted").map((row) => ({ id: row.id, name: row.name, email: row.email, company: row.company, role: row.role, url: row.url, about: row.about, fit_reason: row.fit_reason, sources: row.sources, outcome: row.outcome, outcome_note: row.outcome_note })),
       emails: [],
       vote,
-    });
+    };
+    return completion ? formatCompletionSelection(previous) : formatPrevious(previous);
   }
   if (kind === "emails") {
     const emails = await listTaskEmails(listTask.workspace_id, listTask.id);
-    return formatPrevious({ kind, text: listTask.result_summary, files: [], items: [], contacts: [], emails: emails.filter((row) => row.status === "approved" || row.status === "sent" || row.status === "failed"), vote });
+    const previous = { kind, text: listTask.result_summary, files: [], items: [], contacts: [], emails: emails.filter((row) => row.status === "approved" || row.status === "sent" || row.status === "failed"), vote };
+    return completion ? formatCompletionSelection(previous) : formatPrevious(previous);
   }
   if (kind === "image_selects") {
     const imageSelects = await listTaskImageSelects(listTask.workspace_id, listTask.id);
-    return formatPrevious({ kind, text: listTask.result_summary, files: [], items: [], contacts: [], emails: [], vote, image_selects: imageSelects.filter((row) => row.status === "approved" || row.selected).map((row) => ({ ...row, selected: true })) });
+    const chosen = completion
+      ? imageSelects.filter((row) => row.selected)
+      : imageSelects.filter((row) => row.status === "approved" || row.selected);
+    const previous = { kind, text: listTask.result_summary, files: [], items: [], contacts: [], emails: [], vote, image_selects: chosen.map((row) => ({ ...row, selected: true })) };
+    return completion ? formatCompletionSelection(previous) : formatPrevious(previous);
   }
   return "";
 }

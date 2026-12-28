@@ -25,6 +25,7 @@ import { InboxMarkdown } from "@/components/inbox-markdown"
 import { type OutputFileLink } from "@/components/output-files"
 import { MarkdownView } from "@/components/markdown-view"
 import { displayInboxBody } from "../../../shared/inbox-summary"
+import { selectedOptionsOnly } from "../../../shared/loop-output"
 import { inboxBackAction, inboxMessageKey, inboxMessagePath, inboxOpenMode } from "../../../shared/inbox-route"
 import { lineDiff } from "../../../shared/knowledge"
 import { useAgents, useOpenApprovals, usePendingKnowledge, useServiceNotices, useTasks } from "@/lib/queries"
@@ -194,7 +195,8 @@ export default function InboxPage() {
     }
     for (const task of deliveries) {
       const who = person(task.completed_by_agent_id ?? task.assignee_agent_id, "Your assistant")
-      rows.push(row(`delivery:${task.id}`, "message", task.title, who, task.result_summary || task.brief, task.updated_at || task.created_at, false, task.result_summary || task.brief))
+      const note = selectedOptionsOnly(task.result_summary || task.brief || "")
+      rows.push(row(`delivery:${task.id}`, "message", task.title, who, note, task.updated_at || task.created_at, false, note))
     }
     return rows
   }, [agents.data, deliveries])
@@ -850,8 +852,8 @@ function LoopMail({
         Done by {agentName}
       </p>
       <div className="mt-3">
-        <CollapsibleBlock source={displayInboxBody(task.result_summary?.trim() || task.brief)}>
-          <InboxMarkdown source={displayInboxBody(task.result_summary?.trim() || task.brief)} />
+        <CollapsibleBlock source={displayInboxBody(selectedOptionsOnly(task.result_summary?.trim() || task.brief || ""))}>
+          <InboxMarkdown source={displayInboxBody(selectedOptionsOnly(task.result_summary?.trim() || task.brief || ""))} />
         </CollapsibleBlock>
       </div>
       <InboxAttachments files={output.data?.files} imageSelects={output.data?.image_selects} checklist={output.data?.checklist} />

@@ -12,7 +12,7 @@ import { DOCX_TYPE, assertLoopFileInput, docxPreview, signLoopObjects, storeLoop
 import { acceptedContactsForRun, assertContactsDecided, listTaskContacts } from "./loop-contacts.js";
 import { approvedEmailsForRun, assertEmailsDecided, listTaskEmails, presentEmailRow } from "./loop-emails.js";
 import { assertImageSelectsApproved, imageSelectsForRun, listImageSelectsForTasks, listTaskImageSelects } from "./loop-image-selects.js";
-import { BRIEF_MIN, CHECKLIST_HARD_CAP, OUTPUT_EXPECTATION, asKind, formatPrevious, missingOutputMessage, normalizeSpec, withCurrentImageSelectBrief, type OutputKind, type OutputSpec, type PreviousOutput } from "../../shared/loop-output.js";
+import { BRIEF_MIN, CHECKLIST_HARD_CAP, OUTPUT_EXPECTATION, asKind, formatCompletionSelection, formatPrevious, missingOutputMessage, normalizeSpec, selectedOptionsOnly, withCurrentImageSelectBrief, type OutputKind, type OutputSpec, type PreviousOutput } from "../../shared/loop-output.js";
 import { assertSingleSelection, assertVoteDecided, pickForTask, voteHandoffForTask, voteItemsFromRows, voteViewsForApprovals } from "./list-vote.js";
 import { isListKind } from "../../shared/list-select.js";
 import { fileLoopStepDocument } from "./document-folders.js";
@@ -763,7 +763,7 @@ export async function deliverFinishedRun(loop: Loop, run: LoopRun, taskId: strin
   const summary = finished?.result_summary?.trim() || "";
   const selection = finished ? await selectionNote(finished) : "";
   const inboxSummary = (finished as { inbox_summary?: string | null } | null)?.inbox_summary?.trim() || null;
-  const outcome = [summary || "The last step did not leave a written summary. The files are attached.", selection].filter(Boolean).join("\n\n");
+  const outcome = selectedOptionsOnly([summary || "The last step did not leave a written summary. The files are attached.", selection].filter(Boolean).join("\n\n"));
   const title = status === "done" ? `${loop.name}: finished` : `${loop.name}: stopped`;
   const opening = status === "done"
     ? `I finished ${loop.name}. Here is what came out of it.`
@@ -968,7 +968,7 @@ async function previousOutput(task: Task): Promise<PreviousOutput> {
   }
   if (kind === "image_selects") {
     const imageSelects = await listTaskImageSelects(task.workspace_id, task.id);
-    return { kind, text: task.result_summary, files: [], items: [], contacts: [], emails: [], vote, image_selects: imageSelects.filter((row) => row.status === "approved").map((row) => ({ ...row, selected: true })) };
+    return { kind, text: task.result_summary, files: [], items: [], contacts: [], emails: [], vote, image_selects: imageSelects.filter((row) => row.selected).map((row) => ({ ...row, selected: true })) };
   }
   if (kind === "checklist") {
     const items = await cached(`checklist:${task.workspace_id}:${task.id}`, async () => db.from("loop_checklist_items").select("id, title, body, edited_title, edited_body, note, selected, round").eq("task_id", task.id).eq("workspace_id", task.workspace_id));
@@ -1894,7 +1894,7 @@ async function selectionNote(task: Task): Promise<string> {
   if (!source) return "";
   const previous = await previousOutput(source);
   if (!isListKind(previous.kind)) return "";
-  return formatPrevious(previous);
+  return formatCompletionSelection(previous);
 }
 
 async function latestListTask(task: Task): Promise<Task | null> {

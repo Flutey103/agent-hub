@@ -48,13 +48,13 @@ test("a finished review delivery includes image selects, checklist images, and d
     assert.equal(output.files.length, 1);
     assert.equal(output.files[0]?.name, "launch-brief.pdf");
     assert.match(output.files[0]?.url ?? "", /launch-brief\.pdf/);
-    assert.equal(output.image_selects.length, 2);
-    assert.equal(output.image_selects.some((item) => item.id === "img-old"), false);
+    assert.equal(output.image_selects.length, 1);
+    assert.equal(output.image_selects.some((item) => item.id === "img-old" || item.id === "img-skip"), false);
     assert.equal(output.image_selects.find((item) => item.id === "img-keep")?.selected, true);
-    assert.equal(output.image_selects.find((item) => item.id === "img-skip")?.selected, false);
-    assert.match(output.image_selects[0]?.url ?? "", /keep\.png|skip\.png/);
-    assert.equal(output.checklist.length, 2);
+    assert.match(output.image_selects[0]?.url ?? "", /keep\.png/);
+    assert.equal(output.checklist.length, 1);
     assert.equal(output.checklist.find((item) => item.id === "item-keep")?.selected, true);
+    assert.equal(output.checklist.some((item) => item.id === "item-skip"), false);
     assert.equal(output.checklist.find((item) => item.id === "item-keep")?.images[0]?.alt, "Clinic visual");
     assert.match(output.checklist.find((item) => item.id === "item-keep")?.images[0]?.url ?? "", /clinic\.png/);
 
@@ -65,6 +65,7 @@ test("a finished review delivery includes image selects, checklist images, and d
     assert.match(inbox, /image_selects/);
     assert.match(inbox, /CollapsibleBlock/);
     assert.match(attachments, /Included/);
+    assert.doesNotMatch(attachments, /Not included/);
     assert.match(attachments, /ChecklistThumbs/);
     assert.match(attachments, /CollapsibleText/);
     assert.match(files, /Download/);
