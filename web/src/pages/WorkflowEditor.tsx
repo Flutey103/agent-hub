@@ -180,6 +180,8 @@ export default function WorkflowEditorPage() {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [openSteps, setOpenSteps] = useState<Set<number>>(() => new Set([0]))
   const [invalidSteps, setInvalidSteps] = useState<number[]>([])
+  const [runsLimit, setRunsLimit] = useState(10)
+  const [loadingMoreRuns, setLoadingMoreRuns] = useState(false)
 
   const designSystems = useDesignSystems()
   const folderQuery = useQuery({
@@ -188,24 +190,36 @@ export default function WorkflowEditorPage() {
     queryFn: () => serverSend<{ folders: { id: string; name: string; kind: string; parent_id: string | null }[] }>("GET", `/workspaces/${workspaceId}/document-folders`),
   })
   const detail = useQuery({
-    queryKey: ["loop-detail", workspaceId, id, demo],
+    queryKey: ["loop-detail", workspaceId, id, demo, runsLimit],
     enabled: Boolean(id) && !demo,
-    refetchOnMount: "always",
-    queryFn: () =>
-      serverSend<{
-        loop: { name: string; is_active?: boolean; design_system_id?: string | null; overlap_policy?: "wait" | "stack"; max_queued?: number; schedule_kind?: LoopSchedule["kind"]; schedule_interval?: number | null; schedule_time?: string | null; schedule_days?: number[] | null; schedule_timezone?: string | null; cron?: string | null }
+    placeholderData: (previous) => (previous?.loop?.id === id ? previous : undefined),
+    queryFn: () => {
+      const params = new URLSearchParams({ runs_limit: String(runsLimit) })
+      const run = searchParams.get("run")
+      if (run) params.set("run", run)
+      return serverSend<{
+        loop: { id?: string; name: string; is_active?: boolean; design_system_id?: string | null; overlap_policy?: "wait" | "stack"; max_queued?: number; schedule_kind?: LoopSchedule["kind"]; schedule_interval?: number | null; schedule_time?: string | null; schedule_days?: number[] | null; schedule_timezone?: string | null; cron?: string | null }
         steps: DraftStep[]
         runs: { id: string; status: string; current_stage: number; started_at: string; completed_at?: string | null; waiting_on?: string | null }[]
+        runs_has_more?: boolean
         approvals: DetailApproval[]
         files: DetailFile[]
         tasks: DetailTask[]
         reworks: { id: string; loop_run_id: string; step_position: number; note: string }[]
         spawned?: { id: string; title: string; status: string; source_loop_run_id: string | null }[]
-      }>("GET", `/workspaces/${workspaceId}/loops/${id}`),
+      }>("GET", `/workspaces/${workspaceId}/loops/${id}?${params}`)
+    },
   })
 
   const sampleLoop = demo ? demoLoops.find((item) => item.id === id) : undefined
   const sample = Boolean(sampleLoop)
+  useEffect(() => {
+    setRunsLimit(10)
+    setLoadingMoreRuns(false)
+  }, [id])
+  useEffect(() => {
+    if (detail.fetchStatus !== "fetching") setLoadingMoreRuns(false)
+  }, [detail.fetchStatus])
   useEffect(() => {
     if (loaded || creating) return
     if (sample) {
@@ -218,7 +232,7 @@ export default function WorkflowEditorPage() {
       setLoaded(true)
       return
     }
-    if (!detail.isFetchedAfterMount || !detail.data) return
+    if (!detail.data) return
     if (detail.data) {
       setName(detail.data.loop.name)
       setDesignSystemId(detail.data.loop.design_system_id ?? null)
@@ -236,7 +250,7 @@ export default function WorkflowEditorPage() {
       }
       setLoaded(true)
     }
-  }, [agentsQuery.data, creating, detail.data, detail.isFetchedAfterMount, id, loaded, sample, sampleLoop, searchParams])
+  }, [agentsQuery.data, creating, detail.data, id, loaded, sample, sampleLoop, searchParams])
 
   useEffect(() => {
     if (scheduleReady || creating) return
@@ -250,14 +264,14 @@ export default function WorkflowEditorPage() {
       setScheduleReady(true)
       return
     }
-    if (!detail.isFetchedAfterMount || !detail.data?.loop) return
+    if (!detail.data?.loop) return
     if (detail.data?.loop) {
       setSchedule(scheduleOf(detail.data.loop))
       setOverlap(detail.data.loop.overlap_policy ?? "wait")
       setMaxQueued(detail.data.loop.max_queued ?? 5)
       setScheduleReady(true)
     }
-  }, [creating, detail.data, detail.isFetchedAfterMount, id, sample, scheduleReady])
+  }, [creating, detail.data, id, sample, scheduleReady])
 
   function pageSnapshot() {
     return JSON.stringify({
@@ -511,8 +525,8 @@ export default function WorkflowEditorPage() {
     }
   }
 
-  if (!demo && (detail.isLoading || (Boolean(id) && !detail.isFetchedAfterMount && !detail.error))) return <LoadingBlock />
-  if (!demo && detail.error) return <ErrorText message={detail.error.message} />
+  if (!demo && !detail.data && !detail.error) return <LoadingBlock />
+  if (!demo && detail.error && !detail.data) return <ErrorText message={detail.error.message} />
 
   function setReturn(index: number, kind: OutputKind) {
     setSteps((current) => current.map((step, item) => (item === index ? {
@@ -711,6 +725,13 @@ export default function WorkflowEditorPage() {
           taskPath={paths.task}
           filePath={paths.loopFile}
           initialOpenId={searchParams.get("run")}
+          hasMoreRemote={!sample && Boolean(detail.data?.runs_has_more)}
+          loadingMore={loadingMoreRuns}
+          onLoadMoreRemote={() => {
+            if (sample || loadingMoreRuns) return
+            setLoadingMoreRuns(true)
+            setRunsLimit((count) => count + 10)
+          }}
           onRework={(runId, stepPosition) => {
             if (sample) {
               toast("Sample rework", { description: "This reopens the step for the assistant who just finished it." })

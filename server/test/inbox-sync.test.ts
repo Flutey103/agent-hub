@@ -110,7 +110,8 @@ test("listing and the summary can run together on an empty inbox", async () => {
     assert.equal(await inboxUnreadCount(USER, WS), 4);
     const shell = readFileSync(new URL("../../web/src/components/app-shell.tsx", import.meta.url), "utf8");
     assert.match(shell, /\$\{count\} unread/);
-    assert.match(shell, /refetchOnWindowFocus: "always"/);
+    assert.match(shell, /refetchOnWindowFocus: true/);
+    assert.equal(shell.includes("useTasks"), false);
     assert.match(shell, /document\.title = needsYou > 0/);
   } finally {
     setDbForTests(null);

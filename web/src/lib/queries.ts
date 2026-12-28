@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { useEffect } from "react"
+import { useEffect, useRef } from "react"
+import { REALTIME_INVALIDATE_MS } from "../../../shared/live-refresh"
 import { demoActivity, demoAgents, demoApprovals, demoArtifacts, demoBoardEvents, demoBoardFiles, demoBoardTasks, demoCapabilitySnapshots, demoCheckIns, demoDesignSystems, demoFacts, demoFileComments, demoKnowledgeAssociations, demoKnowledgeBodies, demoKnowledgeDocuments, demoLoopSteps, demoLoops, demoMembers, demoNotes, demoReworks, demoRuns, demoServiceEvents, demoServiceNotices, demoSystemTasks, demoTaskContacts, demoTasks, demoToolCalls, demoUseApprovals } from "./demo-data"
 import type { ApprovalView } from "../../../shared/approval-display"
 import { serverSend } from "./api"
@@ -368,7 +369,7 @@ export function useLoops() {
   const { workspaceId, demo } = useWorkspace()
   return useQuery({
     queryKey: ["loops", workspaceId, demo],
-    refetchOnMount: "always",
+    refetchOnMount: true,
     queryFn: () =>
       demo
         ? inDemoWorkspace(workspaceId)
@@ -446,7 +447,7 @@ export function useLoopSteps() {
   const { workspaceId, demo } = useWorkspace()
   return useQuery({
     queryKey: ["loop-steps", workspaceId, demo],
-    refetchOnMount: "always",
+    refetchOnMount: true,
     queryFn: () =>
       demo
         ? inDemoWorkspace(workspaceId)
@@ -462,7 +463,7 @@ export function useLoopRuns() {
   const { workspaceId, demo } = useWorkspace()
   return useQuery({
     queryKey: ["loop_runs", workspaceId, demo],
-    refetchOnMount: "always",
+    refetchOnMount: true,
     queryFn: () =>
       demo
         ? inDemoWorkspace(workspaceId)
@@ -561,54 +562,63 @@ export function useReworkHistory() {
 export function useRealtime() {
   const qc = useQueryClient()
   const { workspaceId, demo } = useWorkspace()
+  const pending = useRef(new Set<string>())
+  const timer = useRef<number | null>(null)
   useEffect(() => {
     if (demo) return
+    const flush = () => {
+      timer.current = null
+      const keys = [...pending.current]
+      pending.current.clear()
+      for (const key of keys) void qc.invalidateQueries({ queryKey: [key] })
+    }
+    const invalidate = (...keys: string[]) => {
+      for (const key of keys) pending.current.add(key)
+      if (timer.current != null) return
+      timer.current = window.setTimeout(flush, REALTIME_INVALIDATE_MS)
+    }
     const channel = supabase
       .channel(`hub-${workspaceId}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "tasks", filter: `workspace_id=eq.${workspaceId}` }, () => {
-        void qc.invalidateQueries({ queryKey: ["tasks"] })
-        void qc.invalidateQueries({ queryKey: ["task"] })
-        void qc.invalidateQueries({ queryKey: ["loop_runs"] })
-        void qc.invalidateQueries({ queryKey: ["loop-approvals"] })
-        void qc.invalidateQueries({ queryKey: ["loop-steps"] })
+        invalidate("tasks", "task", "loop_runs", "loop-approvals", "loop-steps", "loop-detail", "inbox-summary")
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "loop_runs", filter: `workspace_id=eq.${workspaceId}` }, () => {
-        void qc.invalidateQueries({ queryKey: ["loop_runs"] })
-        void qc.invalidateQueries({ queryKey: ["tasks"] })
+        invalidate("loop_runs", "tasks", "loop-detail")
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "loop_approvals", filter: `workspace_id=eq.${workspaceId}` }, () => {
-        void qc.invalidateQueries({ queryKey: ["loop-approvals"] })
-        void qc.invalidateQueries({ queryKey: ["tasks"] })
+        invalidate("loop-approvals", "tasks", "loop-detail", "inbox-summary")
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "activity", filter: `workspace_id=eq.${workspaceId}` }, () => {
-        void qc.invalidateQueries({ queryKey: ["activity"] })
+        invalidate("activity")
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "artifacts", filter: `workspace_id=eq.${workspaceId}` }, () => {
-        void qc.invalidateQueries({ queryKey: ["artifacts"] })
+        invalidate("artifacts")
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "handoff_notes", filter: `workspace_id=eq.${workspaceId}` }, () => {
-        void qc.invalidateQueries({ queryKey: ["handoff"] })
+        invalidate("handoff")
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "facts", filter: `workspace_id=eq.${workspaceId}` }, () => {
-        void qc.invalidateQueries({ queryKey: ["facts"] })
+        invalidate("facts")
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "tool_calls", filter: `workspace_id=eq.${workspaceId}` }, () => {
-        void qc.invalidateQueries({ queryKey: ["tool_calls"] })
+        invalidate("tool_calls")
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "loops", filter: `workspace_id=eq.${workspaceId}` }, () => {
-        void qc.invalidateQueries({ queryKey: ["loops"] })
+        invalidate("loops", "loop-detail")
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "agents", filter: `workspace_id=eq.${workspaceId}` }, () => {
-        void qc.invalidateQueries({ queryKey: ["agents"] })
+        invalidate("agents")
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "board_tasks", filter: `workspace_id=eq.${workspaceId}` }, () => {
-        void qc.invalidateQueries({ queryKey: ["board"] })
+        invalidate("board")
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "board_task_events", filter: `workspace_id=eq.${workspaceId}` }, () => {
-        void qc.invalidateQueries({ queryKey: ["board-events"] })
+        invalidate("board-events")
       })
       .subscribe()
     return () => {
+      if (timer.current != null) window.clearTimeout(timer.current)
+      pending.current.clear()
       void supabase.removeChannel(channel)
     }
   }, [qc, workspaceId, demo])

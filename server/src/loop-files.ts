@@ -28,6 +28,7 @@ const ALLOWED_TYPES = new Set([
 type StorageDouble = {
   put(path: string, bytes: Uint8Array, contentType: string): Promise<void>;
   sign(path: string): Promise<string>;
+  signMany?(paths: string[]): Promise<(string | null)[]>;
   get?(path: string): Promise<Uint8Array | null>;
   remove?(path: string): Promise<void>;
 };
@@ -126,8 +127,43 @@ export async function signBucketObject(bucket: string, path: string): Promise<st
   return signed.data.signedUrl;
 }
 
+/** One storage subrequest for the whole bucket. Missing objects are omitted. */
+export async function signBucketObjects(bucket: string, paths: string[]): Promise<Map<string, string>> {
+  const unique = [...new Set(paths.map((path) => path.trim()).filter(Boolean))];
+  const signed = new Map<string, string>();
+  if (!unique.length) return signed;
+  if (testStorage) {
+    if (testStorage.signMany) {
+      const urls = await testStorage.signMany(unique);
+      unique.forEach((path, index) => {
+        const url = urls[index];
+        if (url) signed.set(path, url);
+      });
+      return signed;
+    }
+    for (const path of unique) {
+      try {
+        signed.set(path, await testStorage.sign(path));
+      } catch {
+        // A missing test object should not fail the rest of the page.
+      }
+    }
+    return signed;
+  }
+  const result = await db.storage.from(bucket).createSignedUrls(unique, SIGNED_URL_SECONDS);
+  if (result.error) throw new HubError(result.error.message, 500);
+  for (const row of result.data ?? []) {
+    if (row.path && row.signedUrl && !row.error) signed.set(row.path, row.signedUrl);
+  }
+  return signed;
+}
+
 export async function signLoopObject(path: string): Promise<string> {
   return signBucketObject(LOOP_FILE_BUCKET, path);
+}
+
+export async function signLoopObjects(paths: string[]): Promise<Map<string, string>> {
+  return signBucketObjects(LOOP_FILE_BUCKET, paths);
 }
 
 /** A URL the assistant can PUT raw image bytes to. The tool request itself stays small. */

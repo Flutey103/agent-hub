@@ -8,7 +8,7 @@ import { recordServiceEvent } from "./loop-service.js";
 import { db, HubError, must } from "./db.js";
 import { commentsForFiles } from "./file-comments.js";
 import { assertChecklistImageRoom, discardChecklistImages, prepareChecklistImages, signedImagesByItem, storePreparedImages, type ChecklistImageInput, type PreparedChecklistImage } from "./checklist-images.js";
-import { DOCX_TYPE, assertLoopFileInput, docxPreview, signLoopObject, storeLoopObject, textPreview } from "./loop-files.js";
+import { DOCX_TYPE, assertLoopFileInput, docxPreview, signLoopObjects, storeLoopObject, textPreview } from "./loop-files.js";
 import { acceptedContactsForRun, assertContactsDecided, listTaskContacts } from "./loop-contacts.js";
 import { approvedEmailsForRun, assertEmailsDecided, listTaskEmails, presentEmailRow } from "./loop-emails.js";
 import { assertImageSelectsApproved, imageSelectsForRun, listImageSelectsForTasks, listTaskImageSelects } from "./loop-image-selects.js";
@@ -1205,11 +1205,9 @@ export async function attachTaskFile(agent: Agent, input: { task_id: string; fil
 export async function listTaskFiles(workspaceId: string, taskId: string) {
   const files = await db.from("loop_files").select("id, name, content_type, size_bytes, storage_path").eq("workspace_id", workspaceId).eq("task_id", taskId);
   if (files.error) throw new HubError(files.error.message, 500);
-  const rows = [];
-  for (const file of (files.data ?? []) as { id: string; name: string; content_type: string; size_bytes: number; storage_path: string }[]) {
-    rows.push({ id: file.id, name: file.name, content_type: file.content_type, size_bytes: file.size_bytes, url: await signLoopObject(file.storage_path) });
-  }
-  return rows;
+  const listed = (files.data ?? []) as { id: string; name: string; content_type: string; size_bytes: number; storage_path: string }[];
+  const urls = await signLoopObjects(listed.map((file) => file.storage_path));
+  return listed.map((file) => ({ id: file.id, name: file.name, content_type: file.content_type, size_bytes: file.size_bytes, url: urls.get(file.storage_path) ?? "" }));
 }
 
 async function openAgentStep(
@@ -1458,63 +1456,87 @@ export async function saveLoopSteps(
   return { steps: steps.map((step) => ({ ...step, reviewer_ids: named.get(step.id) ?? [] })) };
 }
 
-export async function listLoopDetail(input: { userId: string; workspaceId: string; loopId: string }) {
-  await requireMembership(input.userId, input.workspaceId);
+const DEFAULT_RUNS_LIMIT = 10;
+const MAX_RUNS_LIMIT = 100;
+
+function clampRunsLimit(value: unknown): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return DEFAULT_RUNS_LIMIT;
+  return Math.min(MAX_RUNS_LIMIT, Math.max(1, Math.floor(parsed)));
+}
+
+export async function listLoopDetail(input: { userId: string; workspaceId: string; loopId: string; runsLimit?: number; runsOffset?: number; includeRunId?: string | null }) {
+  const membership = await requireMembership(input.userId, input.workspaceId);
   const loop = await db.from("loops").select("*").eq("id", input.loopId).eq("workspace_id", input.workspaceId).maybeSingle();
   if (loop.error) throw new HubError(loop.error.message, 500);
   if (!loop.data || (loop.data as Loop).archived_at) throw new HubError("Not found", 404);
-  const steps = await stepsFor(input.loopId, input.workspaceId);
-  const runs = await db.from("loop_runs").select("*").eq("loop_id", input.loopId).eq("workspace_id", input.workspaceId).order("started_at", { ascending: false }).limit(100);
+  const runsLimit = clampRunsLimit(input.runsLimit);
+  const runsOffset = Math.max(0, Math.floor(Number(input.runsOffset) || 0));
+  const [steps, runs, namedReviewers, agentRows, loopOwner] = await Promise.all([
+    stepsFor(input.loopId, input.workspaceId),
+    db.from("loop_runs").select("*").eq("loop_id", input.loopId).eq("workspace_id", input.workspaceId).order("started_at", { ascending: false }).range(runsOffset, runsOffset + runsLimit),
+    reviewersByStep(input.workspaceId, input.loopId),
+    db.from("agents").select("id, owner_user_id, created_by").eq("workspace_id", input.workspaceId),
+    workspaceOwnerId(input.workspaceId),
+  ]);
   if (runs.error) throw new HubError(runs.error.message, 500);
-  const runIds = ((runs.data ?? []) as LoopRun[]).map((run) => run.id);
-  const approvals = runIds.length
-    ? await db.from("loop_approvals").select("*").eq("workspace_id", input.workspaceId).in("loop_run_id", runIds).order("created_at")
-    : { data: [], error: null };
-  if (approvals.error) throw new HubError(approvals.error.message, 500);
-  const files = runIds.length
-    ? await db.from("loop_files").select("*").eq("workspace_id", input.workspaceId).in("loop_run_id", runIds).order("created_at")
-    : { data: [], error: null };
-  if (files.error) throw new HubError(files.error.message, 500);
-  const tasks = runIds.length
-    ? await db.from("tasks").select("id, title, status, stage_index, result_summary, assignee_agent_id, loop_run_id, completed_at, expected_output, last_release_reason").eq("workspace_id", input.workspaceId).in("loop_run_id", runIds)
-    : { data: [], error: null };
-  if (tasks.error) throw new HubError(tasks.error.message, 500);
-  const signed = [];
-  for (const file of (files.data ?? []) as LoopFileRow[]) {
-    signed.push({ ...file, url: await signLoopObject(file.storage_path) });
+  if (agentRows.error) throw new HubError(agentRows.error.message, 500);
+  const fetched = (runs.data ?? []) as LoopRun[];
+  const runsHasMore = fetched.length > runsLimit;
+  const page = fetched.slice(0, runsLimit);
+  const includeRunId = input.includeRunId?.trim() || "";
+  if (includeRunId && !page.some((run) => run.id === includeRunId)) {
+    const extra = await db.from("loop_runs").select("*").eq("id", includeRunId).eq("loop_id", input.loopId).eq("workspace_id", input.workspaceId).maybeSingle();
+    if (extra.error) throw new HubError(extra.error.message, 500);
+    if (extra.data) page.push(extra.data as LoopRun);
   }
+  const runIds = page.map((run) => run.id);
+  const empty = { data: [] as unknown[], error: null };
+  const [approvals, files, tasks, reworks, spawned] = await Promise.all([
+    runIds.length ? db.from("loop_approvals").select("*").eq("workspace_id", input.workspaceId).in("loop_run_id", runIds).order("created_at") : empty,
+    runIds.length ? db.from("loop_files").select("*").eq("workspace_id", input.workspaceId).in("loop_run_id", runIds).order("created_at") : empty,
+    runIds.length ? db.from("tasks").select("id, title, status, stage_index, result_summary, assignee_agent_id, loop_run_id, completed_at, expected_output, last_release_reason").eq("workspace_id", input.workspaceId).in("loop_run_id", runIds) : empty,
+    runIds.length ? db.from("loop_reworks").select("*").eq("workspace_id", input.workspaceId).in("loop_run_id", runIds).order("created_at") : empty,
+    runIds.length ? db.from("tasks").select("id, title, status, source_loop_run_id").eq("workspace_id", input.workspaceId).in("source_loop_run_id", runIds) : empty,
+  ]);
+  if (approvals.error) throw new HubError(approvals.error.message, 500);
+  if (files.error) throw new HubError(files.error.message, 500);
+  if (tasks.error) throw new HubError(tasks.error.message, 500);
+  if (reworks.error) throw new HubError(reworks.error.message, 500);
+  if (spawned.error) throw new HubError(spawned.error.message, 500);
+  const fileRows = (files.data ?? []) as LoopFileRow[];
   const taskRows = (tasks.data ?? []) as { id: string }[];
   const checklistForRun = taskRows.length
     ? await db.from("loop_checklist_items").select("id, task_id, round").eq("workspace_id", input.workspaceId).in("task_id", taskRows.map((task) => task.id))
-    : { data: [], error: null };
+    : empty;
   if (checklistForRun.error) throw new HubError(checklistForRun.error.message, 500);
   const checklistRows = (checklistForRun.data ?? []) as { id: string; task_id: string; round: number }[];
   const latestRound = new Map<string, number>();
   for (const item of checklistRows) latestRound.set(item.task_id, Math.max(latestRound.get(item.task_id) ?? 0, item.round));
   const currentItems = checklistRows.filter((item) => item.round === latestRound.get(item.task_id));
-  const checklistImages = await signedImagesByItem(input.workspaceId, currentItems.map((item) => item.id));
+  const imageLoad = currentItems.length
+    ? await db.from("loop_checklist_item_images").select("*").eq("workspace_id", input.workspaceId).in("item_id", currentItems.map((item) => item.id))
+    : empty;
+  if (imageLoad.error) throw new HubError(imageLoad.error.message, 500);
+  const imageRows = ((imageLoad.data ?? []) as { id: string; item_id: string; storage_path: string; alt_text: string; sort: number }[]).sort((left, right) => left.sort - right.sort);
+  const urls = await signLoopObjects([...fileRows.map((file) => file.storage_path), ...imageRows.map((image) => image.storage_path)]);
+  const signed = fileRows.map((file) => ({ ...file, url: urls.get(file.storage_path) ?? "" }));
+  const imagesByItem = new Map<string, { url: string; alt: string }[]>();
+  for (const image of imageRows) {
+    const url = urls.get(image.storage_path);
+    if (!url) continue;
+    const list = imagesByItem.get(image.item_id) ?? [];
+    list.push({ url, alt: image.alt_text });
+    imagesByItem.set(image.item_id, list);
+  }
   const imagesByTask = new Map<string, { url: string; alt: string }[]>();
   for (const item of currentItems) {
     const list = imagesByTask.get(item.task_id) ?? [];
-    list.push(...(checklistImages.get(item.id) ?? []).map((image) => ({ url: image.url, alt: image.alt })));
+    list.push(...(imagesByItem.get(item.id) ?? []));
     imagesByTask.set(item.task_id, list);
   }
-  const reworks = runIds.length
-    ? await db.from("loop_reworks").select("*").eq("workspace_id", input.workspaceId).in("loop_run_id", runIds).order("created_at")
-    : { data: [], error: null };
-  if (reworks.error) throw new HubError(reworks.error.message, 500);
-  const spawned = runIds.length
-    ? await db.from("tasks").select("id, title, status, source_loop_run_id").eq("workspace_id", input.workspaceId).in("source_loop_run_id", runIds)
-    : { data: [], error: null };
-  if (spawned.error) throw new HubError(spawned.error.message, 500);
-  const namedReviewers = await reviewersByStep(input.workspaceId, input.loopId);
-  const member = await db.from("workspace_members").select("role").eq("workspace_id", input.workspaceId).eq("user_id", input.userId).maybeSingle();
-  if (member.error) throw new HubError(member.error.message, 500);
-  const role = (member.data as { role?: string } | null)?.role ?? null;
-  const agentRows = await db.from("agents").select("id, owner_user_id, created_by").eq("workspace_id", input.workspaceId);
-  if (agentRows.error) throw new HubError(agentRows.error.message, 500);
+  const role = membership.role;
   const owners = new Map(((agentRows.data ?? []) as { id: string; owner_user_id?: string | null; created_by?: string | null }[]).map((agent) => [agent.id, agent.owner_user_id || agent.created_by || null]));
-  const loopOwner = await workspaceOwnerId(input.workspaceId);
   return {
     loop: loop.data,
     steps: steps.map((step) => {
@@ -1527,7 +1549,10 @@ export async function listLoopDetail(input: { userId: string; workspaceId: strin
         can_request_rework: canRequestRework({ userId: input.userId, role, reviewerIds, agentOwnerId, loopStep: true }),
       };
     }),
-    runs: runs.data ?? [],
+    runs: page,
+    runs_limit: runsLimit,
+    runs_offset: runsOffset,
+    runs_has_more: runsHasMore,
     approvals: approvals.data ?? [],
     files: signed,
     tasks: taskRows.map((task) => ({ ...task, images: imagesByTask.get(task.id) ?? [] })),
@@ -1716,24 +1741,33 @@ export async function listOpenApprovals(workspaceId: string, userId?: string) {
   await ensureReviewTasks(workspaceId, approvals);
   const runIds = approvals.map((approval) => approval.loop_run_id);
   const loopIds = approvals.map((approval) => approval.loop_id);
-  const files = await db.from("loop_files").select("id, name, content_type, size_bytes, step_position, loop_run_id").eq("workspace_id", workspaceId).in("loop_run_id", runIds);
+  const taskIds = approvals.map((approval) => approval.previous_task_id).filter((id): id is string => Boolean(id));
+  const empty = { data: [] as unknown[], error: null };
+  const [files, loops, stepRows, tasks, checklist, reviewerMap, signoffRows, loopOwner, contactRows, emailRows] = await Promise.all([
+    db.from("loop_files").select("id, name, content_type, size_bytes, step_position, loop_run_id").eq("workspace_id", workspaceId).in("loop_run_id", runIds),
+    db.from("loops").select("id, name").eq("workspace_id", workspaceId).in("id", loopIds),
+    db.from("loop_steps").select("id, loop_id, position, kind, title, instructions, agent_id").eq("workspace_id", workspaceId).in("loop_id", loopIds),
+    taskIds.length ? db.from("tasks").select("id, expected_output, output_spec").in("id", taskIds).eq("workspace_id", workspaceId) : empty,
+    taskIds.length ? db.from("loop_checklist_items").select("*").eq("workspace_id", workspaceId).in("task_id", taskIds) : empty,
+    reviewersByStep(workspaceId),
+    db.from("loop_approval_signoffs").select("approval_id, user_id, decision").eq("workspace_id", workspaceId).in("approval_id", approvals.map((approval) => approval.id)),
+    workspaceOwnerId(workspaceId),
+    taskIds.length ? db.from("loop_contacts").select("*").eq("workspace_id", workspaceId).in("task_id", taskIds) : empty,
+    taskIds.length ? db.from("loop_emails").select("*").eq("workspace_id", workspaceId).in("task_id", taskIds) : empty,
+  ]);
   if (files.error) throw new HubError(files.error.message, 500);
-  const loops = await db.from("loops").select("id, name").eq("workspace_id", workspaceId).in("id", loopIds);
   if (loops.error) throw new HubError(loops.error.message, 500);
-  const names = new Map(((loops.data ?? []) as { id: string; name: string }[]).map((loop) => [loop.id, loop.name]));
-  const stepRows = await db.from("loop_steps").select("id, loop_id, position, kind, title, instructions, agent_id").eq("workspace_id", workspaceId).in("loop_id", loopIds);
   if (stepRows.error) throw new HubError(stepRows.error.message, 500);
+  if (tasks.error) throw new HubError(tasks.error.message, 500);
+  if (checklist.error) throw new HubError(checklist.error.message, 500);
+  if (signoffRows.error) throw new HubError(signoffRows.error.message, 500);
+  if (contactRows.error) throw new HubError(contactRows.error.message, 500);
+  if (emailRows.error) throw new HubError(emailRows.error.message, 500);
+  const names = new Map(((loops.data ?? []) as { id: string; name: string }[]).map((loop) => [loop.id, loop.name]));
   const agentIds = [...new Set(((stepRows.data ?? []) as { agent_id?: string | null }[]).map((step) => step.agent_id).filter((id): id is string => Boolean(id)))];
   const agentRows = agentIds.length ? await db.from("agents").select("id, name, owner_user_id, created_by").eq("workspace_id", workspaceId).in("id", agentIds) : { data: [], error: null };
   if (agentRows.error) throw new HubError(agentRows.error.message, 500);
   const agentById = new Map(((agentRows.data ?? []) as { id: string; name: string; owner_user_id?: string | null; created_by?: string | null }[]).map((agent) => [agent.id, agent]));
-  const taskIds = approvals.map((approval) => approval.previous_task_id).filter((id): id is string => Boolean(id));
-  const tasks = taskIds.length ? await db.from("tasks").select("id, expected_output, output_spec").in("id", taskIds).eq("workspace_id", workspaceId) : { data: [], error: null };
-  if (tasks.error) throw new HubError(tasks.error.message, 500);
-  const checklist = taskIds.length
-    ? await db.from("loop_checklist_items").select("*").eq("workspace_id", workspaceId).in("task_id", taskIds)
-    : { data: [], error: null };
-  if (checklist.error) throw new HubError(checklist.error.message, 500);
   const taskById = new Map(((tasks.data ?? []) as { id: string; expected_output?: string | null; output_spec?: OutputSpec | null }[]).map((task) => [task.id, task]));
   const checklistRows = (checklist.data ?? []) as { id: string; task_id: string; round: number }[];
   const visibleItems = approvals.flatMap((approval) => {
@@ -1741,10 +1775,10 @@ export async function listOpenApprovals(workspaceId: string, userId?: string) {
     const round = items.reduce((max, item) => Math.max(max, item.round), 0);
     return items.filter((item) => item.round === round);
   });
-  const images = await signedImagesByItem(workspaceId, visibleItems.map((item) => item.id));
-  const reviewerMap = await reviewersByStep(workspaceId);
-  const signoffRows = await db.from("loop_approval_signoffs").select("approval_id, user_id, decision").eq("workspace_id", workspaceId).in("approval_id", approvals.map((approval) => approval.id));
-  if (signoffRows.error) throw new HubError(signoffRows.error.message, 500);
+  const [images, imageSelectsByTask] = await Promise.all([
+    signedImagesByItem(workspaceId, visibleItems.map((item) => item.id)),
+    listImageSelectsForTasks(workspaceId, taskIds),
+  ]);
   const signoffMap = new Map<string, { user_id: string; decision: "approved" | "rejected" | "changes_requested" }[]>();
   for (const row of (signoffRows.data ?? []) as { approval_id?: string; user_id?: string; decision?: string }[]) {
     if (!row.approval_id || !row.user_id) continue;
@@ -1752,27 +1786,17 @@ export async function listOpenApprovals(workspaceId: string, userId?: string) {
     signoffMap.set(row.approval_id, [...(signoffMap.get(row.approval_id) ?? []), { user_id: row.user_id, decision: row.decision }]);
   }
   const ownerByAgent = new Map([...agentById].map(([id, agent]) => [id, agent.owner_user_id || agent.created_by || null]));
-  const loopOwner = await workspaceOwnerId(workspaceId);
   const stepList = (stepRows.data ?? []) as { id: string; loop_id: string; position: number; kind: string; agent_id: string | null }[];
-  const contactRows = taskIds.length
-    ? await db.from("loop_contacts").select("*").eq("workspace_id", workspaceId).in("task_id", taskIds)
-    : { data: [], error: null };
-  if (contactRows.error) throw new HubError(contactRows.error.message, 500);
   const contactsByTask = new Map<string, Record<string, unknown>[]>();
   for (const row of (contactRows.data ?? []) as Record<string, unknown>[]) {
     const taskId = String(row.task_id);
     contactsByTask.set(taskId, [...(contactsByTask.get(taskId) ?? []), row]);
   }
-  const emailRows = taskIds.length
-    ? await db.from("loop_emails").select("*").eq("workspace_id", workspaceId).in("task_id", taskIds)
-    : { data: [], error: null };
-  if (emailRows.error) throw new HubError(emailRows.error.message, 500);
   const emailsByTask = new Map<string, Record<string, unknown>[]>();
   for (const row of (emailRows.data ?? []) as Record<string, unknown>[]) {
     const taskId = String(row.task_id);
     emailsByTask.set(taskId, [...(emailsByTask.get(taskId) ?? []), row]);
   }
-  const imageSelectsByTask = await listImageSelectsForTasks(workspaceId, taskIds);
   const visibleApprovals = approvals.filter((approval) => {
     if (!userId) return true;
     const at = stepList.find((step) => step.loop_id === approval.loop_id && step.position === approval.step_position);
@@ -2095,10 +2119,9 @@ export async function loopClaimExtras(task: Task) {
   if (!steps.length) {
     const bareFiles = await db.from("loop_files").select("*").eq("workspace_id", task.workspace_id).eq("loop_run_id", run.id);
     if (bareFiles.error) throw new HubError(bareFiles.error.message, 500);
-    const signedBare = [];
-    for (const file of (bareFiles.data ?? []) as LoopFileRow[]) {
-      signedBare.push({ id: file.id, name: file.name, content_type: file.content_type, size_bytes: file.size_bytes, step_position: file.step_position, url: await signLoopObject(file.storage_path) });
-    }
+    const bareRows = (bareFiles.data ?? []) as LoopFileRow[];
+    const bareUrls = await signLoopObjects(bareRows.map((file) => file.storage_path));
+    const signedBare = bareRows.map((file) => ({ id: file.id, name: file.name, content_type: file.content_type, size_bytes: file.size_bytes, step_position: file.step_position, url: bareUrls.get(file.storage_path) ?? "" }));
     const comments = await commentsForFiles(task.workspace_id, signedBare.map((file) => file.id));
     const previous = await previousStepOutput(task);
     const picks = previous?.kind === "checklist" && previous.items.length ? `These picked items are the input for this step.\n${formatPrevious(previous)}` : "";
@@ -2111,10 +2134,9 @@ export async function loopClaimExtras(task: Task) {
   const earlier = await earlierNotes(task.workspace_id, run.id, runTasks);
   const files = await db.from("loop_files").select("*").eq("workspace_id", task.workspace_id).eq("loop_run_id", run.id);
   if (files.error) throw new HubError(files.error.message, 500);
-  const signed = [];
-  for (const file of (files.data ?? []) as LoopFileRow[]) {
-    signed.push({ id: file.id, name: file.name, content_type: file.content_type, size_bytes: file.size_bytes, step_position: file.step_position, url: await signLoopObject(file.storage_path) });
-  }
+  const fileRows = (files.data ?? []) as LoopFileRow[];
+  const fileUrls = await signLoopObjects(fileRows.map((file) => file.storage_path));
+  const signed = fileRows.map((file) => ({ id: file.id, name: file.name, content_type: file.content_type, size_bytes: file.size_bytes, step_position: file.step_position, url: fileUrls.get(file.storage_path) ?? "" }));
   const current = steps.find((step) => step.position === task.stage_index);
   const previous = await previousStepOutputFrom(task, runTasks);
   const picks = previous?.kind === "checklist" && previous.items.length

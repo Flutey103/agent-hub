@@ -113,12 +113,27 @@ export async function listInbox(userId: string, workspaceId: string, query: Mail
   return applyMailQuery(items, query);
 }
 
-/** Unread inbox rows for the nav badge. Syncs first so a new message counts before the inbox page is opened. */
+/** Unread inbox rows for the nav badge. Counts current sources without writing inbox_reads. */
 export async function inboxUnreadCount(userId: string, workspaceId: string): Promise<number> {
-  await syncInbox(userId, workspaceId);
-  const listed = await db.from("inbox_reads").select("read_at, deleted_at").eq("user_id", userId).eq("workspace_id", workspaceId);
+  const membership = await requireMembership(userId, workspaceId);
+  const role = String(membership.role || "member");
+  const [sources, listed] = await Promise.all([
+    loadInboxSources(workspaceId, UNREAD_TASK_COLUMNS, { names: false, summary: false }),
+    db.from("inbox_reads").select("item_key, read_at, deleted_at").eq("user_id", userId).eq("workspace_id", workspaceId),
+  ]);
   if (listed.error) throw new HubError(listed.error.message, 500);
-  return ((listed.data ?? []) as { read_at?: string | null; deleted_at?: string | null }[]).filter((row) => !row.deleted_at && !row.read_at).length;
+  const { runLoop, seesResult } = inboxAudienceFrom(userId, role, sources);
+  const reads = new Map(((listed.data ?? []) as { item_key?: string; read_at?: string | null; deleted_at?: string | null }[]).map((row) => [String(row.item_key || ""), row]));
+  let unread = 0;
+  for (const task of sources.tasks.slice(0, 1000)) {
+    if (task.system_kind !== "loop_delivery") continue;
+    const loopId = runLoop.get(String(task.loop_run_id || "")) || null;
+    if (!seesResult(loopId, task)) continue;
+    const row = reads.get(`delivery:${task.id}`);
+    if (row?.deleted_at || row?.read_at) continue;
+    unread += 1;
+  }
+  return unread;
 }
 
 async function loadOwn(userId: string, workspaceId: string, itemKey: string): Promise<Stored> {
@@ -127,8 +142,12 @@ async function loadOwn(userId: string, workspaceId: string, itemKey: string): Pr
   if (!KEY.test(key)) throw new HubError("That inbox item is not valid", 400);
   const found = await db.from("inbox_reads").select("*").eq("user_id", userId).eq("workspace_id", workspaceId).eq("item_key", key).maybeSingle();
   if (found.error) throw new HubError(found.error.message, 500);
-  if (!found.data) throw new HubError("Not found", 404);
-  return found.data as Stored;
+  if (found.data) return found.data as Stored;
+  await syncInbox(userId, workspaceId);
+  const synced = await db.from("inbox_reads").select("*").eq("user_id", userId).eq("workspace_id", workspaceId).eq("item_key", key).maybeSingle();
+  if (synced.error) throw new HubError(synced.error.message, 500);
+  if (!synced.data) throw new HubError("Not found", 404);
+  return synced.data as Stored;
 }
 
 export async function setInboxRead(userId: string, workspaceId: string, itemKey: string, read: boolean) {
@@ -192,56 +211,57 @@ export function imageSelectCoveredByApproval(task: { id?: unknown; expected_outp
   return approvals.some((approval) => approval.previous_task_id === task.id);
 }
 
-async function collectInbox(userId: string, workspaceId: string, role: string): Promise<Draft[]> {
-  const agents = await db.from("agents").select("id, name, owner_user_id, created_by").eq("workspace_id", workspaceId);
+const LIST_TASK_COLUMNS = "id, title, brief, result_summary, status, system_kind, review_mode, assignee_agent_id, completed_by_agent_id, loop_run_id, stage_index, updated_at, created_at, requires_review, archived_at, abandoned_count, expected_output, created_by, owner_scope_user_id, last_release_reason, scheduled_for";
+const UNREAD_TASK_COLUMNS = "id, status, system_kind, assignee_agent_id, completed_by_agent_id, loop_run_id, archived_at, created_by, owner_scope_user_id";
+
+async function loadInboxSources(workspaceId: string, taskColumns: string, options?: { names?: boolean; summary?: boolean }) {
+  const taskSelect = options?.summary === false ? taskColumns : `${taskColumns}, inbox_summary`;
+  const [agents, steps, loops, runs, reviewerRows, withSummary] = await Promise.all([
+    db.from("agents").select("id, name, owner_user_id, created_by").eq("workspace_id", workspaceId),
+    db.from("loop_steps").select("loop_id, agent_id, position, completion_mode").eq("workspace_id", workspaceId),
+    options?.names === false ? Promise.resolve({ data: [], error: null }) : db.from("loops").select("id, name").eq("workspace_id", workspaceId),
+    db.from("loop_runs").select("id, loop_id").eq("workspace_id", workspaceId),
+    db.from("loop_step_reviewers").select("loop_id, user_id").eq("workspace_id", workspaceId),
+    db.from("tasks").select(taskSelect).eq("workspace_id", workspaceId),
+  ]);
   if (agents.error) throw new HubError(agents.error.message, 500);
-  const agentRows = (agents.data ?? []) as { id: string; name?: string; owner_user_id?: string | null; created_by?: string | null }[];
-  const agentName = new Map(agentRows.map((agent) => [agent.id, agent.name || "Assistant"]));
-  const steps = await db.from("loop_steps").select("loop_id, agent_id, position, completion_mode").eq("workspace_id", workspaceId);
   if (steps.error) throw new HubError(steps.error.message, 500);
-  const owners = new Map(agentRows.map((agent) => [agent.id, agentOwnerId(agent)]));
+  if (loops.error) throw new HubError(loops.error.message, 500);
+  if (runs.error) throw new HubError(runs.error.message, 500);
+  if (reviewerRows.error && !/does not exist|schema cache/i.test(reviewerRows.error.message)) throw new HubError(reviewerRows.error.message, 500);
+  const tasks = options?.summary !== false && withSummary.error && /inbox_summary|does not exist|schema cache/i.test(withSummary.error.message)
+    ? await db.from("tasks").select(taskColumns).eq("workspace_id", workspaceId)
+    : withSummary;
+  if (tasks.error) throw new HubError(tasks.error.message, 500);
+  return {
+    agents: (agents.data ?? []) as { id: string; name?: string; owner_user_id?: string | null; created_by?: string | null }[],
+    steps: (steps.data ?? []) as { loop_id?: string; agent_id?: string | null }[],
+    loops: (loops.data ?? []) as { id: string; name?: string }[],
+    runs: (runs.data ?? []) as { id: string; loop_id?: string }[],
+    tasks: ((tasks.data ?? []) as unknown as Record<string, unknown>[]).filter((task) => !task.archived_at),
+    reviewers: (reviewerRows.data ?? []) as { loop_id?: string; user_id?: string }[],
+  };
+}
+
+function inboxAudienceFrom(userId: string, role: string, sources: Awaited<ReturnType<typeof loadInboxSources>>) {
+  const owners = new Map(sources.agents.map((agent) => [agent.id, agentOwnerId(agent)]));
   const loopOwners = new Map<string, Set<string>>();
-  for (const step of (steps.data ?? []) as { loop_id?: string; agent_id?: string | null }[]) {
+  for (const step of sources.steps) {
     if (!step.loop_id) continue;
     const set = loopOwners.get(step.loop_id) ?? new Set<string>();
     const owner = step.agent_id ? owners.get(step.agent_id) : null;
     if (owner) set.add(owner);
     loopOwners.set(step.loop_id, set);
   }
-  const audience: InboxAudience = { userId, role, owners, loopOwners };
-  const loops = await db.from("loops").select("id, name").eq("workspace_id", workspaceId);
-  if (loops.error) throw new HubError(loops.error.message, 500);
-  const loopName = new Map(((loops.data ?? []) as { id: string; name?: string }[]).map((loop) => [loop.id, loop.name || "Loop"]));
-  const runs = await db.from("loop_runs").select("id, loop_id").eq("workspace_id", workspaceId);
-  if (runs.error) throw new HubError(runs.error.message, 500);
-  const runLoop = new Map(((runs.data ?? []) as { id: string; loop_id?: string }[]).map((run) => [run.id, run.loop_id || null]));
-  const taskColumns = "id, title, brief, result_summary, status, system_kind, review_mode, assignee_agent_id, completed_by_agent_id, loop_run_id, stage_index, updated_at, created_at, requires_review, archived_at, abandoned_count, expected_output, created_by, owner_scope_user_id, last_release_reason, scheduled_for";
-  const withSummary = await db.from("tasks").select(`${taskColumns}, inbox_summary`).eq("workspace_id", workspaceId);
-  const tasks = withSummary.error && /inbox_summary|does not exist|schema cache/i.test(withSummary.error.message)
-    ? await db.from("tasks").select(taskColumns).eq("workspace_id", workspaceId)
-    : withSummary;
-  if (tasks.error) throw new HubError(tasks.error.message, 500);
-  const taskRows = ((tasks.data ?? []) as Record<string, unknown>[]).filter((task) => !task.archived_at);
-  const reviewerRows = await db.from("loop_step_reviewers").select("loop_id, user_id").eq("workspace_id", workspaceId);
-  if (reviewerRows.error && !/does not exist|schema cache/i.test(reviewerRows.error.message)) throw new HubError(reviewerRows.error.message, 500);
   const reviewersByLoop = new Map<string, Set<string>>();
-  for (const row of (reviewerRows.data ?? []) as { loop_id?: string; user_id?: string }[]) {
+  for (const row of sources.reviewers) {
     if (!row.loop_id || !row.user_id) continue;
     const set = reviewersByLoop.get(row.loop_id) ?? new Set<string>();
     set.add(row.user_id);
     reviewersByLoop.set(row.loop_id, set);
   }
-
-  const drafts: Draft[] = [];
-  const push = (draft: Draft) => {
-    drafts.push({ ...draft, snippet: inboxSnippet(stripInboxMarkdown(draft.snippet || draft.body || draft.subject)) });
-  };
-  const sender = (agentId: unknown) => agentName.get(String(agentId || "")) || "Assistant";
-  const copyFor = (task: Record<string, unknown>) => {
-    const source = String(task.inbox_summary || task.result_summary || task.brief || "").trim();
-    const href = source ? inboxOutputHref({ taskId: String(task.id || "") }) : null;
-    return inboxMessageBody(source, href, { link: Boolean(href) });
-  };
+  const audience: InboxAudience = { userId, role, owners, loopOwners };
+  const runLoop = new Map(sources.runs.map((run) => [run.id, run.loop_id || null]));
   const seesResult = (loopId: string | null, task: Record<string, unknown>) => {
     if (role === "owner" || role === "admin") return true;
     if (loopId && ownsLoop(audience, loopId)) return true;
@@ -254,7 +274,26 @@ async function collectInbox(userId: string, workspaceId: string, role: string): 
       loop_id: loopId,
     });
   };
+  return { audience, runLoop, seesResult };
+}
 
+async function collectInbox(userId: string, workspaceId: string, role: string): Promise<Draft[]> {
+  const sources = await loadInboxSources(workspaceId, LIST_TASK_COLUMNS);
+  const agentName = new Map(sources.agents.map((agent) => [agent.id, agent.name || "Assistant"]));
+  const { runLoop, seesResult } = inboxAudienceFrom(userId, role, sources);
+  const loopName = new Map(sources.loops.map((loop) => [loop.id, loop.name || "Loop"]));
+  const taskRows = sources.tasks;
+
+  const drafts: Draft[] = [];
+  const push = (draft: Draft) => {
+    drafts.push({ ...draft, snippet: inboxSnippet(stripInboxMarkdown(draft.snippet || draft.body || draft.subject)) });
+  };
+  const sender = (agentId: unknown) => agentName.get(String(agentId || "")) || "Assistant";
+  const copyFor = (task: Record<string, unknown>) => {
+    const source = String(task.inbox_summary || task.result_summary || task.brief || "").trim();
+    const href = source ? inboxOutputHref({ taskId: String(task.id || "") }) : null;
+    return inboxMessageBody(source, href, { link: Boolean(href) });
+  };
   for (const task of taskRows.slice(0, 1000)) {
     if (task.system_kind !== "loop_delivery") continue;
     const loopId = runLoop.get(String(task.loop_run_id || "")) || null;

@@ -587,7 +587,15 @@ api.get("/workspaces/:workspaceId/loops/:loopId", async (c) => {
   const user = await authenticateUser(c.req.raw);
   if (user instanceof Response) return user;
   try {
-    return c.json(await listLoopDetail({ userId: user.id, workspaceId: c.req.param("workspaceId"), loopId: c.req.param("loopId") }));
+    const url = new URL(c.req.url);
+    return c.json(await listLoopDetail({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      loopId: c.req.param("loopId"),
+      runsLimit: url.searchParams.has("runs_limit") ? Number(url.searchParams.get("runs_limit")) : undefined,
+      runsOffset: url.searchParams.has("runs_offset") ? Number(url.searchParams.get("runs_offset")) : undefined,
+      includeRunId: url.searchParams.get("run"),
+    }));
   } catch (error) {
     return toolError(c, error);
   }
