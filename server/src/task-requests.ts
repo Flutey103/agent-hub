@@ -5,6 +5,7 @@ import { approvedKnowledge } from "./knowledge.js";
 import { approvalForTaskAssignment, assertAgentOwner, loadOwnedAgent } from "./agent-ownership.js";
 import { requireMembership, requireWorkspaceAdmin } from "./tenant.js";
 import { assertCanMutateTask } from "./task-audience.js";
+import { emitWorkReady } from "./work-ready.js";
 import type { Agent, Task } from "./types.js";
 
 const PENDING_CAP = 5;
@@ -177,6 +178,7 @@ export async function approveTaskRequest(input: { userId: string; workspaceId: s
     event: "created",
     detail: { by: "request", request_id: request.id },
   });
+  emitWorkReady({ workspaceId: input.workspaceId, agentId: request.target_agent_id, reason: "assigned", taskId });
   return { request_id: request.id, task_id: taskId };
 }
 
@@ -450,6 +452,7 @@ export async function createHumanTask(input: {
   if (inserted.error || !inserted.data) throw new HubError(inserted.error?.message ?? "Could not create the task", 500);
   const saved = inserted.data as { id: string; title: string; brief: string; status: string; due_at: string | null; requires_review: boolean; assignee_agent_id: string | null; is_human: boolean; expected_output: string | null };
   await db.from("activity").insert({ workspace_id: input.workspaceId, task_id: saved.id, event: "created", detail: { by: "human" } });
+  if (!saved.is_human) emitWorkReady({ workspaceId: input.workspaceId, agentId: saved.assignee_agent_id, reason: "assigned", taskId: saved.id });
   return { ...saved, pending_approval: false as const };
 }
 
@@ -537,6 +540,7 @@ export async function moveHumanTask(input: {
       event: "assigned",
       detail: { agent_id: input.agentId, by: input.userId },
     });
+    emitWorkReady({ workspaceId: input.workspaceId, agentId: String(patch.assignee_agent_id), reason: "assigned", taskId: task.id });
   }
   return saved.data as Task;
 }
@@ -645,6 +649,7 @@ export async function requestHumanChanges(userId: string, workspaceId: string, t
     .eq("workspace_id", workspaceId);
   if (saved.error) throw new HubError(saved.error.message, 500);
   await db.from("activity").insert({ workspace_id: workspaceId, task_id: taskId, event: "changes_requested", detail: { note: summary } });
+  emitWorkReady({ workspaceId, agentId: row.assignee_agent_id || row.completed_by_agent_id, reason: "changes_requested", taskId });
 }
 
 export async function updateAgentFields(input: {
@@ -674,5 +679,9 @@ export async function updateAgentFields(input: {
   if (saved.error) throw new HubError(saved.error.message, 500);
   if (identityId && typeof patch.name === "string") {
     await db.from("agent_identities").update({ name: patch.name }).eq("id", identityId);
+  }
+  if (input.isActive === false) {
+    const { stopWakeForAgent } = await import("./work-ready.js");
+    await stopWakeForAgent(agent.id);
   }
 }

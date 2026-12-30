@@ -13,6 +13,7 @@ import {
 import { assertAgentOwner } from "./agent-ownership.js";
 import { recordAgentCompletion } from "./completion.js";
 import { db, HubError } from "./db.js";
+import { emitWorkReady } from "./work-ready.js";
 import type { Agent, Task } from "./types.js";
 
 const short = z.string().trim().min(1).max(200);
@@ -107,6 +108,7 @@ export async function issueSelfTask(input: { userId: string; workspaceId: string
     if (again) return { task: again, created: false };
   }
   if (inserted.error || !inserted.data) throw new HubError(inserted.error?.message ?? "Could not create the task", 500);
+  emitWorkReady({ workspaceId: input.workspaceId, agentId: input.agentId, reason: "self_task", taskId: (inserted.data as Task).id });
   return { task: inserted.data as Task, created: true };
 }
 

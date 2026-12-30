@@ -15,6 +15,7 @@ import { approvalForTaskAssignment, loadOwnedAgent } from "./agent-ownership.js"
 import { db, HubError } from "./db.js";
 import { signBucketObject, storeBucketObject } from "./loop-files.js";
 import { requireWorkspaceAdmin } from "./tenant.js";
+import { emitWorkReady } from "./work-ready.js";
 import type { Agent, Task } from "./types.js";
 
 export const DESIGN_FILE_BUCKET = "design-files";
@@ -202,6 +203,8 @@ export async function createDesignBuild(input: {
     }).eq("id", savedTask.id).eq("workspace_id", input.workspaceId).select("*").single();
     if (parked.error || !parked.data) throw new HubError(parked.error?.message ?? "Could not ask the owner", 500);
     savedTask = parked.data as Task;
+  } else {
+    emitWorkReady({ workspaceId: input.workspaceId, agentId: assistant.id, reason: "assigned", taskId: savedTask.id });
   }
   const versionNumber = await nextVersion(systemId, input.workspaceId);
   const version = await db.from("design_system_versions").insert({

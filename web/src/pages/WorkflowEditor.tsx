@@ -550,7 +550,7 @@ export default function WorkflowEditorPage() {
       </Link>
       <PageHeader
         title={sample ? sampleLoop?.name || "Loop" : name.trim() || "Loop"}
-        description={sample ? "Sample loop. Nothing you change here is saved. A loop runs only when it is Active and an assistant checks in." : "Steps run in order. Turn it Active for an assistant to pick up the next check-in. A review waits on the Tasks board."}
+        description={sample ? "Sample loop. Nothing you change here is saved. A loop runs only when it is Active and an assistant picks up the step." : "Steps run in order. Turn it Active and the assistant picks up the next step when it checks in or when Agent Hub wakes it. A review waits on the Tasks board."}
         actions={
           <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
           {canAdmin && id ? (

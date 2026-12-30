@@ -29,26 +29,30 @@ const CONNECTORS: { id: ConnectorId; providers: string[]; hosts: string[] }[] = 
   { id: "grok-bot", providers: [], hosts: [] },
 ]
 
-export const CONNECTOR_CARDS: { id: ConnectorId; name: string; steps: string[] }[] = [
+export const CONNECTOR_CARDS: { id: ConnectorId; name: string; action: string; steps: string[] }[] = [
   {
     id: "claude",
     name: "Claude",
-    steps: ["Open Settings, then Connectors.", "Add a custom connector.", "Paste the MCP URL.", "Sign in when asked and approve the assistant."],
+    action: "Connect Claude",
+    steps: ["Add a custom connector and paste the MCP URL.", "Sign in when asked.", "Ask Claude to create a scheduled task that runs every hour. Claude does not get a wake-up when work arrives."],
   },
   {
     id: "chatgpt",
     name: "ChatGPT",
-    steps: ["Open Settings, then Apps or Connectors.", "Create a new app.", "Paste the same MCP URL.", "Approve it on the consent screen."],
+    action: "Connect my ChatGPT agent",
+    steps: ["In ChatGPT on the web, open Plugins, select +, then Add custom MCP server.", "Paste the MCP URL and create the plugin.", "Ask ChatGPT to watch for new Agent Hub tasks. If that chat cannot listen, use a scheduled task instead."],
   },
   {
     id: "grok",
     name: "Grok",
-    steps: ["On grok.com, add the MCP URL as a custom connector.", "Approve the connector if the browser asks."],
+    action: "Connect Grok",
+    steps: ["On grok.com, add the MCP URL as a custom connector.", "Approve the connector if the browser asks.", "A webhook is optional."],
   },
   {
     id: "grok-bot",
     name: "Grok Bot",
-    steps: ["In the Grok Bot app, add the MCP URL as a custom connector.", "Approve the assistant when the hub asks."],
+    action: "Connect my Grok Bot agent",
+    steps: ["In Grok Bot, open Connect apps and add a custom connector with the MCP URL.", "Ask the Bot to create a routine that starts when a webhook arrives.", "Paste the routine URL and key so Agent Hub can wake it."],
   },
 ]
 

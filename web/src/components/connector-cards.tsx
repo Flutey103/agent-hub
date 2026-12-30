@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { Link } from "react-router-dom"
 import { CONNECTOR_CARDS, groupConnectors } from "../../../shared/connectors"
 import { hasCheckedIn, ownsConnectedAgent } from "../../../shared/check-in-guide"
 import { AgentAvatar } from "@/components/agent-avatar"
@@ -8,10 +9,11 @@ import { LAST_ACTIVITY_HINT, LAST_CHECK_IN_HINT, lastActivityLabel, lastCheckInL
 import { Tooltip } from "@/components/ui/menu"
 import type { Agent } from "@/lib/types"
 import { useCapabilitySnapshots } from "@/lib/queries"
-import { useWorkspace } from "@/lib/workspace"
+import { usePaths, useWorkspace } from "@/lib/workspace"
 
 export function ConnectorCards({ agents, onOpen }: { agents: Agent[]; onOpen: (agent: Agent) => void }) {
   const snapshots = useCapabilitySnapshots()
+  const paths = usePaths()
   const annotated = agents.map((agent) => {
     const latest = (snapshots.data ?? []).find((item) => item.agent_id === agent.id)
     return { ...agent, platform: latest?.payload.agent.platform ?? null }
@@ -21,34 +23,39 @@ export function ConnectorCards({ agents, onOpen }: { agents: Agent[]; onOpen: (a
     <div className="space-y-3">
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
         {CONNECTOR_CARDS.map((card) => (
-          <ClientCard key={card.id} name={card.name} steps={card.steps} agents={groups[card.id]} onOpen={onOpen} />
+          <ClientCard key={card.id} id={card.id} name={card.name} action={card.action} steps={card.steps} agents={groups[card.id]} onOpen={onOpen} connectTo={paths.connectAgent(card.id)} />
         ))}
       </div>
-      {groups.other.length > 0 ? (
-        <section className="space-y-2">
-          <h3 className="font-medium">Other connected agents</h3>
-          <p className="text-xs text-muted-foreground">Custom or unknown clients. Claude, ChatGPT, Grok, and Grok Bot stay on the cards above.</p>
+      <section className="space-y-2 rounded-lg border p-3">
+        <h3 className="font-medium">Other agents</h3>
+        <p className="text-sm text-muted-foreground">Any other client can still be added the usual way: paste the MCP URL, approve the assistant, then set a check-in in that app.</p>
+        {groups.other.length > 0 ? (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             {groups.other.map((agent) => (
               <CompactAgent key={agent.id} agent={agent} onOpen={onOpen} />
             ))}
           </div>
-        </section>
-      ) : null}
+        ) : null}
+      </section>
     </div>
   )
 }
 
 function ClientCard({
   name,
+  action,
   steps,
   agents,
   onOpen,
+  connectTo,
 }: {
+  id: string
   name: string
+  action: string
   steps: string[]
   agents: Agent[]
   onOpen: (agent: Agent) => void
+  connectTo: string
 }) {
   const linked = agents.length > 0
   return (
@@ -57,6 +64,9 @@ function ClientCard({
         <h3 className="font-medium">{name}</h3>
         {agents.length > 1 ? <span className="ml-auto shrink-0 text-xs text-muted-foreground">{agents.length}</span> : null}
       </div>
+      <Button asChild className="mt-3 w-full">
+        <Link to={connectTo}>{action}</Link>
+      </Button>
       {linked ? (
         <ul className="mt-3 space-y-3">
           {agents.map((agent) => (
