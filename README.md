@@ -80,6 +80,8 @@ The key is printed once; only its SHA-256 hash is stored. The Agents page no lon
 
 The approval cookies the OAuth library sets are `__Host-` cookies, so the consent step needs HTTPS. Use the deployed `https://` origin for a real connector. `wrangler dev` on `http://127.0.0.1` can still serve the API and the board.
 
+OAuth access tokens last one hour. Each successful refresh keeps the connection signed in for another 90 days, with no absolute lifetime, so an agent that keeps refreshing stays connected. A connection that goes 90 days without a refresh expires, including a new connection that is never refreshed. Disconnecting or deleting the agent still cuts access immediately.
+
 **Claude Code / Claude desktop with a static key.** Add the hub as a remote MCP server with the key as a header:
 
 ```bash
