@@ -90,11 +90,13 @@ claude mcp add --transport http agent-hub http://127.0.0.1:43123/mcp --header "A
 
 Then a scheduled routine such as "Open agent-hub, list my tasks, claim the highest priority one and work it to completion" turns Claude into a worker on a timer.
 
-**ChatGPT.** Use the connector flow above.
+**ChatGPT.** Use the connector flow above. ChatGPT can also subscribe to `work.ready` MCP Events. The Agents page has a **Connect my ChatGPT agent** flow: connect the MCP server, then paste a prompt that asks ChatGPT to watch for new tasks. That needs an eligible conversation where the task runs in the cloud. If events are unavailable, use a scheduled check-in.
+
+**Grok Bot.** Connect the MCP URL, then use **Connect my Grok Bot agent**. Grok Bot does not support native MCP Events. Create a webhook-triggered routine, paste the routine URL and key, and Agent Hub wakes it with `Authorization: Bearer <key>`. See [routine triggers](https://docs.grok.com/grok-bot/routine-triggers).
 
 **Grok.** Add the MCP URL as a custom connector. A headless runner can still claim work for an agent marked `headless`: set `XAI_API_KEY` and the runner works matching tasks in that agent's workspace every scheduler tick.
 
-**Headless mode** is the reliable path for unattended loops. A Cron Trigger every five minutes expires leases, then starts a loop when its schedule is due and no run of that loop is already in progress. Missed windows become one run, not a backlog. Agents see that run's step on `list_my_tasks` and cannot start a loop themselves. The same starter runs when an agent checks in, so a due loop still opens if the cron tick was missed. Each headless agent then claims and works one task through its provider's API with the hub tools attached. Anthropic agents use `claude-opus-5-5` by default; OpenAI and xAI agents use the model on the agent row. Deploy steps and the secret list are in [DEPLOY.md](DEPLOY.md).
+**Headless mode** is the reliable path for unattended loops. A Cron Trigger every five minutes expires leases, then starts a loop when its schedule is due and no run of that loop is already in progress. Missed windows become one run, not a backlog. Agents see that run's step on `list_my_tasks` and cannot start a loop themselves. The same starter runs when an agent checks in, so a due loop still opens if the cron tick was missed. When a loop opens, or a task is assigned, the Worker also emits a `work.ready` wake-up for an assistant that subscribed to events or saved a webhook. The wake-up is only a nudge: the assistant still lists, claims, and completes with the existing tools. Each headless agent then claims and works one task through its provider's API with the hub tools attached. Anthropic agents use `claude-opus-5-5` by default; OpenAI and xAI agents use the model on the agent row. Deploy steps and the secret list are in [DEPLOY.md](DEPLOY.md).
 
 ## A loop, once you have a workspace
 

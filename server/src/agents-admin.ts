@@ -7,6 +7,7 @@ import { connectionKey } from "./connection.js";
 import { db, HubError } from "./db.js";
 import { requireMembership, requireWorkspaceAdmin } from "./tenant.js";
 import { AGENT_COLUMNS, type Agent, type LoopStage } from "./types.js";
+import { stopWakeForAgent } from "./work-ready.js";
 import { assertAgentOwner } from "./agent-ownership.js";
 import { ensureIdentity, grantWorkspaceAccess, setHomeIfEmpty } from "./workspace-access.js";
 
@@ -584,6 +585,7 @@ export async function disconnectProductAgent(input: {
   if (linked.error) throw new HubError(linked.error.message, 500);
   const agentIds = ((linked.data ?? []) as { id: string }[]).map((row) => row.id);
   const grants = await revokeProductGrants(input.revoker, createdBy, agent.identity_id, agentIds);
+  for (const id of agentIds) await stopWakeForAgent(id);
   return { identity_id: agent.identity_id, grants_revoked: grants };
 }
 
@@ -609,6 +611,7 @@ export async function deleteDeactivatedAgent(input: {
   await retargetAgent(input.workspaceId, agent, null);
   const grants = await revokeAgentGrants(input.revoker, agent.created_by, agent.id);
   if (input.deleteAvatar) await input.deleteAvatar(agent.id);
+  await stopWakeForAgent(agent.id);
   const removed = await db.from("agents").delete().eq("id", agent.id).eq("workspace_id", input.workspaceId);
   if (removed.error) throw new HubError(removed.error.message, 500);
   return { id: agent.id, grants_revoked: grants };

@@ -26,6 +26,7 @@ import { REWORK_MARKER, STALE_HOLD, STALE_MARKER, SUPERSEDED_MARKER, canRequestR
 import { cached, forget } from "./request-cache.js";
 import { requireMembership, requireWorkspaceAdmin } from "./tenant.js";
 import { assertCanMutateLoop } from "./task-audience.js";
+import { emitWorkReady } from "./work-ready.js";
 import type { Agent, Loop, LoopRun, LoopStage, Task } from "./types.js";
 
 export interface LoopStepRow {
@@ -192,6 +193,7 @@ export async function createStageTask(loop: Loop, run: LoopRun, stageIndex: numb
 
   await db.from("loop_runs").update({ current_stage: stageIndex }).eq("id", run.id).eq("workspace_id", workspaceId);
   await logActivity(workspaceId, null, task.id, "stage_opened", { loop: loop.slug, stage: stage.name, index: stageIndex });
+  if (!isHuman) emitWorkReady({ workspaceId, agentId: assigneeAgentId, reason: "due_loop", taskId: task.id });
   return task;
 }
 
@@ -1264,6 +1266,7 @@ async function openAgentStep(
   ) as Task;
   forget(`run-tasks:${loop.workspace_id}:${run.id}`);
   await logActivity(loop.workspace_id, null, task.id, "stage_opened", { loop: loop.slug, stage: step.title, index: step.position, kind: "loop_step" });
+  if (!blocked) emitWorkReady({ workspaceId: loop.workspace_id, agentId: assignee, reason: note?.label === "Rework" || note?.label === "Sent back" ? "rework" : "loop_step", taskId: task.id });
   return task;
 }
 

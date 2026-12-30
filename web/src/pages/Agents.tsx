@@ -322,6 +322,11 @@ function AgentProfile({
         <Button variant="outline" asChild>
           <Link to={paths.checkIns(agent.id)}>Check-in prompt</Link>
         </Button>
+        {client === "chatgpt" || client === "grok-bot" || client === "claude" || client === "grok" ? (
+          <Button variant="outline" asChild>
+            <Link to={paths.connectAgent(client)}>{client === "chatgpt" ? "Event setup" : client === "grok-bot" ? "Webhook setup" : client === "claude" ? "Claude setup" : "Grok setup"}</Link>
+          </Button>
+        ) : null}
         <Button variant="outline" asChild>
           <Link to={paths.agentAnalytics(agent.id)}>Analytics</Link>
         </Button>

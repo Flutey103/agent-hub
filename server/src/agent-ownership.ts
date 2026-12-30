@@ -2,6 +2,7 @@ import { textSnippet, type ApprovalPerson, type ApprovalView } from "../../share
 import { nameFromEmail } from "../../shared/display-name.js";
 import { db, HubError } from "./db.js";
 import { requireMembership } from "./tenant.js";
+import { emitWorkReady } from "./work-ready.js";
 
 export type UseKind = "task" | "loop_step";
 export type UseStatus = "pending" | "approved" | "declined" | "revoked";
@@ -435,6 +436,7 @@ export async function decideUseApproval(input: { userId: string; workspaceId: st
         })
         .eq("id", approval.task_id)
         .eq("workspace_id", input.workspaceId);
+      emitWorkReady({ workspaceId: input.workspaceId, agentId: approval.agent_id, reason: "assigned", taskId: approval.task_id });
     } else {
       await db
         .from("tasks")

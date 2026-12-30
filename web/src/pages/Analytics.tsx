@@ -113,9 +113,9 @@ export default function AnalyticsPage() {
               <p className="font-medium">{row.agent.name}</p>
               <p className="mt-1 text-sm text-muted-foreground">{row.metrics.completed} done · {formatRate(row.metrics.completionRate)} · pickup {formatDuration(row.metrics.pickupMedianMs)} · {row.metrics.missed} missed</p>
               <p className="mt-1 text-sm text-muted-foreground">
-                Usual interval {row.usual.short}.
-                {row.next ? ` Estimated next check-in ${nextCheckInText(row.next)}.` : ""}
-                {" "}Check-ins counted here are still every list_my_tasks call.
+                {row.usual.status === "none" ? "Visits are counted when this assistant lists its tasks." : `Usual interval ${row.usual.short}.`}
+                {row.next ? ` Estimated next visit ${nextCheckInText(row.next)}.` : ""}
+                {" "}A wake-up still counts as a visit when the assistant calls list_my_tasks.
               </p>
             </Link>
           ))}
@@ -132,8 +132,8 @@ export default function AnalyticsPage() {
                 <th className="py-2 pr-3 font-medium">On time</th>
                 <th className="py-2 pr-3 font-medium">Missed</th>
                 <th className="py-2 pr-3 font-medium">Usual interval</th>
-                <th className="py-2 pr-3 font-medium">Next check-in</th>
-                <th className="py-2 pr-3 font-medium">Per check-in</th>
+                <th className="py-2 pr-3 font-medium">Next visit</th>
+                <th className="py-2 pr-3 font-medium">Per visit</th>
               </tr>
             </thead>
             <tbody>
@@ -179,10 +179,10 @@ function AgentDetail({ row }: { row: { metrics: ReturnType<typeof agentMetrics>;
         <Stat label="Pickup p90" value={formatDuration(metrics.pickupP90Ms)} />
         <Stat label="Finish p90" value={formatDuration(metrics.completeP90Ms)} />
         <Stat label="Usual interval" value={row.usual.short} />
-        {row.next ? <Stat label="Estimated next check-in" value={nextCheckInText(row.next)} /> : null}
-        <Stat label="Check-ins" value={metrics.expectedCheckIns == null ? String(metrics.actualCheckIns) : `${metrics.actualCheckIns} of ${metrics.expectedCheckIns}`} />
+        {row.next ? <Stat label="Estimated next visit" value={nextCheckInText(row.next)} /> : null}
+        <Stat label="Visits" value={metrics.expectedCheckIns == null ? String(metrics.actualCheckIns) : `${metrics.actualCheckIns} of ${metrics.expectedCheckIns}`} />
         <Stat label="Adherence" value={formatRate(metrics.adherence)} />
-        <Stat label="Tasks per check-in" value={metrics.tasksPerCheckIn == null ? "—" : String(metrics.tasksPerCheckIn)} />
+        <Stat label="Tasks per visit" value={metrics.tasksPerCheckIn == null ? "—" : String(metrics.tasksPerCheckIn)} />
         <Stat label="Stacked backlog" value={String(metrics.stackedBacklog)} />
         <Stat label="Approved vs rework" value={`${metrics.approvals} / ${metrics.reworks}`} />
       </div>

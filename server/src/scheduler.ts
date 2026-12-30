@@ -6,6 +6,7 @@ import { db } from "./db.js";
 import { env } from "./env.js";
 import { startDueLoops } from "./loops.js";
 import { runHeadlessAgents } from "./runner.js";
+import { runWakeScheduler } from "./work-ready.js";
 
 let ticking = false;
 
@@ -34,6 +35,7 @@ export async function tick(): Promise<void> {
     const expiredBoard = await expireBoardLeases();
     if (expiredBoard) console.log(JSON.stringify({ message: "board leases expired", count: expiredBoard }));
     await startDueLoops();
+    await runWakeScheduler();
     if (env.runnerEnabled) await runHeadlessAgents();
     console.log(JSON.stringify({ message: "scheduler tick finished", runnerEnabled: env.runnerEnabled }));
   } catch (error) {

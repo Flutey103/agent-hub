@@ -22,6 +22,7 @@ import { IMAGE_SELECT_UPLOAD_GUIDANCE } from "../../shared/response-types.js";
 import { taskReturnExpectation } from "../../shared/task-return.js";
 import { agentOwnerId } from "./agent-ownership.js";
 import { assertAgentCanSeeTask, ownerIdForAgent, visibleTaskIds } from "./task-audience.js";
+import { emitWorkReady } from "./work-ready.js";
 import type { Agent, Artifact, Task } from "./types.js";
 
 function workspaceOf(agent: Agent): string {
@@ -578,6 +579,7 @@ export async function completeTask(
       is_human: false,
     });
     await logActivity(workspaceId, agent.id, task.id, "sent_for_review", { requested_by_agent_id: task.requested_by_agent_id });
+    emitWorkReady({ workspaceId, agentId: task.requested_by_agent_id, reason: "review", taskId: task.id });
     return { ok: true, task_id: task.id, status: "in_review" };
   }
 
@@ -652,6 +654,7 @@ export async function completeTask(
           .eq("id", parent.id)
           .eq("workspace_id", workspaceId);
         await logActivity(workspaceId, agent.id, parent.id, "changes_requested", { by: agent.slug });
+        emitWorkReady({ workspaceId, agentId: parent.assignee_agent_id ?? parent.claimed_by, reason: "rework", taskId: parent.id });
       } else {
         await db.from("tasks").update({ status: "done", completed_at: now, completed_by_agent_id: agent.id }).eq("id", parent.id).eq("workspace_id", workspaceId);
         await logActivity(workspaceId, agent.id, parent.id, "approved", { by: agent.slug });
@@ -745,6 +748,7 @@ export async function createTask(
   };
   const task = must(await db.from("tasks").insert(row).select("*").single(), "Task insert") as Task;
   await logActivity(workspaceId, agent.id, task.id, "created", { by: agent.slug, capability: task.assignee_capability });
+  if (!task.is_human) emitWorkReady({ workspaceId, agentId: task.assignee_agent_id, reason: "assigned", taskId: task.id });
   return { id: task.id, title: task.title, status: task.status };
 }
 

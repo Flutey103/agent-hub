@@ -6,7 +6,7 @@ You need a Cloudflare account whose workers.dev subdomain is `flutey103`, and Wr
 
 ## 1. Database
 
-Apply every file in `supabase/migrations/` in order, then `supabase/seed.sql`, if the project does not already have them. The second migration matches the live database: it hides `agents.api_key_hash` from `anon` and `authenticated`, pins function `search_path`, and moves `pg_trgm` into the `extensions` schema. `20261126120000_workspaces.sql` adds workspaces and replaces the open RLS policies. It expects the tenant tables to be empty. `seed.sql` no longer inserts demo rows.
+Apply every file in `supabase/migrations/` in order, then `supabase/seed.sql`, if the project does not already have them. After this change, apply `supabase/migrations/20261230120000_agent_wake.sql`. It adds wake settings, MCP event subscriptions, and a delivery queue. Secrets on those tables are not granted to `authenticated`. The second migration matches the live database: it hides `agents.api_key_hash` from `anon` and `authenticated`, pins function `search_path`, and moves `pg_trgm` into the `extensions` schema. `20261126120000_workspaces.sql` adds workspaces and replaces the open RLS policies. It expects the tenant tables to be empty. `seed.sql` no longer inserts demo rows.
 
 ## 2. Build the web UI
 
@@ -91,7 +91,7 @@ Runtime Worker secrets (**Settings** → **Variables and Secrets**, or `npx wran
 | `SUPABASE_URL` |
 | `SUPABASE_SERVICE_ROLE_KEY` |
 
-Optional provider secrets are listed in section 4. OAuth tokens live in the `OAUTH_KV` binding (`18f7ffed2fd24c7c8bccb4089c266966` in `wrangler.jsonc`), not in a secret. No new Worker secret is required. Build variables stay `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
+Optional provider secrets are listed in section 4. OAuth tokens live in the `OAUTH_KV` binding (`18f7ffed2fd24c7c8bccb4089c266966` in `wrangler.jsonc`), not in a secret. No new Worker secret is required. Webhook keys are encrypted with a key derived from `SUPABASE_SERVICE_ROLE_KEY`. If that secret is missing, wake-up setup fails closed. Build variables stay `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
 
 ## Local Worker
 

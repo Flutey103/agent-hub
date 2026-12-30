@@ -2,7 +2,7 @@ import { describeCheckIn, isCheckInOverdue, nextCheckIn, usuallyChecksIn, type C
 import { formatInZone } from "../../../shared/loop-schedule"
 import { timeAgo, type Agent } from "./types"
 
-export const LAST_CHECK_IN_HINT = "When this assistant last called list_my_tasks. The routine that calls in lives in their own app."
+export const LAST_CHECK_IN_HINT = "When this assistant last called list_my_tasks. Event-driven assistants do this after a wake-up. Others use a schedule in their own app."
 export const LAST_ACTIVITY_HINT = "The last meaningful tool call, such as list, claim, complete, or submit. Token refresh, initialize, tools/list, and ping are not included."
 
 /** Last meaningful tool call. Always `last_seen_at`, never the check-in clock. */

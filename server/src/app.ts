@@ -60,6 +60,7 @@ import {
 } from "./knowledge.js";
 import type { SelfTaskId } from "../../shared/capability-report.js";
 import { billingView, receiveStripeWebhook, startCheckout, startPortal } from "./billing.js";
+import { clearWakeTrigger, saveWebhookTrigger, testWakeTrigger, wakeStatusFor } from "./wake-admin.js";
 import { readTaskOutput } from "./task-output.js";
 import { healOwnWorkspace, requireMembership } from "./tenant.js";
 import { getWorkspaceFile, listBoardTaskFiles } from "./workspace-files.js";
@@ -434,6 +435,56 @@ api.post("/workspaces/:workspaceId/agent-use-approvals/:approvalId", async (c) =
       decision,
       reason: typeof body.reason === "string" ? body.reason : null,
     }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.get("/workspaces/:workspaceId/agents/:agentId/wake", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await wakeStatusFor(user.id, c.req.param("workspaceId"), c.req.param("agentId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/agents/:agentId/wake/webhook", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  const body = await readJson(c);
+  if (body instanceof Response) return body;
+  try {
+    const kind = body.kind === "standard" ? "standard" : "bearer";
+    return c.json(await saveWebhookTrigger({
+      userId: user.id,
+      workspaceId: c.req.param("workspaceId"),
+      agentId: c.req.param("agentId"),
+      url: typeof body.url === "string" ? body.url : "",
+      secret: typeof body.secret === "string" ? body.secret : "",
+      kind,
+    }));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/agents/:agentId/wake/test", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await testWakeTrigger(user.id, c.req.param("workspaceId"), c.req.param("agentId")));
+  } catch (error) {
+    return toolError(c, error);
+  }
+});
+
+api.post("/workspaces/:workspaceId/agents/:agentId/wake/schedule", async (c) => {
+  const user = await authenticateUser(c.req.raw);
+  if (user instanceof Response) return user;
+  try {
+    return c.json(await clearWakeTrigger(user.id, c.req.param("workspaceId"), c.req.param("agentId")));
   } catch (error) {
     return toolError(c, error);
   }
