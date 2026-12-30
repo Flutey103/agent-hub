@@ -38,23 +38,16 @@ export async function notifyWorkReady(workspaceId: string, agentId: string, reas
   inflight.set(agentId, previous.then(() => current));
   await previous;
   try {
-    const agent = await db.from("agents").select("id, workspace_id, is_active, owner_user_id, created_by").eq("id", agentId).eq("workspace_id", workspaceId).maybeSingle();
+    const agent = await db.from("agents").select("id, workspace_id, is_active, owner_user_id, created_by, identity_id").eq("id", agentId).eq("workspace_id", workspaceId).maybeSingle();
     if (agent.error || !agent.data) return;
-    const row = agent.data as { is_active?: boolean; owner_user_id?: string | null; created_by?: string | null };
+    const row = agent.data as { is_active?: boolean; owner_user_id?: string | null; created_by?: string | null; identity_id?: string | null };
     if (row.is_active === false) return;
     const owner = row.owner_user_id ?? row.created_by;
     if (owner) {
       const member = await db.from("workspace_members").select("user_id").eq("workspace_id", workspaceId).eq("user_id", owner).maybeSingle();
       if (member.error || !member.data) return;
     }
-    const settings = await db.from("agent_wake_settings").select("mode").eq("agent_id", agentId).maybeSingle();
-    if (settings.error) {
-      if (missingTable(settings.error.message)) return;
-      throw new Error(settings.error.message);
-    }
-    const mode = (settings.data as { mode?: string } | null)?.mode ?? null;
-    const subscriptions = await activeSubscriptions(agentId);
-    if (mode !== "mcp_events" && mode !== "webhook" && !subscriptions.length) return;
+    if (!(await hasWakeTarget(agentId, row.identity_id ?? null))) return;
 
     const open = await db.from("agent_wake_jobs").select("*").eq("agent_id", agentId).in("status", ["pending", "delivering"]).order("created_at", { ascending: false }).limit(1);
     if (open.error) {
@@ -94,6 +87,68 @@ export async function notifyWorkReady(workspaceId: string, agentId: string, reas
   }
 }
 
+export async function linkedAgentIds(agentId: string, identityId?: string | null): Promise<string[]> {
+  let identity = identityId ?? null;
+  if (identityId === undefined) {
+    const found = await db.from("agents").select("id, identity_id").eq("id", agentId).maybeSingle();
+    if (found.error || !found.data) return [agentId];
+    identity = (found.data as { identity_id?: string | null }).identity_id ?? null;
+  }
+  if (!identity) return [agentId];
+  const linked = await db.from("agents").select("id").eq("identity_id", identity);
+  if (linked.error) return [agentId];
+  const ids = ((linked.data ?? []) as { id: string }[]).map((row) => row.id);
+  return ids.length ? ids : [agentId];
+}
+
+async function hasWakeTarget(agentId: string, identityId: string | null): Promise<boolean> {
+  const ids = await linkedAgentIds(agentId, identityId);
+  const settings = await db.from("agent_wake_settings").select("agent_id, mode").in("agent_id", ids);
+  if (settings.error) {
+    if (missingTable(settings.error.message)) return false;
+    throw new Error(settings.error.message);
+  }
+  if (((settings.data ?? []) as { mode?: string }[]).some((row) => row.mode === "mcp_events" || row.mode === "webhook")) return true;
+  const subscriptions = await db.from("mcp_event_subscriptions").select("id").in("agent_id", ids).eq("status", "active").limit(1);
+  if (subscriptions.error) {
+    if (missingTable(subscriptions.error.message)) return false;
+    throw new Error(subscriptions.error.message);
+  }
+  return ((subscriptions.data ?? []) as unknown[]).length > 0;
+}
+
+async function subscriptionsForAgent(agentId: string) {
+  const found: Record<string, unknown>[] = [];
+  const seen = new Set<string>();
+  for (const id of await linkedAgentIds(agentId)) {
+    for (const row of await activeSubscriptions(id)) {
+      const key = String(row.id ?? "");
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      found.push(row);
+    }
+  }
+  return found;
+}
+
+async function webhookSettingsFor(agentId: string) {
+  for (const id of await linkedAgentIds(agentId)) {
+    const settings = await db.from("agent_wake_settings").select("*").eq("agent_id", id).maybeSingle();
+    if (settings.error) {
+      if (missingTable(settings.error.message)) return null;
+      throw new Error(settings.error.message);
+    }
+    const row = settings.data as { mode?: string; webhook_kind?: string | null; webhook_url?: string | null; webhook_secret_encrypted?: string | null } | null;
+    if (row?.mode === "webhook" && row.webhook_url && row.webhook_secret_encrypted) return row;
+  }
+  return null;
+}
+
+async function workspaceSlug(workspaceId: string): Promise<string | null> {
+  const found = await db.from("workspaces").select("slug").eq("id", workspaceId).maybeSingle();
+  return ((found.data as { slug?: string } | null)?.slug ?? null);
+}
+
 async function agentStillAllowed(workspaceId: string, agentId: string): Promise<boolean> {
   const agent = await db.from("agents").select("id, is_active, owner_user_id, created_by, workspace_id").eq("id", agentId).eq("workspace_id", workspaceId).maybeSingle();
   if (agent.error || !agent.data) return false;
@@ -115,13 +170,14 @@ async function deliverJob(job: Record<string, unknown>): Promise<{ ok: boolean; 
     timestamp: new Date().toISOString(),
     data: {
       workspace_id: workspaceId,
+      workspace: await workspaceSlug(workspaceId),
       agent_id: agentId,
       reason: String(job.reason ?? "assigned"),
       task_id: job.task_id ? String(job.task_id) : null,
     },
     cursor: null as null,
   };
-  const subscriptions = await activeSubscriptions(agentId);
+  const subscriptions = await subscriptionsForAgent(agentId);
   if (subscriptions.length) {
     let accepted = false;
     let lastStatus = 0;
@@ -139,16 +195,15 @@ async function deliverJob(job: Record<string, unknown>): Promise<{ ok: boolean; 
     return { ok: false, retry: lastStatus !== 410, gone: false, error: `callback status ${lastStatus}` };
   }
 
-  const settings = await db.from("agent_wake_settings").select("*").eq("agent_id", agentId).maybeSingle();
-  if (settings.error || !settings.data) return { ok: false, retry: false, gone: true, error: "no wake target" };
-  const target = settings.data as { mode?: string; webhook_kind?: string | null; webhook_url?: string | null; webhook_secret_encrypted?: string | null };
-  if (target.mode !== "webhook" || !target.webhook_url || !target.webhook_secret_encrypted) {
+  const target = await webhookSettingsFor(agentId);
+  if (!target?.webhook_url || !target.webhook_secret_encrypted) {
     return { ok: false, retry: false, gone: true, error: "no wake target" };
   }
   const secret = await decryptSecret(target.webhook_secret_encrypted);
   const body = JSON.stringify({
     event: WORK_READY_EVENT,
     workspace_id: workspaceId,
+    workspace: event.data.workspace,
     agent_id: agentId,
     reason: event.data.reason,
     task_id: event.data.task_id,

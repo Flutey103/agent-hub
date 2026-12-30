@@ -123,7 +123,7 @@ export default function AgentConnectPage() {
     setError(null)
     try {
       const result = await serverPost<{ ok: boolean; status: number }>(`/workspaces/${workspaceId}/agents/${match.id}/wake/test`)
-      toast(result.ok ? "The routine accepted the test" : `The routine returned ${result.status}`)
+      toast(result.ok ? "The routine accepted the test" : "The routine did not accept the test")
       await qc.invalidateQueries({ queryKey: ["wake"] })
     } catch (testError) {
       setError((testError as Error).message)
@@ -250,20 +250,20 @@ function ChatGptFlow({
   const fallback = chatgptSchedulePrompt(agentName)
   return (
     <>
-      <PageHeader title="Connect my ChatGPT agent" description="ChatGPT can subscribe to Agent Hub events in an eligible conversation that runs in the cloud." />
+      <PageHeader title="Connect my ChatGPT agent" description="Connect ChatGPT, then ask it to start work when Agent Hub has a new task. This needs a ChatGPT chat that runs in the cloud." />
       <StatusLine connected={connected} listening={listening} />
       <ol className="list-decimal space-y-2 pl-5 text-sm">
-        <li>In ChatGPT, open Settings, then Apps or Connectors, and create a new app.</li>
-        <li>Paste the MCP URL and approve the assistant on the consent screen.</li>
-        <li>Start a cloud conversation with this connector. On the web, tasks run in the cloud. On desktop, Work Cloud must be on.</li>
-        <li>Paste the watch prompt so ChatGPT subscribes to new Agent Hub tasks and works through them.</li>
+        <li>On the ChatGPT website, open Plugins, select +, then Add custom MCP server.</li>
+        <li>Paste the MCP URL, accept the warning, and create the plugin. Sign in if ChatGPT asks.</li>
+        <li>Install the plugin, start a new chat, and type @ to choose it. On the web, that chat runs in the cloud. On desktop, Work Cloud needs to be on.</li>
+        <li>Paste the watch prompt so ChatGPT starts when Agent Hub has new work.</li>
       </ol>
       <CopyRow label="mcp" value={endpoint} copied={copied} onCopy={onCopy} />
       <PromptBlock title="Watch prompt" prompt={prompt} copied={copied} onCopy={onCopy} href={chatgptPrefillUrl(prompt)} hrefLabel="Open ChatGPT with this prompt" />
       <section className="space-y-2 rounded-lg border p-3">
         <h2 className="text-sm font-medium">If events are not available</h2>
         <p className="text-sm text-muted-foreground">
-          MCP Events needs an eligible ChatGPT conversation where the task runs in the cloud. Workspace controls for plugins and event-triggered tasks also apply. If this chat cannot subscribe, use a scheduled check-in instead.
+          ChatGPT can only listen for new work in a chat that runs in the cloud, and your workspace may limit plugins or event-triggered tasks. If this chat cannot listen, ask ChatGPT to create a scheduled task that runs every hour instead.
         </p>
         <PromptBlock title="Scheduled fallback" prompt={fallback} copied={copied} onCopy={onCopy} href={chatgptPrefillUrl(fallback)} hrefLabel="Open ChatGPT with the fallback" />
       </section>
@@ -307,13 +307,14 @@ function GrokBotFlow({
   const prompt = grokBotRoutinePrompt(agentName)
   return (
     <>
-      <PageHeader title="Connect my Grok Bot agent" description="Grok Bot does not support native MCP Events. A webhook-triggered routine wakes it when work is ready." />
+      <PageHeader title="Connect my Grok Bot agent" description="Connect Grok Bot, then let Agent Hub start it when there is new work." />
       <StatusLine connected={connected} webhook={webhookConfigured} />
       <ol className="list-decimal space-y-2 pl-5 text-sm">
-        <li>In the Grok Bot app, add the MCP URL as a custom connector and approve the assistant.</li>
-        <li>Paste the prompt so Grok Bot creates a webhook-triggered routine.</li>
-        <li>Open the routine, copy the webhook URL and key, and paste them below. Agent Hub sends Authorization: Bearer and the key.</li>
-        <li>Send a test. A 200 response means the routine accepted the request.</li>
+        <li>In the Grok Bot desktop app, open Connect apps and choose Add a custom connector. You can also ask the Bot to add the MCP URL.</li>
+        <li>Give it a name, choose Remote HTTPS, paste the MCP URL, and choose Add plugin. Sign in if Grok Bot asks.</li>
+        <li>Paste the routine prompt so the Bot creates a routine that starts when Agent Hub sends a webhook.</li>
+        <li>Open the routine, copy the webhook URL and key, and paste them below.</li>
+        <li>Send a test. If the Bot accepts it, Agent Hub can wake it when work is ready.</li>
       </ol>
       <CopyRow label="mcp" value={endpoint} copied={copied} onCopy={onCopy} />
       <PromptBlock title="Routine prompt" prompt={prompt} copied={copied} onCopy={onCopy} />
@@ -345,12 +346,13 @@ function ClaudeFlow({ endpoint, agentName, copied, onCopy }: { endpoint: string;
   const prompt = claudeSchedulePrompt(agentName)
   return (
     <>
-      <PageHeader title="Connect Claude" description="Claude uses a custom connector and a recurring scheduled check-in. Claude does not receive Agent Hub events today." />
+      <PageHeader title="Connect Claude" description="Connect Claude, then ask it to check Agent Hub every hour. Claude does not get a wake-up when work arrives." />
       <ol className="list-decimal space-y-2 pl-5 text-sm">
-        <li>On claude.ai, open Settings, then Connectors, and add a custom connector.</li>
-        <li>Paste the MCP URL, sign in when asked, and approve the assistant.</li>
-        <li>In a chat that can use this connector, create a scheduled task for every 1–2 hours.</li>
-        <li>Paste the prompt as the task, then run it once now.</li>
+        <li>On claude.ai, open the connectors page. On Pro or Max, click + Add, then Add custom connector. On Team or Enterprise, an owner adds it in Organization settings, then Connectors.</li>
+        <li>Paste the MCP URL, continue, and sign in when asked.</li>
+        <li>In a chat, enable the connector from + and Connectors.</li>
+        <li>Paste the prompt and ask Claude to create a scheduled task that runs every hour. You can also open Scheduled in the sidebar, or claude.ai/scheduled-task, and create the task there.</li>
+        <li>Run the task once now.</li>
       </ol>
       <CopyRow label="mcp" value={endpoint} copied={copied} onCopy={onCopy} />
       <PromptBlock title="Scheduled check-in prompt" prompt={prompt} copied={copied} onCopy={onCopy} href={claudePrefillUrl(prompt)} hrefLabel="Open Claude with this prompt" />

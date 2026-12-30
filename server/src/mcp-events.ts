@@ -28,6 +28,7 @@ export const WORK_READY_DEFINITION = {
     type: "object",
     properties: {
       workspace_id: { type: "string" },
+      workspace: { type: ["string", "null"] },
       agent_id: { type: "string" },
       reason: { type: "string" },
       task_id: { type: ["string", "null"] },

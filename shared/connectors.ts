@@ -34,13 +34,13 @@ export const CONNECTOR_CARDS: { id: ConnectorId; name: string; action: string; s
     id: "claude",
     name: "Claude",
     action: "Connect Claude",
-    steps: ["Add a custom connector and paste the MCP URL.", "Approve the assistant.", "Set up a recurring scheduled check-in in Claude. Claude does not receive events."],
+    steps: ["Add a custom connector and paste the MCP URL.", "Sign in when asked.", "Ask Claude to create a scheduled task that runs every hour. Claude does not get a wake-up when work arrives."],
   },
   {
     id: "chatgpt",
     name: "ChatGPT",
     action: "Connect my ChatGPT agent",
-    steps: ["Connect the MCP server.", "In an eligible cloud conversation, ask ChatGPT to watch for new Agent Hub tasks.", "If events are unavailable, use a scheduled check-in."],
+    steps: ["In ChatGPT on the web, open Plugins, select +, then Add custom MCP server.", "Paste the MCP URL and create the plugin.", "Ask ChatGPT to watch for new Agent Hub tasks. If that chat cannot listen, use a scheduled task instead."],
   },
   {
     id: "grok",
@@ -52,7 +52,7 @@ export const CONNECTOR_CARDS: { id: ConnectorId; name: string; action: string; s
     id: "grok-bot",
     name: "Grok Bot",
     action: "Connect my Grok Bot agent",
-    steps: ["Connect the MCP server.", "Create a webhook-triggered routine.", "Paste the routine URL and key so Agent Hub can wake it."],
+    steps: ["In Grok Bot, open Connect apps and add a custom connector with the MCP URL.", "Ask the Bot to create a routine that starts when a webhook arrives.", "Paste the routine URL and key so Agent Hub can wake it."],
   },
 ]
 

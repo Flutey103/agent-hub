@@ -233,6 +233,51 @@ test("only the owner can configure a webhook, and another workspace cannot read 
   await assert.rejects(() => wakeStatusFor(BEA, OTHER, BOT), /Not found|only manage/i);
 });
 
+test("work in a second approved workspace wakes the same connected assistant", async () => {
+  const memory = new MemoryDb();
+  setDbForTests(memory.client() as never);
+  seed(memory);
+  const identity = "55555555-5555-4555-8555-555555555555";
+  const second = "66666666-6666-4666-8666-666666666666";
+  const home = memory.rows("agents").find((row) => row.id === GPT);
+  if (home) home.identity_id = identity;
+  memory.rows("agents").push({ ...agent(second), identity_id: identity, workspace_id: OTHER, name: "ChatGPT" });
+  memory.rows("workspace_members").push({ workspace_id: OTHER, user_id: JORDAN, role: "member" });
+  memory.rows("workspaces").find((row) => row.id === OTHER)!.slug = "bea";
+  const secret = randomWebhookSecret();
+  const delivered: string[] = [];
+  setWebhookFetchForTests(async (_url, init) => {
+    const body = String(init?.body ?? "");
+    const parsed = JSON.parse(body) as { type?: string; challenge?: string; data?: { workspace_id?: string } };
+    if (parsed.type === "verification") return Response.json({ challenge: parsed.challenge });
+    delivered.push(parsed.data?.workspace_id ?? "");
+    return new Response("ok", { status: 202 });
+  });
+  await subscribeMcpEvent(agent(GPT), {
+    name: "work.ready",
+    arguments: {},
+    delivery: { mode: "webhook", url: "https://chatgpt.com/mcp-events/callback", secret },
+  });
+  await notifyWorkReady(OTHER, second, "assigned", "task-other");
+  await flushWakeForTests();
+  assert.deepEqual(delivered, [OTHER]);
+});
+
+test("existing task and list paths keep working before the wake migration", async () => {
+  const memory = new MemoryDb();
+  memory.missingTables = new Set(["agent_wake_settings", "agent_wake_jobs", "mcp_event_subscriptions", "mcp_callback_verifications"]);
+  setDbForTests(memory.client() as never);
+  seed(memory);
+  const created = await createHumanTask({ userId: JORDAN, workspaceId: WS, title: "Edit the note", brief: "Tighten the draft.", agentId: GPT });
+  assert.equal("title" in created ? created.title : "", "Edit the note");
+  await notifyWorkReady(WS, GPT, "assigned", created.id);
+  assert.equal(memory.rows("agent_wake_jobs").length, 0);
+  const { listMyTasks } = await import("../src/hub.js");
+  const listed = await listMyTasks(agent(GPT));
+  assert.equal(Array.isArray(listed), true);
+  assert.equal(listed.some((task) => task.id === created.id), true);
+});
+
 test("failed delivery retries with backoff and does not keep a cancelled job", async () => {
   const memory = new MemoryDb();
   setDbForTests(memory.client() as never);

@@ -160,6 +160,9 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
 
   private execute() {
     this.memory.countQuery(`${this.op}:${this.table}`);
+    if (this.memory.missingTables.has(this.table)) {
+      return { data: null, error: { message: `Could not find the table 'public.${this.table}' in the schema cache` } };
+    }
     if (this.op === "insert" || this.op === "upsert") {
       const incoming = Array.isArray(this.payload) ? this.payload : [this.payload ?? {}];
       const table = this.memory.rows(this.table);
@@ -199,6 +202,7 @@ export class MemoryDb {
   private directory: { id: string; email?: string | null; user_metadata?: Record<string, unknown> }[] = [];
   queryCount = 0;
   queryLog: string[] = [];
+  missingTables = new Set<string>();
 
   resetQueries(): void {
     this.queryCount = 0;

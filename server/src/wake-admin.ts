@@ -5,7 +5,7 @@ import { activeSubscriptions } from "./mcp-events.js";
 import { encryptSecret } from "./secret-box.js";
 import { decodeWebhookSecret } from "./standard-webhooks.js";
 import { assertPublicHttpsCallback, postWebhook } from "./webhook-target.js";
-import { stopWakeForAgent } from "./work-ready.js";
+import { linkedAgentIds, stopWakeForAgent } from "./work-ready.js";
 
 function missingTable(message: string | undefined): boolean {
   return Boolean(message && /does not exist|schema cache|Could not find the table/i.test(message));
@@ -17,16 +17,29 @@ export async function wakeStatusFor(userId: string, workspaceId: string, agentId
   if (agent.error) throw new HubError(agent.error.message, 500);
   if (!agent.data) throw new HubError("Not found", 404);
   const connected = Boolean((agent.data as { is_active?: boolean }).is_active);
-  const settings = await db.from("agent_wake_settings").select("mode, webhook_url, last_delivery_at, last_delivery_status, last_error").eq("agent_id", agentId).maybeSingle();
-  if (settings.error && !missingTable(settings.error.message)) throw new HubError(settings.error.message, 500);
-  const row = (settings.data ?? null) as {
+  const linked = await linkedAgentIds(agentId);
+  let row: {
     mode?: WakeStatus["mode"];
     webhook_url?: string | null;
     last_delivery_at?: string | null;
     last_delivery_status?: string | null;
     last_error?: string | null;
-  } | null;
-  const subscriptions = connected ? await activeSubscriptions(agentId) : [];
+  } | null = null;
+  const subscriptions: Record<string, unknown>[] = [];
+  for (const id of linked) {
+    const settings = await db.from("agent_wake_settings").select("mode, webhook_url, last_delivery_at, last_delivery_status, last_error").eq("agent_id", id).maybeSingle();
+    if (settings.error && !missingTable(settings.error.message)) throw new HubError(settings.error.message, 500);
+    if (settings.error && missingTable(settings.error.message)) break;
+    const found = (settings.data ?? null) as {
+      mode?: WakeStatus["mode"];
+      webhook_url?: string | null;
+      last_delivery_at?: string | null;
+      last_delivery_status?: string | null;
+      last_error?: string | null;
+    } | null;
+    if (found && (!row || found.mode === "mcp_events" || found.mode === "webhook")) row = found;
+    if (connected) subscriptions.push(...(await activeSubscriptions(id)));
+  }
   const expires = subscriptions.map((item) => (item.expires_at ? String(item.expires_at) : null)).filter((value): value is string => Boolean(value)).sort()[0] ?? null;
   return {
     mode: row?.mode ?? null,
@@ -109,9 +122,20 @@ export async function clearWakeTrigger(userId: string, workspaceId: string, agen
 
 export async function testWakeTrigger(userId: string, workspaceId: string, agentId: string): Promise<{ ok: boolean; status: number }> {
   await assertAgentOwner(userId, workspaceId, agentId);
-  const settings = await db.from("agent_wake_settings").select("*").eq("agent_id", agentId).maybeSingle();
-  if (settings.error) throw new HubError(settings.error.message, 500);
-  const row = settings.data as { mode?: string; webhook_url?: string | null; webhook_secret_encrypted?: string | null; webhook_kind?: string | null } | null;
+  type WebhookRow = { mode?: string; webhook_url?: string | null; webhook_secret_encrypted?: string | null; webhook_kind?: string | null };
+  let row: WebhookRow | null = null;
+  for (const id of await linkedAgentIds(agentId)) {
+    const settings = await db.from("agent_wake_settings").select("*").eq("agent_id", id).maybeSingle();
+    if (settings.error) {
+      if (missingTable(settings.error.message)) throw new HubError("Wake-up setup is not available until the database migration is applied", 503);
+      throw new HubError(settings.error.message, 500);
+    }
+    const found = settings.data as WebhookRow | null;
+    if (found?.mode === "webhook" && found.webhook_url && found.webhook_secret_encrypted) {
+      row = found;
+      break;
+    }
+  }
   if (!row || row.mode !== "webhook" || !row.webhook_url || !row.webhook_secret_encrypted) {
     throw new HubError("Save the webhook URL and key first", 400);
   }
