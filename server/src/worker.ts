@@ -23,6 +23,22 @@ const mcpApiHandler = {
 
 const providers = new Map<string, OAuthProvider>();
 
+/** Access tokens stay short-lived. Clients refresh them. */
+export const ACCESS_TOKEN_TTL_SECONDS = 60 * 60;
+/** A new grant, and a grant that is never refreshed, lasts this long. */
+export const REFRESH_TOKEN_TTL_SECONDS = 90 * 24 * 60 * 60;
+/**
+ * Each successful refresh moves the grant expiry this far ahead. There is no
+ * absolute cap, so a connection that keeps refreshing stays signed in.
+ */
+export const REFRESH_TOKEN_IDLE_TTL_SECONDS = 90 * 24 * 60 * 60;
+/**
+ * Dynamic client registrations renew after half this lifetime. Twice the idle
+ * window keeps a registration alive for as long as a grant that refreshed just
+ * before that half-life can still be used.
+ */
+export const CLIENT_REGISTRATION_TTL_SECONDS = 2 * REFRESH_TOKEN_IDLE_TTL_SECONDS;
+
 /** One provider per origin so the token audience matches the URL the client pasted. */
 export function createOAuthProvider(base: string): OAuthProvider {
   const existing = providers.get(base);
@@ -43,6 +59,10 @@ export function createOAuthProvider(base: string): OAuthProvider {
     },
     clientIdMetadataDocumentEnabled: true,
     allowPrivateUseRedirectUris: true,
+    accessTokenTTL: ACCESS_TOKEN_TTL_SECONDS,
+    refreshTokenTTL: REFRESH_TOKEN_TTL_SECONDS,
+    refreshTokenIdleTTL: REFRESH_TOKEN_IDLE_TTL_SECONDS,
+    clientRegistrationTTL: CLIENT_REGISTRATION_TTL_SECONDS,
     onError(error) {
       console.error(
         JSON.stringify({
