@@ -33,9 +33,11 @@ export function assertPublicHttpsCallback(url: string): URL {
 export async function postWebhook(url: string, body: string, headers: Record<string, string>, timeoutMs = 10_000): Promise<Response> {
   assertPublicHttpsCallback(url);
   const fetchImpl = fetchForTests ?? fetch;
+  // workerd rejects redirect: "error" unless fetch_redirect_error is enabled.
+  // "manual" returns the redirect response so we can refuse it without following.
   const response = await fetchImpl(url, {
     method: "POST",
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(timeoutMs),
     headers,
     body,
